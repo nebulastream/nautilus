@@ -31,6 +31,7 @@ Presets (`CMakePresets.json`) build into `build/<preset>`:
 | `asan`, `tsan` | sanitizers, MLIR included; built with `-O1`, which compiles in about 30% less time than `-O3` |
 | `nocompiler` | `ENABLE_COMPILER=OFF`, interpreted only (a CI leg) |
 | `bench` | `ENABLE_BENCHMARKS=ON` |
+| `wasm` | WebAssembly, C API on the `tbc` interpreter only; needs an activated Emscripten SDK (`docs/c-api.md`) |
 
 ```bash
 cmake --preset dev

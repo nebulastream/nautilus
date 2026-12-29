@@ -45,6 +45,9 @@
 #else
 #define NAUTILUS_C_API
 #endif
+#elif defined(__EMSCRIPTEN__) && defined(NAUTILUS_C_API_BUILD)
+/* Emscripten exports from a module what is marked as used. */
+#define NAUTILUS_C_API __attribute__((used, visibility("default")))
 #elif defined(__GNUC__)
 #define NAUTILUS_C_API __attribute__((visibility("default")))
 #else

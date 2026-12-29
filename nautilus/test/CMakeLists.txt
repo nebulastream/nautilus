@@ -66,25 +66,35 @@ function(nautilus_add_test target)
     if (NOT APPLE)
         target_link_options(${target} PRIVATE -Wl,--build-id)
     endif ()
+    if (EMSCRIPTEN)
+        # the files of the machine, for the reference files and dumps; and the exit code of main()
+        target_link_options(${target} PRIVATE -sNODERAWFS=1 -sEXIT_RUNTIME=1)
+    endif ()
     include(Catch) # here, as it sets a variable that a plugin directory would not see
     catch_discover_tests(${target} TEST_PREFIX "${TEST_TEST_PREFIX}" TEST_SPEC ${TEST_TEST_SPEC}
             EXTRA_ARGS --allow-running-no-tests)
 endfunction()
 
-add_subdirectory(benchmark)
-add_subdirectory(common)
-add_subdirectory(program-tests)
-add_subdirectory(execution-tests)
-if (ENABLE_TRACING)
+if (EMSCRIPTEN)
+    # The other tests trace C++ functions, which is not possible in WebAssembly (docs/c-api.md). The .nir programs below
+    # cover the backend.
     add_subdirectory(c-api-tests)
-    add_subdirectory(tracing-tests)
+else ()
+    add_subdirectory(benchmark)
+    add_subdirectory(common)
+    add_subdirectory(program-tests)
+    add_subdirectory(execution-tests)
+    if (ENABLE_TRACING)
+        add_subdirectory(c-api-tests)
+        add_subdirectory(tracing-tests)
+    endif ()
+    add_subdirectory(val-tests)
+    add_subdirectory(api-compat)
+    add_subdirectory(nir-tests)
+    add_subdirectory(extension-tests)
+    add_subdirectory(pass-tests)
+    add_subdirectory(compile-fail)
 endif ()
-add_subdirectory(val-tests)
-add_subdirectory(api-compat)
-add_subdirectory(nir-tests)
-add_subdirectory(extension-tests)
-add_subdirectory(pass-tests)
-add_subdirectory(compile-fail)
 
 # .nir run tests (docs/plans/nautilus-0.4/16-implementation-plan.md, M4.0, M4.1): modules with `; run` directives that
 # nautilus-nir-run compiles with a NIR backend and calls. The tbc backend runs each file as an interpreter in its default
@@ -191,7 +201,7 @@ endif ()
 
 # An installed Nautilus can be found, linked and run by another project. Not with a sanitizer, whose flags the project
 # would need too, and not in an interpreter-only build, where a division by zero is that of the host.
-if (ENABLE_COMPILER AND ENABLE_TRACING AND CMAKE_BUILD_TYPE AND NOT (ENABLE_ADDRESS_SANITIZER OR
+if (ENABLE_COMPILER AND ENABLE_TRACING AND CMAKE_BUILD_TYPE AND NOT (EMSCRIPTEN OR ENABLE_ADDRESS_SANITIZER OR
         ENABLE_THREAD_SANITIZER OR ENABLE_UB_SANITIZER OR ENABLE_LEAK_SANITIZER))
     add_test(NAME package-consumer
             COMMAND ${CMAKE_COMMAND} -DBUILD=${CMAKE_BINARY_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/package-test

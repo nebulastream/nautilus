@@ -59,6 +59,27 @@
 			"inherits": "base",
 			"displayName": "Benchmarks, MLIR included",
 			"cacheVariables": { "ENABLE_BENCHMARKS": "ON" }
+		},
+		{
+			"name": "wasm",
+			"inherits": "base",
+			"displayName": "WebAssembly: the C API and the tbc interpreter (needs an activated Emscripten SDK)",
+			"toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+			"cacheVariables": {
+				"CMAKE_C_FLAGS": "-m64",
+				"CMAKE_CXX_FLAGS": "-m64",
+				"CMAKE_CROSSCOMPILING_EMULATOR": "$env{EMSDK_NODE}",
+				"ENABLE_C_API_SHARED_LIBRARY": "ON",
+				"ENABLE_LOGGING": "OFF",
+				"ENABLE_STACKTRACE": "OFF",
+				"ENABLE_CACHE_PLUGIN": "OFF",
+				"ENABLE_SIMD_PLUGIN": "OFF",
+				"ENABLE_STD_PLUGIN": "OFF",
+				"ENABLE_SPECIALIZATION_PLUGIN": "OFF",
+				"ENABLE_INLINING_PLUGIN": "OFF",
+				"ENABLE_BUILTIN_PLUGIN": "OFF",
+				"ENABLE_PROFILING_PLUGIN": "OFF"
+			}
 		}
 	],
 	"buildPresets": [
@@ -69,7 +90,8 @@
 		{ "name": "ubsan", "configurePreset": "ubsan" },
 		{ "name": "tsan", "configurePreset": "tsan" },
 		{ "name": "nocompiler", "configurePreset": "nocompiler" },
-		{ "name": "bench", "configurePreset": "bench" }
+		{ "name": "bench", "configurePreset": "bench" },
+		{ "name": "wasm", "configurePreset": "wasm" }
 	],
 	"testPresets": [
 		{
@@ -84,6 +106,7 @@
 		{ "name": "asan", "inherits": "base", "configurePreset": "asan" },
 		{ "name": "ubsan", "inherits": "base", "configurePreset": "ubsan" },
 		{ "name": "tsan", "inherits": "base", "configurePreset": "tsan" },
-		{ "name": "nocompiler", "inherits": "base", "configurePreset": "nocompiler" }
+		{ "name": "nocompiler", "inherits": "base", "configurePreset": "nocompiler" },
+		{ "name": "wasm", "inherits": "base", "configurePreset": "wasm" }
 	]
 }

@@ -212,6 +212,7 @@ TEST_CASE("C API: an image contains the functions of other modules", "[c-api]") 
 }
 
 #ifdef ENABLE_TRACING
+#ifndef __EMSCRIPTEN__ // which cannot trace the C++ function
 TEST_CASE("C API: an image that the C++ API saved can be called", "[c-api]") {
 	engine::NautilusEngine cpp;
 	auto module = cpp.createModule();
@@ -240,6 +241,7 @@ TEST_CASE("C API: an image that the C++ API saved can be called", "[c-api]") {
 		}
 	}
 }
+#endif
 #endif
 
 } // namespace nautilus::capi::test
