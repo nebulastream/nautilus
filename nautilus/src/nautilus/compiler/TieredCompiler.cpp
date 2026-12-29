@@ -158,6 +158,7 @@ struct VariantPlan {
 bool keepDecisive(const FunctionTiering& source, engine::details::FunctionState& function,
                   std::vector<engine::ArgumentConstraint>& constraints) {
 	std::vector<passes::ParameterConstraint> candidates;
+	candidates.reserve(constraints.size());
 	for (const auto& constraint : constraints) {
 		candidates.push_back({constraint.parameter, constraint.low, constraint.high});
 	}
