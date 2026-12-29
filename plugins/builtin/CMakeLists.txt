@@ -20,7 +20,10 @@ if (ENABLE_MLIR_BACKEND)
 endif ()
 
 if (ENABLE_ASMJIT_BACKEND)
-    list(APPEND BUILTIN_SOURCES src/prefetch/AsmJitPrefetchIntrinsics.cpp)
+    list(APPEND BUILTIN_SOURCES
+            src/prefetch/AsmJitPrefetchIntrinsics.cpp
+            src/overflow/AsmJitOverflowIntrinsics.cpp
+    )
 endif ()
 
 target_sources(nautilus-builtin PRIVATE ${BUILTIN_SOURCES})
