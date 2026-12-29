@@ -1,5 +1,6 @@
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Inst.hpp"
+#include "nautilus/nir/Names.hpp"
 #include "nautilus/nir/Types.hpp"
 #include <algorithm>
 #include <charconv>
@@ -27,8 +28,8 @@ const std::set<std::string_view>& reservedWords() {
 			w.insert(firsts.back());
 		}
 		// type names of §2
-		for (auto t : {"void", "bool", "i8", "i16", "i32", "i64", "f32", "f64", "ptr"}) {
-			w.insert(t);
+		for (auto t : nir::CORE_TYPE_NAMES) {
+			w.emplace(t);
 		}
 		// the casts and comparison spellings that appear as mnemonic components, and the keywords of §9.2
 		for (auto k : {"nir",      "module",    "extension", "import", "pointer", "binding", "data",     "callee",

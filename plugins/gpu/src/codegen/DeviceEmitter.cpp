@@ -346,7 +346,8 @@ private:
 					case Op::CondBr: {
 						const auto tc = mi.list[1];
 						edge(inst.b, std::span(mi.list).subspan(2, tc));
-						edge(mi.list[2 + tc], std::span(mi.list).subspan(4 + tc, mi.list[3 + tc]));
+						edge(nir::condBrList(mi.list).falseBlock(),
+						     std::span(mi.list).subspan(4 + tc, nir::condBrList(mi.list).falseArgc()));
 						break;
 					}
 					case Op::Ret:
@@ -561,7 +562,7 @@ private:
 	std::string store(const Inst& inst) const;
 
 	static uint32_t alignmentOf(const Inst& inst, TypeId t) {
-		const uint32_t code = inst.flags & 15;
+		const uint32_t code = nir::alignmentCode(inst.flags);
 		return code == 0 ? nir::alignOf(t) : 1u << (code - 1);
 	}
 
@@ -600,7 +601,8 @@ private:
 			return std::span(t.list).subspan(1, t.list[0]);
 		}
 		const auto tc = t.list[1];
-		return falseEdge ? std::span(t.list).subspan(4 + tc, t.list[3 + tc]) : std::span(t.list).subspan(2, tc);
+		return falseEdge ? std::span(t.list).subspan(4 + tc, nir::condBrList(t.list).falseArgc())
+		                 : std::span(t.list).subspan(2, tc);
 	}
 
 	/// The parallel assignment of an edge's arguments to the variables of its target.
@@ -773,7 +775,7 @@ private:
 				--depth_;
 				line("} else {");
 				++depth_;
-				go(true, t.list[2 + t.list[1]]);
+				go(true, nir::condBrList(t.list).falseBlock());
 				--depth_;
 				line("}");
 			} else {
@@ -959,10 +961,10 @@ std::string FunctionEmitter::expression(const MInst& mi) const {
 	}
 	case Op::Cmp: {
 		constexpr const char* predicates[] = {"==", "!=", "<", "<=", ">", ">="};
-		const auto predicate = inst.flags & 7;
+		const auto predicate = nir::cmpPredicate(inst.flags);
 		const auto operand = typeOf(inst.a);
-		const bool asSigned = nir::isInteger(operand) && !isUnsigned && predicate > 1;
-		if (operand == TypeId::Ptr && (predicate > 1 || (isNull(inst.a) && isNull(inst.b)))) {
+		const bool asSigned = nir::isInteger(operand) && !isUnsigned && predicate > nir::CMP_NE;
+		if (operand == TypeId::Ptr && (predicate > nir::CMP_NE || (isNull(inst.a) && isNull(inst.b)))) {
 			return fmt::format("(u64)({}) {} (u64)({})", castPointer(inst.a, "u8"), predicates[predicate],
 			                   castPointer(inst.b, "u8"));
 		}

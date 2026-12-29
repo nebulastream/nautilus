@@ -2,6 +2,7 @@
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/ExtensionIds.hpp"
+#include "nautilus/tracing/nir/NirTracerParts.hpp"
 #include "nautilus/tracing/nir/SessionState.hpp"
 #include <cassert>
 #include <utility>
@@ -300,7 +301,7 @@ void ModuleRecorder::inferNoUnwind() {
 				break;
 			}
 			if ((inst.op == static_cast<uint16_t>(nir::Op::Div) || inst.op == static_cast<uint16_t>(nir::Op::Rem)) &&
-			    (inst.flags & 2) != 0) {
+			    nir::isChecked(inst.flags)) {
 				throws[index] = 1;
 				work.push_back(index);
 				break;

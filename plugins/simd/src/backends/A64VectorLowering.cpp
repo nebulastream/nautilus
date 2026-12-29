@@ -349,31 +349,32 @@ BaseReg A64VectorLowering::shift(bool left, const nir::Inst& inst, Shape s) {
 		cc.neg(full(amount, size), full(amount, size));
 	}
 	const Vec d = full(result, size), a = full(vec(inst.a), size), by = full(amount, size);
-	left || (inst.flags & 1) != 0 ? cc.ushl(d, a, by) : cc.sshl(d, a, by);
+	left || nir::hasUnsignedBit(inst.flags) ? cc.ushl(d, a, by) : cc.sshl(d, a, by);
 	return result;
 }
 
 BaseReg A64VectorLowering::compare(const nir::Inst& inst) {
 	const auto s = shapeOf(inst.a);
 	const uint32_t size = sizeOf(s.elem);
-	const unsigned predicate = inst.flags & 7;
+	const unsigned predicate = nir::cmpPredicate(inst.flags);
 	const Vec result = cc.newVecQ(), d = full(result, size);
 	Vec a = full(vec(inst.a), size), b = full(vec(inst.b), size);
-	if (predicate == 2 || predicate == 3) { // a < b, a <= b
+	if (predicate == nir::CMP_LT || predicate == nir::CMP_LE) { // a < b, a <= b
 		std::swap(a, b);
 	}
-	const bool isUnsigned = (inst.flags & 8) != 0, orEqual = predicate == 3 || predicate == 5;
+	const bool isUnsigned = nir::cmpIsUnsigned(inst.flags),
+	           orEqual = predicate == nir::CMP_LE || predicate == nir::CMP_GE;
 	if (isFloat(s.elem)) {
 		// false for NaN, except `!=`
-		predicate < 2 ? cc.fcmeq(d, a, b) : orEqual ? cc.fcmge(d, a, b) : cc.fcmgt(d, a, b);
-	} else if (predicate < 2) {
+		predicate < nir::CMP_LT ? cc.fcmeq(d, a, b) : orEqual ? cc.fcmge(d, a, b) : cc.fcmgt(d, a, b);
+	} else if (predicate < nir::CMP_LT) {
 		cc.cmeq(d, a, b);
 	} else if (orEqual) {
 		isUnsigned ? cc.cmhs(d, a, b) : cc.cmge(d, a, b);
 	} else {
 		isUnsigned ? cc.cmhi(d, a, b) : cc.cmgt(d, a, b);
 	}
-	if (predicate == 1) {
+	if (predicate == nir::CMP_NE) {
 		invert(result, result);
 	}
 	extend(result, result, size, maskLane(s.lanes), true);
@@ -401,45 +402,46 @@ BaseReg A64VectorLowering::cast(const nir::Inst& inst, Shape to) {
 		return m;
 	}
 	const uint32_t fromSize = sizeOf(from.elem), toSize = sizeOf(to.elem);
-	const unsigned kind = inst.flags & 15;
+	const auto kind = nir::castKind(inst.flags);
 	const Vec d = cc.newVecQ();
 	Vec v = vec(inst.a);
 	switch (kind) {
-	case 0:
-	case 1:
-		extend(d, v, fromSize, toSize, kind == 0);
+	case nir::CastKind::Sext:
+	case nir::CastKind::Zext:
+		extend(d, v, fromSize, toSize, kind == nir::CastKind::Sext);
 		break;
-	case 2:
+	case nir::CastKind::Trunc:
 		truncate(d, v, fromSize, toSize);
 		break;
-	case 3:
-	case 4:
+	case nir::CastKind::SiToFp:
+	case nir::CastKind::UiToFp:
 		if (fromSize < toSize) {
-			extend(d, v, fromSize, toSize, kind == 3);
+			extend(d, v, fromSize, toSize, kind == nir::CastKind::SiToFp);
 			v = d;
 		}
-		kind == 3 ? cc.scvtf(full(d, toSize), full(v, toSize)) : cc.ucvtf(full(d, toSize), full(v, toSize));
+		kind == nir::CastKind::SiToFp ? cc.scvtf(full(d, toSize), full(v, toSize))
+		                              : cc.ucvtf(full(d, toSize), full(v, toSize));
 		break;
-	case 5:
-	case 6:
+	case nir::CastKind::FpToSi:
+	case nir::CastKind::FpToUi:
 		// the instructions saturate and give 0 for NaN, as the operation does (D11)
 		if (fromSize < toSize) {
 			cc.fcvtl(d.d2(), v.s2());
 			v = d;
 		}
-		if (const uint32_t at = std::max(fromSize, toSize); kind == 5) {
+		if (const uint32_t at = std::max(fromSize, toSize); kind == nir::CastKind::FpToSi) {
 			cc.fcvtzs(full(d, at), full(v, at));
 		} else {
 			cc.fcvtzu(full(d, at), full(v, at));
 		}
 		if (fromSize > toSize) {
-			kind == 5 ? cc.sqxtn(d.s2(), d.d2()) : cc.uqxtn(d.s2(), d.d2());
+			kind == nir::CastKind::FpToSi ? cc.sqxtn(d.s2(), d.d2()) : cc.uqxtn(d.s2(), d.d2());
 		}
 		break;
-	case 7:
+	case nir::CastKind::FpExt:
 		cc.fcvtl(d.d2(), v.s2());
 		break;
-	case 8:
+	case nir::CastKind::FpTrunc:
 		cc.fcvtn(d.s2(), v.d2());
 		break;
 	default:

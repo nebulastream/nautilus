@@ -1,18 +1,19 @@
 /*
- * Nautilus C API: reading and writing NIR, the SSA-level intermediate representation of Nautilus, for tools and for front
- * ends that have basic blocks already. To write functions by hand, use nautilus/c/builder.h.
+ * Nautilus C API: reading and writing NIR, the SSA-level intermediate representation of Nautilus, for tools and for
+ * front ends that have basic blocks already. To write functions by hand, use nautilus/c/builder.h.
  *
  *     int64_t abs(int64_t a) { return a < 0 ? -a : a; }
  *
  *     NautilusIrModuleRef module = nautilus_ir_module_create();
  *     NautilusType params[] = {NAUTILUS_TYPE_I64};
- *     NautilusIrBuilderRef b = nautilus_ir_add_function(module, nautilus_string_ref("abs"), NAUTILUS_TYPE_I64, params, 1,
- *                                                       NAUTILUS_LINKAGE_EXPORTED, NAUTILUS_IR_ATTR_NO_UNWIND);
+ *     NautilusIrBuilderRef b = nautilus_ir_add_function(module, nautilus_string_ref("abs"), NAUTILUS_TYPE_I64, params,
+ *                                                       1, NAUTILUS_LINKAGE_EXPORTED, NAUTILUS_IR_ATTR_NO_UNWIND);
  *     NautilusIrBlock negative = nautilus_ir_append_block(b, NULL, 0);
  *     NautilusIrBlock done = nautilus_ir_append_block(b, params, 1);
  *     NautilusIrValue a = nautilus_ir_block_param(b, nautilus_ir_entry_block(b), 0);
  *     NautilusIrValue zero = nautilus_ir_const_int(b, NAUTILUS_TYPE_I64, 0);
- *     nautilus_ir_build_cond_br(b, nautilus_ir_build_compare(b, NAUTILUS_IR_CMP_LT, a, zero), negative, NULL, 0, done, &a, 1);
+ *     NautilusIrValue isNegative = nautilus_ir_build_compare(b, NAUTILUS_IR_CMP_LT, a, zero);
+ *     nautilus_ir_build_cond_br(b, isNegative, negative, NULL, 0, done, &a, 1);
  *     nautilus_ir_position_at_end(b, negative);
  *     NautilusIrValue operands[] = {zero, a};
  *     NautilusIrValue negated = nautilus_ir_build_op(b, NAUTILUS_IR_OP_SUB, 0, operands, 2);
@@ -27,22 +28,22 @@
  * must not run at the same time as anything else on it.
  *
  * Handles. Functions, blocks, values and callees are small structs that hold an id and the revision of the module it
- * belongs to. Finishing, optimizing and canonicalizing a module renumber it, which starts a new revision. A handle of an
- * earlier revision, of another module or, while building, of another function is rejected with
+ * belongs to. Finishing, optimizing and canonicalizing a module renumber it, which starts a new revision. A handle of
+ * an earlier revision, of another module or, while building, of another function is rejected with
  * NAUTILUS_ERROR_STALE_HANDLE. An all-zero handle means "none".
  *
- * Errors while building are sticky, as in nautilus/c/builder.h: the first one is what nautilus_ir_module_finish() returns.
- * The rules of NIR itself (types of operands, dominance, ...) are checked by the verifier when the module is finished. Its
- * diagnostics are in the message, and nautilus_last_error_diagnostic() has the code of the first one.
+ * Errors while building are sticky, as in nautilus/c/builder.h: the first one is what nautilus_ir_module_finish()
+ * returns. The rules of NIR itself (types of operands, dominance, ...) are checked by the verifier when the module is
+ * finished. Its diagnostics are in the message, and nautilus_last_error_diagnostic() has the code of the first one.
  *
- * Types. A NIR value does not know whether it is signed; the operations that need to know have a flag. Where a function of
- * this header returns the type of a value, it is the signed one, and where it takes one, both are the same. Signatures do
- * tell I8, I16 and I32 from their unsigned counterparts, because the calling conventions do.
+ * Types. A NIR value does not know whether it is signed; the operations that need to know have a flag. Where a function
+ * of this header returns the type of a value, it is the signed one, and where it takes one, both are the same.
+ * Signatures do tell I8, I16 and I32 from their unsigned counterparts, because the calling conventions do.
  *
- * Types of plugins (nautilus_ir_extension_type()) can be used for the parameters of blocks and functions, loads, stores,
- * SELECT, constants and calls; everything else is done by the operations of the plugin. Every backend compiles them; one
- * without a lowering for an operation calls the function that the plugin registered it with. An exported or a native
- * function can have such a type in its signature only if the plugin names a C type for it, and
+ * Types of plugins (nautilus_ir_extension_type()) can be used for the parameters of blocks and functions, loads,
+ * stores, SELECT, constants and calls; everything else is done by the operations of the plugin. Every backend compiles
+ * them; one without a lowering for an operation calls the function that the plugin registered it with. An exported or a
+ * native function can have such a type in its signature only if the plugin names a C type for it, and
  * nautilus_executable_call() cannot call such an exported function: pass the values in memory instead.
  */
 #ifndef NAUTILUS_C_IR_H
@@ -75,8 +76,8 @@ typedef struct {
 	uint32_t id;
 	uint32_t revision;
 } NautilusIrValue;
-/* What a call names: a function of the module, a native function, a function of another module or an intrinsic, with its
- * signature and attributes. */
+/* What a call names: a function of the module, a native function, a function of another module or an intrinsic, with
+ * its signature and attributes. */
 typedef struct {
 	uint32_t id;
 	uint32_t revision;
@@ -211,20 +212,20 @@ NAUTILUS_C_API NautilusIrModuleRef nautilus_ir_parse(NautilusStringRef text);
 /* The SSA form of a module of nautilus/c/builder.h, which is written out by this call. */
 NAUTILUS_C_API NautilusIrModuleRef nautilus_ir_from_module(NautilusModuleRef module);
 
-/* Runs the optional passes that `options` enable (ir.inline, ir.enableLICM, ir.enableStrengthReduction), or all of them if
- * it is NULL. Starts a new revision of the module. */
+/* Runs the optional passes that `options` enable (ir.inline, ir.enableLICM, ir.enableStrengthReduction), or all of them
+ * if it is NULL. Starts a new revision of the module. */
 NAUTILUS_C_API NautilusStatus nautilus_ir_optimize(NautilusIrModuleRef module, NautilusOptionsRef options);
-/* Brings the module into the canonical form, which is the same for modules that differ only in the order of their parts.
- * Starts a new revision of the module. */
+/* Brings the module into the canonical form, which is the same for modules that differ only in the order of their
+ * parts. Starts a new revision of the module. */
 NAUTILUS_C_API NautilusStatus nautilus_ir_canonicalize(NautilusIrModuleRef module);
 /* A hash of the canonical form without the name of the module, and of the `options` (may be NULL) that change the
  * generated code: 32 hexadecimal digits. */
 NAUTILUS_C_API NautilusStatus nautilus_ir_hash(NautilusIrModuleRef module, NautilusOptionsRef options,
                                                NautilusString* out);
 
-/* Writes the module as an image (nautilus/c/image.h) without compiling it, and leaves it as it is. A module with imports
- * cannot be saved this way, because an image contains them: compile it and use nautilus_executable_save(). `namer` (may be
- * NULL) names the addresses that have no name yet, in the image only. */
+/* Writes the module as an image (nautilus/c/image.h) without compiling it, and leaves it as it is. A module with
+ * imports cannot be saved this way, because an image contains them: compile it and use nautilus_executable_save().
+ * `namer` (may be NULL) names the addresses that have no name yet, in the image only. */
 NAUTILUS_C_API NautilusStatus nautilus_ir_save(NautilusIrModuleRef module, NautilusSymbolNamer namer, void* user,
                                                NautilusBytes* out);
 /* Reads an image. Whether its names and bindings can be found is checked when the module is compiled. */
@@ -266,9 +267,9 @@ NAUTILUS_C_API NautilusIrCallee nautilus_ir_callee_native(NautilusIrModuleRef mo
                                                           const NautilusIrSymbol* capture_thunk, NautilusType result,
                                                           const NautilusType* params, size_t param_count,
                                                           NautilusIrAttributes attributes);
-/* An exported function of another module. Compiling checks that it has the signature and the attributes. One that may throw
- * can only be called through the function "<name>$call" that modules of the C API have for every exported one: its
- * signature is VOID (PTR, PTR), and it takes an array of NautilusScalar and a place for the result. */
+/* An exported function of another module. Compiling checks that it has the signature and the attributes. One that may
+ * throw can only be called through the function "<name>$call" that modules of the C API have for every exported one:
+ * its signature is VOID (PTR, PTR), and it takes an array of NautilusScalar and a place for the result. */
 NAUTILUS_C_API NautilusIrCallee nautilus_ir_callee_imported(NautilusIrModuleRef module, NautilusStringRef module_name,
                                                             NautilusStringRef name, NautilusType result,
                                                             const NautilusType* params, size_t param_count,
@@ -282,8 +283,8 @@ NAUTILUS_C_API NautilusIrBlock nautilus_ir_entry_block(NautilusIrBuilderRef buil
 /* A new block with parameters of the given types. The order in which blocks are made does not matter. */
 NAUTILUS_C_API NautilusIrBlock nautilus_ir_append_block(NautilusIrBuilderRef builder, const NautilusType* params,
                                                         size_t param_count);
-/* A new landing pad: where an exception that leaves an instruction goes. It ends in RESUME, which continues the exception,
- * or jumps to another landing pad. */
+/* A new landing pad: where an exception that leaves an instruction goes. It ends in RESUME, which continues the
+ * exception, or jumps to another landing pad. */
 NAUTILUS_C_API NautilusIrBlock nautilus_ir_append_landing_pad(NautilusIrBuilderRef builder);
 NAUTILUS_C_API NautilusIrValue nautilus_ir_block_param(NautilusIrBuilderRef builder, NautilusIrBlock block,
                                                        uint32_t index);
@@ -329,8 +330,8 @@ NAUTILUS_C_API NautilusIrValue nautilus_ir_build_function_address(NautilusIrBuil
 NAUTILUS_C_API NautilusIrValue nautilus_ir_build_call(NautilusIrBuilderRef builder, NautilusIrCallee callee,
                                                       const NautilusIrValue* args, size_t arg_count,
                                                       NautilusIrBlock unwind);
-/* Calls the function at the address `target` with the signature, attributes and thunk of `callee`, a native one without a
- * target. */
+/* Calls the function at the address `target` with the signature, attributes and thunk of `callee`, a native one without
+ * a target. */
 NAUTILUS_C_API NautilusIrValue nautilus_ir_build_call_indirect(NautilusIrBuilderRef builder, NautilusIrCallee callee,
                                                                NautilusIrValue target, const NautilusIrValue* args,
                                                                size_t arg_count, NautilusIrBlock unwind);
@@ -352,9 +353,9 @@ NAUTILUS_C_API NautilusStatus nautilus_ir_build_resume(NautilusIrBuilderRef buil
 
 /* -- Inspection of a finished module ------------------------------------- */
 
-/* The functions that return a list copy at most `capacity` of its elements to `out` and return how many there are; with a
- * capacity of 0, `out` may be NULL. A function that is given an invalid handle returns 0, an empty string or an all-zero
- * handle, and sets the last error. Strings are borrowed from the module and valid for its current revision. */
+/* The functions that return a list copy at most `capacity` of its elements to `out` and return how many there are; with
+ * a capacity of 0, `out` may be NULL. A function that is given an invalid handle returns 0, an empty string or an
+ * all-zero handle, and sets the last error. Strings are borrowed from the module and valid for its current revision. */
 
 NAUTILUS_C_API NautilusStringRef nautilus_ir_module_name(NautilusIrModuleRef module);
 
@@ -382,13 +383,14 @@ NAUTILUS_C_API NautilusIrOp nautilus_ir_value_op(NautilusIrModuleRef module, Nau
 NAUTILUS_C_API NautilusType nautilus_ir_value_type(NautilusIrModuleRef module, NautilusIrValue value);
 /* The NautilusIrPredicate of a CMP, the NautilusIrCastKind of a CAST, NAUTILUS_IR_FLAG_* of a DIV, REM and SHR. */
 NAUTILUS_C_API uint32_t nautilus_ir_value_flags(NautilusIrModuleRef module, NautilusIrValue value);
-/* The operands that are values: the address of a load, the arguments of a call (after the target of an indirect one), the
- * condition of a branch, but not its arguments. */
-NAUTILUS_C_API size_t nautilus_ir_value_operands(NautilusIrModuleRef module, NautilusIrValue value, NautilusIrValue* out,
-                                                 size_t capacity);
+/* The operands that are values: the address of a load, the arguments of a call (after the target of an indirect one),
+ * the condition of a branch, but not its arguments. */
+NAUTILUS_C_API size_t nautilus_ir_value_operands(NautilusIrModuleRef module, NautilusIrValue value,
+                                                 NautilusIrValue* out, size_t capacity);
 /* The bits of a constant, zero-extended to 64. Not for the types of plugins. */
 NAUTILUS_C_API uint64_t nautilus_ir_constant_bits(NautilusIrModuleRef module, NautilusIrValue value);
-/* The bytes of a constant of any type as they are in memory. Copies at most `capacity` and returns the size of the type. */
+/* The bytes of a constant of any type as they are in memory. Copies at most `capacity` and returns the size of the
+ * type. */
 NAUTILUS_C_API size_t nautilus_ir_constant_bytes(NautilusIrModuleRef module, NautilusIrValue value, void* out,
                                                  size_t capacity);
 
@@ -414,11 +416,11 @@ NAUTILUS_C_API NautilusType nautilus_ir_callee_result(NautilusIrModuleRef module
 NAUTILUS_C_API size_t nautilus_ir_callee_params(NautilusIrModuleRef module, NautilusIrCallee callee, NautilusType* out,
                                                 size_t capacity);
 
-/* The name of what an instruction refers to: the binding of a BIND_ADDR, the object of a PTR_CONST if it is known by name,
- * the operation of an EXTENSION. Empty for others. */
+/* The name of what an instruction refers to: the binding of a BIND_ADDR, the object of a PTR_CONST if it is known by
+ * name, the operation of an EXTENSION. Empty for others. */
 NAUTILUS_C_API NautilusStringRef nautilus_ir_symbol_name(NautilusIrModuleRef module, NautilusIrValue value);
-/* The bytes of a DATA_ADDR, or their number for an ALLOCA and a BIND_ADDR, which returns NULL. `size` and `align` may be
- * NULL. */
+/* The bytes of a DATA_ADDR, or their number for an ALLOCA and a BIND_ADDR, which returns NULL. `size` and `align` may
+ * be NULL. */
 NAUTILUS_C_API const void* nautilus_ir_memory(NautilusIrModuleRef module, NautilusIrValue value, size_t* size,
                                               uint32_t* align);
 

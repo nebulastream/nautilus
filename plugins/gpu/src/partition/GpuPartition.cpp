@@ -95,7 +95,7 @@ public:
 							work.push_back(t.list[2 + position]);
 							entered = true;
 						}
-						if (t.list[2 + trueCount] == block) {
+						if (nir::condBrList(t.list).falseBlock() == block) {
 							work.push_back(t.list[4 + trueCount + position]);
 							entered = true;
 						}

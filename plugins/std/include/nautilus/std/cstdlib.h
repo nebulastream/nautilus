@@ -103,8 +103,10 @@ val<long long> strtoll(const val<const char*>& str, const val<const char**>& str
  * @param str_end pointer to a pointer to character
  * @param base	base of the interpreted integer value
  */
-val<unsigned long> strtoul(const val<const char*>& str, const val<const char**>& str_end, const val<int>& base) noexcept;
-val<unsigned long long> strtoull(const val<const char*>& str, const val<const char**>& str_end, const val<int>& base) noexcept;
+val<unsigned long> strtoul(const val<const char*>& str, const val<const char**>& str_end,
+                           const val<int>& base) noexcept;
+val<unsigned long long> strtoull(const val<const char*>& str, const val<const char**>& str_end,
+                                 const val<int>& base) noexcept;
 
 /**
  * @brief Interprets a floating point value in a byte string pointed to by str.

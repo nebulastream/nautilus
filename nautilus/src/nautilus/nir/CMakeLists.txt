@@ -3,7 +3,6 @@ add_library(nautilus-nir STATIC
         ConstPool.cpp
         Module.cpp
         Builder.cpp
-        Rewriter.cpp
         Uses.cpp
         Diagnostics.cpp
         Verifier.cpp

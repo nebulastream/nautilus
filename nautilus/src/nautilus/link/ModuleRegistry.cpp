@@ -2,6 +2,7 @@
 #include "nautilus/common/OptionRegistry.hpp"
 #include "nautilus/logging.hpp"
 #include "nautilus/nir/Module.hpp"
+#include "nautilus/nir/Names.hpp"
 #include "nautilus/nir/Records.hpp"
 #include <algorithm>
 #include <fmt/format.h>
@@ -25,9 +26,9 @@ const char* toString(ModuleStage stage) {
 
 std::string describeSignature(const std::vector<uint32_t>& words) {
 	auto typeName = [](uint32_t word) {
-		static constexpr const char* names[] = {"void", "bool", "i8", "i16", "i32", "i64", "f32", "f64", "ptr"};
 		const auto id = static_cast<uint8_t>(nir::typeOf(word));
-		std::string text = id < std::size(names) ? names[id] : fmt::format("type#{}", id);
+		std::string text =
+		    id < nir::CORE_TYPE_NAMES.size() ? std::string(nir::CORE_TYPE_NAMES[id]) : fmt::format("type#{}", id);
 		switch (nir::extKindOf(word)) {
 		case nir::ExtKind::Zext:
 			text += " zext";

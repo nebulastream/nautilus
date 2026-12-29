@@ -135,19 +135,19 @@ void forEachSuccessor(const Module& m, const Inst& inst, Level level,
 	case Op::CondBr: {
 		const uint32_t* list = m.extra.data() + inst.c;
 		f(inst.b, Edge::Control, "true");
-		f(list[2 + list[1]], Edge::Control, "false");
+		f(condBrList(list).falseBlock(), Edge::Control, "false");
 		break;
 	}
 	case Op::Div:
 	case Op::Rem:
-		if (inst.flags & 2) {
+		if (isChecked(inst.flags)) {
 			unwind(inst.c);
 		}
 		break;
 	case Op::Call:
 	case Op::CallIndirect: {
 		const uint32_t* list = m.extra.data() + inst.c;
-		unwind(list[1 + list[0]]);
+		unwind(callList(list).unwind());
 		break;
 	}
 	default:

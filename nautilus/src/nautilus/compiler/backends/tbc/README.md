@@ -175,7 +175,7 @@ beyond selecting opcodes, to keep the number of dispatches down:
   (`leavesLoop`). The interpreter computes the address of its next instruction
   in every branch, so two of them take longer than `a && b`;
 - a multiplication or other slow operation that does not change in a loop is
-  computed ahead of it (`backends/LoopInvariants.hpp`, shared with `asmjit`);
+  computed ahead of it (`backends/analysis/LoopInvariants.hpp`, shared with `asmjit`);
 - a loop-carried value is computed in the register of its block parameter
   (`coalesceBlockArguments`), empty blocks disappear (`threadBlocks`), and the
   test of a loop is repeated at its end;
@@ -184,7 +184,7 @@ beyond selecting opcodes, to keep the number of dispatches down:
 - a call of a function that is one small block computes it in place
   (`lowerInlined`);
 - a division by a constant is a shift, or for stitched code a multiplication
-  (`backends/ConstantDivision.hpp`, shared with `asmjit`).
+  (`backends/analysis/ConstantDivision.hpp`, shared with `asmjit`).
 
 `TBCProgram::forJit` tells the two modes apart: instructions that only save a
 dispatch are for the interpreter, and sequences that replace a slow machine

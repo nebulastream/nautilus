@@ -316,7 +316,7 @@ private:
 			reasons_.insert(notCounted);
 			return false;
 		}
-		const uint32_t no = index_[t.list[2 + t.list[1]]], yes = index_[t.inst.b];
+		const uint32_t no = index_[nir::condBrList(t.list).falseBlock()], yes = index_[t.inst.b];
 		if (inBody(yes) == inBody(no)) {
 			reasons_.insert(notCounted);
 			return false;
@@ -338,7 +338,7 @@ private:
 		compare_ = cmp->uid;
 		// the predicate under which the body runs, with the counter on the left
 		constexpr std::array<uint8_t, 6> NEGATED {1, 0, 5, 4, 3, 2}, SWAPPED {0, 1, 4, 5, 2, 3};
-		uint8_t predicate = cmp->inst.flags & 7;
+		uint8_t predicate = nir::cmpPredicate(cmp->inst.flags);
 		if (!bodyOnTrue_) {
 			predicate = NEGATED[predicate];
 		}
@@ -355,7 +355,7 @@ private:
 				counter_ = k;
 				bound_ = bound;
 				start_ = initial(k);
-				unsignedCounter_ = (cmp->inst.flags & 8) != 0 || p == 1;
+				unsignedCounter_ = nir::cmpIsUnsigned(cmp->inst.flags) || p == 1;
 				return true;
 			}
 		}
@@ -810,8 +810,9 @@ private:
 			bad("leaves the function");
 			return;
 		}
-		const uint32_t count = t.list[1], yes = index_[t.inst.b], no = index_[t.list[2 + count]];
-		const auto yesArgs = args(t.list, 2, count), noArgs = args(t.list, 4 + count, t.list[3 + count]);
+		const uint32_t count = t.list[1], yes = index_[t.inst.b], no = index_[nir::condBrList(t.list).falseBlock()];
+		const auto yesArgs = args(t.list, 2, count),
+		           noArgs = args(t.list, 4 + count, nir::condBrList(t.list).falseArgc());
 		if (b == loop_.header) {
 			edges[inLoop(bodyOnTrue_ ? yes : no)].push_back({NONE, bodyOnTrue_ ? yesArgs : noArgs});
 			return;
@@ -1037,7 +1038,7 @@ private:
 		});
 		if ((op == Op::Div || op == Op::Rem) && !nir::isFloat(type)) {
 			const auto divisor = ops[1].kind == Val::Uniform ? e_.constOf(ops[1].ref) : std::nullopt;
-			if (!divisor || !nir::semantics::divisorIsAlwaysSafe((inst.flags & 1) != 0, type, *divisor)) {
+			if (!divisor || !nir::semantics::divisorIsAlwaysSafe(nir::hasUnsignedBit(inst.flags), type, *divisor)) {
 				bad("a division that may fail");
 				return;
 			}
@@ -1067,27 +1068,28 @@ private:
 	Val addressOf(Op op, const nir::Inst& inst, const std::vector<Val>& ops, TypeId type) {
 		const Val& a = ops[0];
 		if (op == Op::Cast) {
-			const uint8_t kind = inst.flags & 15;
+			const auto kind = nir::castKind(inst.flags);
 			const bool counter = a.kind == Val::Linear && a.type == TypeId::I32;
-			if (counter && kind <= 1) {
+			if (counter && nir::isIntegerExtension(kind)) {
 				// the counter stays below its bound, so widening it changes nothing, by its own sign or, if it starts
 				// at 0 or above, by the other one
 				const auto start = e_.constOf(start_);
 				const bool positive = start && nir::semantics::sext(*start, e_.typeOf(start_)) >= 0;
-				if ((kind == 1) == unsignedCounter_ || (kind == 1 && positive)) {
+				if ((kind == nir::CastKind::Zext) == unsignedCounter_ || (kind == nir::CastKind::Zext && positive)) {
 					return a;
 				}
 				bad("the counter is widened with another sign");
 				return {};
 			}
-			if (kind == 2 && a.kind == Val::Linear && a.lanes.empty() && a.perState == 0 && type == TypeId::I32) {
+			if (kind == nir::CastKind::Trunc && a.kind == Val::Linear && a.lanes.empty() && a.perState == 0 &&
+			    type == TypeId::I32) {
 				const Ref first = scalarPart(a);
 				const Ref narrow = body([&] { return e_.cast(first, TypeId::I32, 2); });
 				return lane(
 				    vector(VOp::Step, vectorOf(type), narrow, static_cast<uint32_t>(static_cast<int32_t>(a.perRow))),
 				    type);
 			}
-			if (kind == 10 || kind == 11) {
+			if (kind == nir::CastKind::PtrToInt || kind == nir::CastKind::IntToPtr) {
 				return a.kind == Val::Lane ? a : linear(a);
 			}
 			return {};
@@ -1176,7 +1178,7 @@ private:
 			// no vector operation: lane by lane
 			return perLane(type, [&](uint32_t k) {
 				const Ref a = extract(v[0], type, k), b = nir::isFloat(type) ? extract(v[1], type, k) : ops[1].ref;
-				return e_.op(op, type, a, b, 0, inst.flags & 1);
+				return e_.op(op, type, a, b, 0, inst.flags & nir::UNSIGNED_BIT);
 			});
 		case Op::FNeg:
 			return same(VOp::FNeg);
@@ -1194,14 +1196,15 @@ private:
 		case Op::Shl:
 			return same(VOp::Shl);
 		case Op::Shr:
-			return same(VOp::Shr, inst.flags & 1);
+			return same(VOp::Shr, inst.flags & nir::UNSIGNED_BIT);
 		case Op::Cmp: {
 			if (from == TypeId::Bool) {
 				for (Ref& x : v) {
 					x = bytes(x);
 				}
 			}
-			const bool isUnsigned = (inst.flags & 7) >= 2 && (from == TypeId::Bool || from == TypeId::Ptr);
+			const bool isUnsigned =
+			    nir::cmpPredicate(inst.flags) >= nir::CMP_LT && (from == TypeId::Bool || from == TypeId::Ptr);
 			const uint8_t flags = inst.flags | (isUnsigned ? 8 : 0);
 			return lane(vector(VOp::Cmp, maskType(), v[0], v[1], 0, flags), type);
 		}
@@ -1220,14 +1223,14 @@ private:
 			return r;
 		}
 		case Op::Cast: {
-			const uint8_t kind = inst.flags & 15;
+			const auto kind = nir::castKind(inst.flags);
 			if (from == TypeId::Bool) {
-				if (kind > 1) {
+				if (!nir::isIntegerExtension(kind)) {
 					return bad("an unusual cast of a bool");
 				}
-				const Ref one = splat(type, kind == 1 ? 1 : ~uint64_t(0)), zero = splat(type, 0);
+				const Ref one = splat(type, kind == nir::CastKind::Zext ? 1 : ~uint64_t(0)), zero = splat(type, 0);
 				const auto r = lane(vector(VOp::Select, vectorOf(type), v[0], one, zero), type);
-				if (kind == 1) {
+				if (kind == nir::CastKind::Zext) {
 					memory_.oneIf.set(r.ref, v[0]);
 				}
 				return r;
@@ -1236,8 +1239,8 @@ private:
 				const Ref low = vector(VOp::BAnd, vectorOf(from), v[0], splat(from, 1));
 				return lane(vector(VOp::Cmp, maskType(), low, splat(from, 0), 0, 1), type);
 			}
-			const auto r = lane(vector(VOp::Cast, vectorOf(type), v[0], 0, 0, kind), type);
-			if (const auto* mask = memory_.oneIf.find(v[0]); kind <= 1 && mask != nullptr) {
+			const auto r = lane(vector(VOp::Cast, vectorOf(type), v[0], 0, 0, static_cast<uint8_t>(kind)), type);
+			if (const auto* mask = memory_.oneIf.find(v[0]); nir::isIntegerExtension(kind) && mask != nullptr) {
 				memory_.oneIf.set(r.ref, Ref(*mask));
 			}
 			return r;
@@ -1282,7 +1285,7 @@ private:
 	Val call(const MInst& mi, TypeId type) {
 		const auto& callee = m_.callees[mi.inst.a];
 		const uint32_t argc = mi.list[0];
-		if (!nir::attrsImply(callee.attrs, nir::GUARANTEE_MASK) || mi.list[1 + argc] != nir::NO_UNWIND) {
+		if (!nir::attrsImply(callee.attrs, nir::GUARANTEE_MASK) || nir::callList(mi.list).unwind() != nir::NO_UNWIND) {
 			return bad(static_cast<nir::CalleeKind>(callee.kind) == nir::CalleeKind::Internal
 			               ? "calls a function of the module that is not inlined"
 			               : "calls a native function that is not known to be pure");
@@ -1342,7 +1345,7 @@ private:
 				Val r = addressOf(op, mi.inst, ops, type);
 				return r.kind == Val::Bad ? bad("a row reads a running state") : r;
 			}
-			if (op == Op::Cast && (mi.inst.flags & 15) >= 10) {
+			if (op == Op::Cast && nir::castKind(mi.inst.flags) >= nir::CastKind::PtrToInt) {
 				return linear(ops[0]);
 			}
 		}
@@ -1390,9 +1393,9 @@ private:
 			const bool stateLeft = ops[0].kind == Val::State;
 			const Val& s = ops[stateLeft ? 0 : 1];
 			const Val& v = ops[stateLeft ? 1 : 0];
-			const uint8_t predicate = mi.inst.flags & 7;
+			const uint8_t predicate = nir::cmpPredicate(mi.inst.flags);
 			if (s.kind != Val::State || !s.updates.empty() || v.kind == Val::State || v.kind == Val::Compare ||
-			    predicate < 2) {
+			    predicate < nir::CMP_LT) {
 				return bad("a state that is not a sum, minimum or maximum");
 			}
 			constexpr std::array<uint8_t, 6> SWAPPED {0, 1, 4, 5, 2, 3};
@@ -1400,8 +1403,8 @@ private:
 			r.kind = Val::Compare;
 			r.state = s.state;
 			r.ref = vectorFor(v);
-			r.predicate =
-			    (stateLeft ? SWAPPED[predicate] : predicate) | (s.type == TypeId::Ptr ? 8 : mi.inst.flags & 8);
+			r.predicate = (stateLeft ? SWAPPED[predicate] : predicate) |
+			              (s.type == TypeId::Ptr ? 8 : mi.inst.flags & nir::CMP_UNSIGNED);
 			return r.ref == NONE ? Val {} : r;
 		}
 		if (op == Op::Select && ops[0].kind == Val::Compare) {
@@ -1975,7 +1978,7 @@ private:
 				}
 				break;
 			case Op::Cast:
-				if ((inst.flags & 15) >= 10) { // between an integer and a pointer
+				if (nir::castKind(inst.flags) >= nir::CastKind::PtrToInt) { // between an integer and a pointer
 					return addTo(sum, inst.a, factor, budget);
 				}
 				break;
@@ -2511,7 +2514,7 @@ private:
 			// [prob, n, n arguments, block, m, m arguments]
 			const uint32_t yesArgs = t.list[1];
 			const bool taken = in.consts.record(t.inst.a).bits != 0;
-			const uint32_t target = taken ? t.inst.b : t.list[2 + yesArgs];
+			const uint32_t target = taken ? t.inst.b : nir::condBrList(t.list).falseBlock();
 			const auto count = t.list.begin() + (taken ? 1 : 3 + yesArgs);
 			std::vector<uint32_t> list(count, count + 1 + *count);
 			t.inst = nir::Inst {static_cast<uint16_t>(Op::Br), t.inst.type, 0, target, 0, 0};

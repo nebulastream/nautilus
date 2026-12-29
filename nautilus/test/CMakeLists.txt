@@ -2,8 +2,6 @@
 include(CTest)
 include(Catch)
 
-set(TEST_DATA_FOLDER "${CMAKE_CURRENT_SOURCE_DIR}/test/data/")
-
 # Object library for sanitizer suppressions, linked into all test executables.
 # Uses an OBJECT library to ensure the weak symbol is not discarded by the linker.
 add_library(nautilus-sanitizer-suppressions OBJECT

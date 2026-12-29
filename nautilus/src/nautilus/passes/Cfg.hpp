@@ -97,6 +97,13 @@ private:
 /// Puts the blocks of the function in the order of 13 §6.3: reverse post-order, with every natural loop placed
 /// contiguously where its header is. The first block stays the entry block; landing pads and unreachable blocks go
 /// last.
+/// Drops the blocks that no path from the entry block reaches, by `br`, `condbr` or an unwind entry. For a pass that
+/// folded a branch and goes on working on the function: `MutableFunction::finish` drops them too.
+void removeUnreachableBlocks(MutableFunction& fn);
+
+/// Appends a block to its only predecessor if that ends in a jump to it and passes no arguments.
+void mergeStraightLines(MutableFunction& fn);
+
 void layoutBlocks(MutableFunction& fn);
 
 /// Gives the loops of a function preheaders to put code in. A block index of the function keeps its meaning while

@@ -1,6 +1,8 @@
 # Nautilus 0.4: Design
 
-Status: proposal · Release: Nautilus 0.4 (current: 0.3) · Branch: `nautilus-0.4`
+Status: implemented on `nautilus-0.4`. These documents are the record of the design: where one differs from the
+code, the code and the `AGENTS.md` files next to it are right. What is left to do is in
+[19-code-quality.md](19-code-quality.md).
 
 This is the main design document for Nautilus 0.4. Every change described
 here ships together in the 0.4 release. Each component has its own
@@ -161,6 +163,7 @@ Details and rationale: [02-nir.md](02-nir.md).
 | 16 | [Implementation plan](16-implementation-plan.md) | Work packages per milestone with files, tests and done-when checks, grouped into 19 PRs; build alongside, one cut-over, no bridge; recorded 0.3 baselines and the API-compat suite; CI legs; dependency graph, tracks and effort | 01–15, 17 |
 | 17 | [GPU backends](17-gpu.md) | The GPU plugin rebuilt last (M7); Metal production ready, CUDA experimental: device compilers (NVRTC, Metal) plus a host runtime instead of generated host code; `gpu` extension ops with CPU fallbacks; `gpu.launch`; a memory model with device buffers (D20); errors as exceptions; shared memory, atomics, warp ops; caching; validation without a GPU runner (D21); division on the device (D19) | 0.3 GPU plugin |
 | 18 | [Rust API](18-rust-api.md) | Implemented: a Rust crate on the C API, as a plugin: `Val<T>`, `Var<T>`, control flow with closures, `invoke` of Rust functions, safe slices, an optional macro for native syntax, the plugins | 09 |
+| 19 | [Code quality after the cut-over](19-code-quality.md) | Plan: what an audit of every component found, and the order of the work: gates and hygiene, one source of truth for the encoding of NIR, for names, options and errors, then the split of the large files, then plugins and tests | all |
 | — | [Validation of 0.4.0](validation-0.4.0.md) | The release criteria of §6: what holds, what is open and what it needs | — |
 | — | [P0 baseline](p0-baseline.md) | Measurements behind this design | design study (closed #562) |
 

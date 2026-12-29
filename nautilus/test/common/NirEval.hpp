@@ -340,7 +340,7 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 					fr.value[id] = (A() & 1) ? B() : C();
 					break;
 				case Op::Cast:
-					fr.value[id] = cast(inst.flags & 15, A(), typeOf(fr, inst.a), type);
+					fr.value[id] = cast(inst.flags & nir::CAST_KIND_MASK, A(), typeOf(fr, inst.a), type);
 					break;
 				case Op::Load: {
 					const auto* p = reinterpret_cast<const unsigned char*>(A());
@@ -438,7 +438,7 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 				// a checked division that throws unwinds like a call
 				const bool checked =
 				    (inst.op == static_cast<uint16_t>(Op::Div) || inst.op == static_cast<uint16_t>(Op::Rem)) &&
-				    (inst.flags & 2);
+				    nir::isChecked(inst.flags);
 				if (!checked || !unwindTo(inst.c)) {
 					throw;
 				}

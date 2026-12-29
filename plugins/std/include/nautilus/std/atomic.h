@@ -45,13 +45,13 @@ void atomic_store_release(const val<std::atomic<uint64_t>*>& obj, const val<uint
 void atomic_store_relaxed(const val<std::atomic<uint64_t>*>& obj, const val<uint64_t>& v) noexcept;
 
 #define NAUTILUS_ATOMIC_RMW_DECL(name)                                                                                 \
-	val<int32_t> name##_seqcst(const val<std::atomic<int32_t>*>& obj, const val<int32_t>& v) noexcept;                               \
-	val<int32_t> name##_relaxed(const val<std::atomic<int32_t>*>& obj, const val<int32_t>& v) noexcept;                              \
-	val<int64_t> name##_seqcst(const val<std::atomic<int64_t>*>& obj, const val<int64_t>& v) noexcept;                               \
-	val<int64_t> name##_relaxed(const val<std::atomic<int64_t>*>& obj, const val<int64_t>& v) noexcept;                              \
-	val<uint32_t> name##_seqcst(const val<std::atomic<uint32_t>*>& obj, const val<uint32_t>& v) noexcept;                            \
-	val<uint32_t> name##_relaxed(const val<std::atomic<uint32_t>*>& obj, const val<uint32_t>& v) noexcept;                           \
-	val<uint64_t> name##_seqcst(const val<std::atomic<uint64_t>*>& obj, const val<uint64_t>& v) noexcept;                            \
+	val<int32_t> name##_seqcst(const val<std::atomic<int32_t>*>& obj, const val<int32_t>& v) noexcept;                 \
+	val<int32_t> name##_relaxed(const val<std::atomic<int32_t>*>& obj, const val<int32_t>& v) noexcept;                \
+	val<int64_t> name##_seqcst(const val<std::atomic<int64_t>*>& obj, const val<int64_t>& v) noexcept;                 \
+	val<int64_t> name##_relaxed(const val<std::atomic<int64_t>*>& obj, const val<int64_t>& v) noexcept;                \
+	val<uint32_t> name##_seqcst(const val<std::atomic<uint32_t>*>& obj, const val<uint32_t>& v) noexcept;              \
+	val<uint32_t> name##_relaxed(const val<std::atomic<uint32_t>*>& obj, const val<uint32_t>& v) noexcept;             \
+	val<uint64_t> name##_seqcst(const val<std::atomic<uint64_t>*>& obj, const val<uint64_t>& v) noexcept;              \
 	val<uint64_t> name##_relaxed(const val<std::atomic<uint64_t>*>& obj, const val<uint64_t>& v) noexcept;
 
 NAUTILUS_ATOMIC_RMW_DECL(atomic_exchange)
@@ -80,25 +80,26 @@ val<bool> atomic_compare_exchange_strong(const val<std::atomic<uint64_t>*>& obj,
 // =====================================================================================
 
 #define NAUTILUS_ATOMIC_REF_DECL(T)                                                                                    \
-	val<T> atomic_ref_load_seqcst(const val<T*>& ptr) noexcept;                                                               \
-	val<T> atomic_ref_load_acquire(const val<T*>& ptr) noexcept;                                                              \
-	val<T> atomic_ref_load_relaxed(const val<T*>& ptr) noexcept;                                                              \
-	void atomic_ref_store_seqcst(const val<T*>& ptr, const val<T>& v) noexcept;                                                      \
-	void atomic_ref_store_release(const val<T*>& ptr, const val<T>& v) noexcept;                                                     \
-	void atomic_ref_store_relaxed(const val<T*>& ptr, const val<T>& v) noexcept;                                                     \
-	val<T> atomic_ref_exchange_seqcst(const val<T*>& ptr, const val<T>& v) noexcept;                                                 \
-	val<T> atomic_ref_exchange_relaxed(const val<T*>& ptr, const val<T>& v) noexcept;                                                \
-	val<T> atomic_ref_fetch_add_seqcst(const val<T*>& ptr, const val<T>& v) noexcept;                                                \
-	val<T> atomic_ref_fetch_add_relaxed(const val<T*>& ptr, const val<T>& v) noexcept;                                               \
-	val<T> atomic_ref_fetch_sub_seqcst(const val<T*>& ptr, const val<T>& v) noexcept;                                                \
-	val<T> atomic_ref_fetch_sub_relaxed(const val<T*>& ptr, const val<T>& v) noexcept;                                               \
-	val<T> atomic_ref_fetch_and_seqcst(const val<T*>& ptr, const val<T>& v) noexcept;                                                \
-	val<T> atomic_ref_fetch_and_relaxed(const val<T*>& ptr, const val<T>& v) noexcept;                                               \
-	val<T> atomic_ref_fetch_or_seqcst(const val<T*>& ptr, const val<T>& v) noexcept;                                                 \
-	val<T> atomic_ref_fetch_or_relaxed(const val<T*>& ptr, const val<T>& v) noexcept;                                                \
-	val<T> atomic_ref_fetch_xor_seqcst(const val<T*>& ptr, const val<T>& v) noexcept;                                                \
-	val<T> atomic_ref_fetch_xor_relaxed(const val<T*>& ptr, const val<T>& v) noexcept;                                               \
-	val<bool> atomic_ref_compare_exchange_strong(const val<T*>& ptr, const val<T*>& expected, const val<T>& desired) noexcept;
+	val<T> atomic_ref_load_seqcst(const val<T*>& ptr) noexcept;                                                        \
+	val<T> atomic_ref_load_acquire(const val<T*>& ptr) noexcept;                                                       \
+	val<T> atomic_ref_load_relaxed(const val<T*>& ptr) noexcept;                                                       \
+	void atomic_ref_store_seqcst(const val<T*>& ptr, const val<T>& v) noexcept;                                        \
+	void atomic_ref_store_release(const val<T*>& ptr, const val<T>& v) noexcept;                                       \
+	void atomic_ref_store_relaxed(const val<T*>& ptr, const val<T>& v) noexcept;                                       \
+	val<T> atomic_ref_exchange_seqcst(const val<T*>& ptr, const val<T>& v) noexcept;                                   \
+	val<T> atomic_ref_exchange_relaxed(const val<T*>& ptr, const val<T>& v) noexcept;                                  \
+	val<T> atomic_ref_fetch_add_seqcst(const val<T*>& ptr, const val<T>& v) noexcept;                                  \
+	val<T> atomic_ref_fetch_add_relaxed(const val<T*>& ptr, const val<T>& v) noexcept;                                 \
+	val<T> atomic_ref_fetch_sub_seqcst(const val<T*>& ptr, const val<T>& v) noexcept;                                  \
+	val<T> atomic_ref_fetch_sub_relaxed(const val<T*>& ptr, const val<T>& v) noexcept;                                 \
+	val<T> atomic_ref_fetch_and_seqcst(const val<T*>& ptr, const val<T>& v) noexcept;                                  \
+	val<T> atomic_ref_fetch_and_relaxed(const val<T*>& ptr, const val<T>& v) noexcept;                                 \
+	val<T> atomic_ref_fetch_or_seqcst(const val<T*>& ptr, const val<T>& v) noexcept;                                   \
+	val<T> atomic_ref_fetch_or_relaxed(const val<T*>& ptr, const val<T>& v) noexcept;                                  \
+	val<T> atomic_ref_fetch_xor_seqcst(const val<T*>& ptr, const val<T>& v) noexcept;                                  \
+	val<T> atomic_ref_fetch_xor_relaxed(const val<T*>& ptr, const val<T>& v) noexcept;                                 \
+	val<bool> atomic_ref_compare_exchange_strong(const val<T*>& ptr, const val<T*>& expected,                          \
+	                                             const val<T>& desired) noexcept;
 NAUTILUS_ATOMIC_REF_DECL(int32_t)
 NAUTILUS_ATOMIC_REF_DECL(int64_t)
 NAUTILUS_ATOMIC_REF_DECL(uint32_t)
@@ -130,7 +131,7 @@ void atomic_store(const val<T*>& ptr, const val<T>& desired) noexcept {
 
 #define NAUTILUS_ATOMIC_REF_RMW_TEMPLATE(name)                                                                         \
 	template <std::memory_order Order = std::memory_order_seq_cst, class T>                                            \
-	val<T> atomic_##name(const val<T*>& ptr, const val<T>& arg) noexcept {                                                           \
+	val<T> atomic_##name(const val<T*>& ptr, const val<T>& arg) noexcept {                                             \
 		if constexpr (Order == std::memory_order_relaxed) {                                                            \
 			return atomic_ref_##name##_relaxed(ptr, arg);                                                              \
 		} else {                                                                                                       \
@@ -184,7 +185,7 @@ void atomic_store(const val<std::atomic<T>*>& obj, const val<T>& desired) noexce
 
 #define NAUTILUS_ATOMIC_RMW_TEMPLATE(name)                                                                             \
 	template <std::memory_order Order = std::memory_order_seq_cst, class T>                                            \
-	val<T> name(const val<std::atomic<T>*>& obj, const val<T>& arg) noexcept {                                                       \
+	val<T> name(const val<std::atomic<T>*>& obj, const val<T>& arg) noexcept {                                         \
 		if constexpr (Order == std::memory_order_relaxed) {                                                            \
 			return name##_relaxed(obj, arg);                                                                           \
 		} else {                                                                                                       \

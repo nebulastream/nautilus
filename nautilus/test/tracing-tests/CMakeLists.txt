@@ -6,6 +6,7 @@ nautilus_add_test(nautilus-tracing-unit-tests SOURCES
         NirTracerFrontendTest.cpp
         NirTracerPointersTest.cpp
         NirTracerTest.cpp
+        PathExplorerTest.cpp
         TagRecorderTest.cpp
         TracingReportTest.cpp
 )

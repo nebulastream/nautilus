@@ -89,23 +89,23 @@ bool VectorTarget::legal(VOp op, TypeId elem, uint8_t flags, TypeId from) const 
 	case VOp::Shl:
 		return wide;
 	case VOp::Shr:
-		return wide && !(isa == Isa::Avx2 && elem == TypeId::I64 && (flags & 1) == 0);
+		return wide && !(isa == Isa::Avx2 && elem == TypeId::I64 && !nir::hasUnsignedBit(flags));
 	case VOp::Cast: {
 		const uint32_t fromSize = nir::sizeOf(from);
-		switch (flags & 15) {
-		case 0:
-		case 1:
-		case 2:
-		case 7:
-		case 8:
-		case 9:
+		switch (nir::castKind(flags)) {
+		case nir::CastKind::Sext:
+		case nir::CastKind::Zext:
+		case nir::CastKind::Trunc:
+		case nir::CastKind::FpExt:
+		case nir::CastKind::FpTrunc:
+		case nir::CastKind::Bitcast:
 			return true;
-		case 3: // sitofp
+		case nir::CastKind::SiToFp:
 			if (isa == Isa::Neon) {
 				return fromSize >= 4 && size >= fromSize;
 			}
 			return avx512 ? fromSize >= 4 : from == TypeId::I32;
-		case 4: // uitofp
+		case nir::CastKind::UiToFp:
 			return (avx512 || (isa == Isa::Neon && size >= fromSize)) && fromSize >= 4;
 		default: // saturating float to integer
 			return (avx512 || isa == Isa::Neon) && wide;

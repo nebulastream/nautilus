@@ -112,7 +112,7 @@ inline std::optional<uint64_t> evalBinary(Op op, uint8_t flags, TypeId type, uin
 			double x = std::bit_cast<double>(a), y = std::bit_cast<double>(b);
 			return std::bit_cast<uint64_t>(rem ? std::fmod(x, y) : x / y);
 		}
-		const bool isUnsigned = flags & 1;
+		const bool isUnsigned = hasUnsignedBit(flags);
 		if (!divisionIsSafe(isUnsigned, type, a, b)) {
 			return std::nullopt;
 		}
@@ -138,7 +138,7 @@ inline std::optional<uint64_t> evalBinary(Op op, uint8_t flags, TypeId type, uin
 		return canon(a << (canon(b, type) % widthOf(type)), type);
 	case Op::Shr: {
 		unsigned amount = static_cast<unsigned>(canon(b, type) % widthOf(type));
-		if (flags & 1) {
+		if (hasUnsignedBit(flags)) {
 			return canon(canon(a, type) >> amount, type);
 		}
 		return canon(static_cast<uint64_t>(sext(a, type) >> amount), type);
@@ -163,8 +163,8 @@ inline std::optional<uint64_t> evalUnary(Op op, TypeId type, uint64_t a) {
 
 /// A comparison of two values of type `t` (`flags`: predicate in bits 0-2, bit 3 unsigned).
 inline uint64_t evalCompare(uint8_t flags, uint64_t a, uint64_t b, TypeId t) {
-	const unsigned predicate = flags & 7;
-	const bool isUnsigned = flags & 8;
+	const unsigned predicate = cmpPredicate(flags);
+	const bool isUnsigned = cmpIsUnsigned(flags);
 	if (isFloatType(t)) {
 		double x = asDouble(a, t), y = asDouble(b, t);
 		switch (predicate) {

@@ -74,7 +74,7 @@ public:
 			} else if (last.op == static_cast<uint16_t>(nir::Op::CondBr)) {
 				const uint32_t* list = module.extra.data() + last.c;
 				visit(last.b, false);
-				visit(list[2 + list[1]], false);
+				visit(nir::condBrList(list).falseBlock(), false);
 			}
 		};
 		loops_.clear();
@@ -194,7 +194,7 @@ private:
 				return static_cast<nir::Op>(inst.op) == nir::Op::Div ? Cost::High : Cost::Keep;
 			}
 			// (without a check it may still trap ahead of the loop, which can test the divisor itself)
-			return nir::isConstRef(inst.b) && nir::semantics::divisorIsAlwaysSafe((inst.flags & 1) != 0, type,
+			return nir::isConstRef(inst.b) && nir::semantics::divisorIsAlwaysSafe(nir::hasUnsignedBit(inst.flags), type,
 			                                                                      module.consts.record(inst.b).bits)
 			           ? Cost::High
 			           : Cost::Keep;

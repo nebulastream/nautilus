@@ -41,6 +41,24 @@ static void appendStatisticsToFile(const CompilationStatistics& statistics) {
 	}
 }
 
+/// Reports the statistics of a compile that is done: to the log if `engine.logStatistics` is set, and to the
+/// statistics file. Every path that finishes a compile ends here. Without @p unitId the report names the unit the
+/// statistics record; that is looked up only for the log, because a lookup expands the statistics that are recorded
+/// lazily, which a compile that reports nothing never pays for.
+static void reportStatistics(const engine::Options& options, const CompilationStatistics& statistics,
+                             const std::string& backend, const std::string* unitId = nullptr) {
+	if (options.getOptionOrDefault("engine.logStatistics", false)) {
+		std::string recorded;
+		if (unitId == nullptr) {
+			const auto* id = statistics.find("compilation.unitId");
+			recorded = id != nullptr ? std::get<std::string>(*id) : std::string {};
+			unitId = &recorded;
+		}
+		log::info("\n{}", statistics.formatReport(*unitId, backend));
+	}
+	appendStatisticsToFile(statistics);
+}
+
 namespace {
 
 constexpr auto TIER0 = "tier0";
@@ -245,13 +263,7 @@ std::unique_ptr<Executable> TieredJITCompiler::compileTier(const Frontend& front
 	}
 	statistics->set("tier", plan.label);
 
-	if (moduleOptions.getOptionOrDefault("engine.logStatistics", false)) {
-		const auto id = statistics->find("compilation.unitId") != nullptr
-		                    ? std::get<std::string>(*statistics->find("compilation.unitId"))
-		                    : std::string {};
-		log::info("\n{}", statistics->formatReport(id, plan.backend));
-	}
-	appendStatisticsToFile(*statistics);
+	reportStatistics(moduleOptions, *statistics, plan.backend);
 
 	executable->setCompilationStatistics(std::static_pointer_cast<const CompilationStatistics>(std::move(statistics)));
 	return executable;
@@ -310,10 +322,7 @@ std::shared_ptr<PromotionJob> TieredJITCompiler::createPromotion(
 			}
 			const auto finished = std::chrono::steady_clock::now();
 			statistics->set("compilation.totalMs", millisecondsBetween(run.started, finished));
-			if (options.getOptionOrDefault("engine.logStatistics", false)) {
-				log::info("\n{}", statistics->formatReport(unitId, backend));
-			}
-			appendStatisticsToFile(*statistics);
+			reportStatistics(options, *statistics, backend, &unitId);
 			executable->setCompilationStatistics(
 			    std::static_pointer_cast<const CompilationStatistics>(std::move(statistics)));
 			return executable;
@@ -362,10 +371,7 @@ std::shared_ptr<PromotionJob> TieredJITCompiler::createPromotion(
 		statistics->set("promotion.compileMs", millisecondsBetween(run.started, finished));
 		statistics->set("promotion.timeToTier1Ms", millisecondsBetween(run.submitted, finished));
 		statistics->set("promotion.status", std::string {"done"});
-		if (options.getOptionOrDefault("engine.logStatistics", false)) {
-			log::info("\n{}", statistics->formatReport(unitId, backend));
-		}
-		appendStatisticsToFile(*statistics);
+		reportStatistics(options, *statistics, backend, &unitId);
 		executable->setCompilationStatistics(
 		    std::static_pointer_cast<const CompilationStatistics>(std::move(statistics)));
 		return executable;
@@ -488,15 +494,12 @@ bool TieredJITCompiler::installPayload(const std::shared_ptr<const void>& module
 	if (request != nullptr) {
 		request->describe(*statistics);
 	}
-	if (moduleOptions.getOptionOrDefault("engine.logStatistics", false)) {
-		log::info("\n{}", statistics->formatReport("payload", config_.tier1.backend));
-	}
-	appendStatisticsToFile(*statistics);
+	const std::string unitId = "payload";
+	reportStatistics(moduleOptions, *statistics, config_.tier1.backend, &unitId);
 	loaded.executable->setCompilationStatistics(
 	    std::static_pointer_cast<const CompilationStatistics>(std::move(statistics)));
 	state.persistence = info;
-	state.executable = std::move(loaded.executable);
-	state.tier.store(engine::Tier::tier1, std::memory_order_relaxed);
+	state.setInitialExecutable(std::move(loaded.executable), engine::Tier::tier1);
 	return true;
 }
 
@@ -544,13 +547,13 @@ void TieredJITCompiler::compileModuleFrom(const Frontend& frontend, const engine
 	state->compileOptions = std::make_shared<const engine::ModuleOptions>(moduleOptions);
 	if (!config_.backgroundPromotion) {
 		// Single-tier: compile directly with the high-performance backend, no promotion.
-		state->executable = compileTier(
-		    frontend, moduleOptions, {config_.tier1.backend, TIER1},
-		    [&](const std::shared_ptr<const CompilationUnit>& unit, TierPlan&) {
-			    state->persistence = unit->persistence;
-		    },
-		    request.get());
-		state->tier.store(engine::Tier::tier1, std::memory_order_relaxed);
+		state->setInitialExecutable(compileTier(
+		                                frontend, moduleOptions, {config_.tier1.backend, TIER1},
+		                                [&](const std::shared_ptr<const CompilationUnit>& unit, TierPlan&) {
+			                                state->persistence = unit->persistence;
+		                                },
+		                                request.get()),
+		                            engine::Tier::tier1);
 		return;
 	}
 	const bool eager = config_.policy == engine::PromotionPolicy::eager;
@@ -592,8 +595,7 @@ void TieredJITCompiler::compileModuleFrom(const Frontend& frontend, const engine
 		// new handles start unresolved (§4.5).
 		const std::unique_lock<std::shared_mutex> lock(state->mutex);
 		if (state->version.load(std::memory_order_acquire) == 0) {
-			state->executable = std::move(tier0);
-			state->tier.store(job == nullptr ? engine::Tier::tier1 : engine::Tier::tier0, std::memory_order_relaxed);
+			state->setInitialExecutable(std::move(tier0), job == nullptr ? engine::Tier::tier1 : engine::Tier::tier0);
 		}
 	}
 	tier0.reset(); // a tier-0 executable that lost against tier 1 is freed here, outside the lock

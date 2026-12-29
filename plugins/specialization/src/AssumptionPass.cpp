@@ -104,7 +104,7 @@ bool isPure(const MInst& mi) {
 	}
 	const auto op = opOf(mi);
 	if (op == Op::Div || op == Op::Rem) {
-		return (mi.inst.flags & 2) == 0;
+		return !nir::isChecked(mi.inst.flags);
 	}
 	return (nir::coreOpInfo(mi.inst.op)->flags & nir::OpPure) != 0;
 }
@@ -118,7 +118,7 @@ void forEachEdge(const MInst& term, F&& f) {
 	} else if (opOf(term) == Op::CondBr) {
 		const uint32_t trueArgs = term.list[1];
 		f(term.inst.b, size_t {2}, trueArgs);
-		f(term.list[2 + trueArgs], size_t {4} + trueArgs, term.list[3 + trueArgs]);
+		f(nir::condBrList(term.list).falseBlock(), size_t {4} + trueArgs, nir::condBrList(term.list).falseArgc());
 	}
 }
 
@@ -139,9 +139,9 @@ public:
 			if (!branchesFolded) {
 				break;
 			}
-			removeUnreachableBlocks();
+			passes::removeUnreachableBlocks(fn_);
 			foldBlockArguments();
-			mergeStraightLines();
+			passes::mergeStraightLines(fn_);
 			graphChanged_ = true;
 		}
 		if (graphChanged_) {
@@ -307,18 +307,18 @@ private:
 		bool negated;
 	};
 	static Relation relationOf(uint8_t flags, Ref a, Ref b, TypeId t) {
-		const auto less = (flags & 8) != 0 || t == TypeId::Ptr ? Relation::LessUnsigned : Relation::LessSigned;
+		const auto less = nir::cmpIsUnsigned(flags) || t == TypeId::Ptr ? Relation::LessUnsigned : Relation::LessSigned;
 		const bool isFloat = nir::isFloat(t);
-		switch (flags & 7) {
-		case 0:
+		switch (nir::cmpPredicate(flags)) {
+		case nir::CMP_EQ:
 			return {Relation::Equal, std::min(a, b), std::max(a, b), false};
-		case 1:
+		case nir::CMP_NE:
 			return {Relation::Equal, std::min(a, b), std::max(a, b), true};
-		case 2:
+		case nir::CMP_LT:
 			return {less, a, b, false};
-		case 3:
+		case nir::CMP_LE:
 			return isFloat ? Relation {Relation::LessEqualFloat, a, b, false} : Relation {less, b, a, true};
-		case 4:
+		case nir::CMP_GT:
 			return {less, b, a, false};
 		default:
 			return isFloat ? Relation {Relation::LessEqualFloat, b, a, false} : Relation {less, a, b, true};
@@ -707,12 +707,12 @@ private:
 		if (a.empty || b.empty) {
 			return;
 		}
-		const bool isUnsigned = (mi.inst.flags & 1) != 0;
+		const bool isUnsigned = nir::hasUnsignedBit(mi.inst.flags);
 		const bool overflows = !isUnsigned && a.smin == signedMin(t) && b.smin <= -1 && b.smax >= -1;
 		if (!b.nonZero || overflows) {
 			return;
 		}
-		if ((mi.inst.flags & 2) != 0) {
+		if (nir::isChecked(mi.inst.flags)) {
 			mi.inst.flags &= static_cast<uint8_t>(~2u);
 			mi.inst.c = 0;
 			++report_.uncheckedDivs;
@@ -733,7 +733,7 @@ private:
 			reduced = true;
 		}
 		const auto divisor = b.single(t);
-		if ((mi.inst.flags & 1) != 0 && divisor && std::has_single_bit(*divisor)) {
+		if (nir::hasUnsignedBit(mi.inst.flags) && divisor && std::has_single_bit(*divisor)) {
 			const bool rem = opOf(mi) == Op::Rem;
 			mi.inst.op = static_cast<uint16_t>(rem ? Op::BAnd : Op::Shr);
 			mi.inst.flags = rem ? 0 : 1;
@@ -888,32 +888,6 @@ private:
 	}
 
 	// ---- the graph after a folded branch ---------------------------------------------------------------------------
-
-	void removeUnreachableBlocks() {
-		const auto index = fn_.blockIndex();
-		std::vector<char> reachable(fn_.blocks.size(), 0);
-		std::vector<uint32_t> work {0};
-		reachable[0] = 1;
-		while (!work.empty()) {
-			const uint32_t b = work.back();
-			work.pop_back();
-			for (const auto& mi : fn_.blocks[b].insts) {
-				passes::forEachBlock(mi, [&](const uint32_t& uid) {
-					if (!reachable[index[uid]]) {
-						reachable[index[uid]] = 1;
-						work.push_back(index[uid]);
-					}
-				});
-			}
-		}
-		std::vector<MBlock> kept;
-		for (size_t b = 0; b < fn_.blocks.size(); ++b) {
-			if (reachable[b]) {
-				kept.push_back(std::move(fn_.blocks[b]));
-			}
-		}
-		fn_.blocks = std::move(kept);
-	}
 
 	/// Removes the block arguments that every edge passes the same value for. An argument that goes can make another
 	/// one the same on all edges, down a chain of merges or around a loop, so a sweep per link of such a chain would be
@@ -1098,40 +1072,6 @@ private:
 			words.insert(words.end(), old.begin() + copied, old.end());
 			term.list.assign(words.begin(), words.end());
 		}
-	}
-
-	/// Appends a block to its only predecessor if that ends in a jump to it.
-	void mergeStraightLines() {
-		const auto index = fn_.blockIndex();
-		std::vector<uint32_t> edges(fn_.blocks.size(), 0);
-		for (const auto& block : fn_.blocks) {
-			for (const auto& mi : block.insts) {
-				passes::forEachBlock(mi, [&](const uint32_t& uid) { ++edges[index[uid]]; });
-			}
-		}
-		std::vector<char> merged(fn_.blocks.size(), 0);
-		for (uint32_t b = 0; b < fn_.blocks.size(); ++b) {
-			auto& block = fn_.blocks[b];
-			while (!merged[b] && !block.isPad() && opOf(block.terminator()) == Op::Br) {
-				const uint32_t s = index[block.terminator().inst.a];
-				auto& next = fn_.blocks[s];
-				if (s == b || s == 0 || edges[s] != 1 || next.isPad() || next.argCount() != 0) {
-					break;
-				}
-				block.insts.pop_back();
-				block.insts.insert(block.insts.end(), std::make_move_iterator(next.insts.begin()),
-				                   std::make_move_iterator(next.insts.end()));
-				next.insts.clear();
-				merged[s] = 1;
-			}
-		}
-		std::vector<MBlock> kept;
-		for (uint32_t b = 0; b < fn_.blocks.size(); ++b) {
-			if (!merged[b]) {
-				kept.push_back(std::move(fn_.blocks[b]));
-			}
-		}
-		fn_.blocks = std::move(kept);
 	}
 
 	using RelationKey = std::tuple<Relation::Kind, Ref, Ref>;

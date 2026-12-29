@@ -14,9 +14,9 @@
 extern "C" {
 #endif
 
-/* nautilus_engine_create() for an engine with a cache in memory and, with the option "engine.cache.directory", one on disk
- * for the native code of the "mlir" backend. The process runs the code in the directory: only the user may be able to
- * write there. */
+/* nautilus_engine_create() for an engine with a cache in memory and, with the option "engine.cache.directory", one on
+ * disk for the native code of the "mlir" backend. The process runs the code in the directory: only the user may be able
+ * to write there. */
 NAUTILUS_C_API NautilusEngineRef nautilus_engine_create_cached(NautilusOptionsRef options);
 
 /* What the caches of an engine did. */

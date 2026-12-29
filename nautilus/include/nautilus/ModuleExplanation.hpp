@@ -46,13 +46,11 @@ struct ModuleExplanation {
 		std::vector<std::pair<std::string, int64_t>> resources;
 	};
 
-	/// A part of the report whose producer is not built yet. It is reported as a value, never left out, so a reader
-	/// can tell "not available yet" from "nothing to report".
+	/// A part of the report that not every module has. It is reported as a value, never left out, so a reader can
+	/// tell "not available" from "nothing to report".
 	struct Pending {
 		bool available = false;
-		std::string status = "not available yet";
-		/// The milestone of the plan that fills it in.
-		std::string milestone;
+		std::string status = "not available";
 		/// What the producer reports, one line each.
 		std::vector<std::string> details;
 	};
@@ -79,11 +77,11 @@ struct ModuleExplanation {
 	std::shared_ptr<const compiler::CompilationStatistics> statistics;
 	/// Whether the module can be saved as a `Portable` image (07 §5): `status` is `eligible`, or `ineligible` with the
 	/// reasons in `details` (`artifact.ineligibleReason`, then one line per issue), or says that no NIR was kept.
-	Pending persistability {false, "not available yet", "M5.3", {}};
+	Pending persistability {false, "not available", {}};
 	/// Which calls were inlined and why others were not (`irPasses.inline.*` of the statistics): `status` is `not run`
 	/// when the inlining pass did not run in the compile of the running code, else `ran`; `details` are its decisions
 	/// and the imported modules whose bodies it copied, with the hash the compiled code is keyed on (13 §4.4.3).
-	Pending inlining {true, "not run", "M3.8", {}};
+	Pending inlining {true, "not run", {}};
 
 	/// One line per fact, for a terminal or a log.
 	[[nodiscard]] std::string toString() const;
