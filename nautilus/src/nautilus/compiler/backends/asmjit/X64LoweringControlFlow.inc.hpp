@@ -3,6 +3,11 @@
 
 // ---- control flow -----------------------------------------------------------------------------------------
 
+/// A block and the arguments that a branch passes to it.
+using Edge = std::pair<uint32_t, std::span<const uint32_t>>;
+
+static constexpr uint32_t MAX_SELECTS = 2; ///< of the conditional moves for one `if`
+
 struct Copy {
 	BaseReg dst;
 	Ref src;
@@ -132,11 +137,123 @@ void emitParallelCopy(std::vector<Copy> copies) {
 	}
 }
 
-void lowerBr(const nir::Inst& inst) {
+void lowerBr(uint32_t id, const nir::Inst& inst) {
 	auto& f = F();
+	if (f.threading.isThreaded(f.blockOf[id], 0)) {
+		lowerThreadedBr(id, inst);
+		return;
+	}
 	const uint32_t* list = m_.extra.data() + inst.c;
 	const uint32_t target = f.resolved[inst.a];
 	emitEdge(target, std::span<const uint32_t>(list + 1, list[0]));
+	emitJump(target);
+}
+
+/// Finds the edges that need not enter the block they lead to; needs `f_` to be the function.
+void threadBranches() {
+	auto& f = F();
+	if (!branchThreading_ || !branchFusion_) {
+		return;
+	}
+	const auto mayPass = [&](uint32_t b) {
+		return (f.blocks[b].flags & nir::BLOCK_LANDING_PAD) == 0 && f.invariants.at(b).empty();
+	};
+	const auto staysWhole = [&](uint32_t b) {
+		const auto& block = f.blocks[b];
+		const auto& inst = f.insts[block.first + block.count - 1];
+		const uint32_t* list = m_.extra.data() + inst.c;
+		f.block = b;
+		Arm yes, no;
+		return findArms(inst, {inst.b, std::span<const uint32_t>(list + 2, list[1])},
+		                {nir::condBrList(list).falseBlock(), nir::condBrList(list).falseArgs()}, yes, no);
+	};
+	std::vector<uint32_t> dropped;
+	f.threading.find(
+	    m_, f.insts, f.blocks, f.useCount, f.preds, mayPass, staysWhole, [&](Ref r) { return constOf(r); },
+	    [&](uint32_t b) { dropped.push_back(b); });
+	f.block = 0;
+	if (!f.threading.empty()) {
+		resolveJumps(f); // (the block that a jump led to may be one that is not entered any more)
+		for (const uint32_t b : dropped) {
+			f.threaded[b] = 1;
+		}
+	}
+}
+
+/// A `br` past the blocks that only test what it passes to them, see BranchThreading.
+void lowerThreadedBr(uint32_t id, const nir::Inst& inst) {
+	auto& f = F();
+	++threadedBranches_;
+	const auto path = f.threading.follow(f.blockOf[id], 0);
+	if (path.condition == nir::NONE) {
+		emitExit(path.onTrue);
+		emitJump(f.resolved[path.onTrue.target]);
+		return;
+	}
+	nir::Inst test = inst;
+	test.a = path.condition;
+	const CondCode holds = emitBranchCondition(id, test);
+	emitParallelCopy(writesOf(path.writes)); // (moves leave the flags alone)
+	emitBranchToExits(holds, path.onTrue, path.onFalse);
+}
+
+std::vector<Copy> writesOf(std::span<const BranchThreading::Binding> writes) {
+	std::vector<Copy> copies;
+	copies.reserve(writes.size());
+	for (const auto& [param, value] : writes) {
+		const uint32_t block = F().blockOf[param], k = param - F().blocks[block].first;
+		if (!isConstantArgument(block, k)) {
+			copies.push_back(edgeCopy(block, k, value));
+		}
+	}
+	return copies;
+}
+
+/// The copies of an edge that is threaded.
+void emitExit(const BranchThreading::Exit& exit) {
+	auto copies = writesOf(exit.writes);
+	const uint32_t target = F().resolved[exit.target];
+	for (size_t i = 0; i < exit.args.size(); ++i) {
+		if (!isConstantArgument(target, i)) {
+			copies.push_back(edgeCopy(target, static_cast<uint32_t>(i), exit.args[i]));
+		}
+	}
+	emitParallelCopy(std::move(copies));
+}
+
+void emitBranchToExits(CondCode cond, const BranchThreading::Exit& onTrue, const BranchThreading::Exit& onFalse) {
+	auto& f = F();
+	const uint32_t trueBlock = f.resolved[onTrue.target], falseBlock = f.resolved[onFalse.target];
+	if (onTrue.writes.empty() && onFalse.writes.empty() && onTrue.args.empty() && onFalse.args.empty()) {
+		emitBranch(cond, trueBlock, falseBlock);
+		return;
+	}
+	const Label elsePath = cc.newLabel();
+	cc.j(negateCond(cond), elsePath);
+	emitExit(onTrue);
+	cc.jmp(f.labels[trueBlock]);
+	cc.bind(elsePath);
+	emitExit(onFalse);
+	if (falseBlock != f.nextBlock) {
+		cc.jmp(f.labels[falseBlock]);
+	}
+}
+
+/// Branches to one of two blocks that take no arguments.
+void emitBranch(CondCode cond, uint32_t trueBlock, uint32_t falseBlock) {
+	auto& f = F();
+	if (trueBlock == f.nextBlock) {
+		cc.j(negateCond(cond), f.labels[falseBlock]);
+		return;
+	}
+	cc.j(cond, f.labels[trueBlock]);
+	if (falseBlock != f.nextBlock) {
+		cc.jmp(f.labels[falseBlock]);
+	}
+}
+
+void emitJump(uint32_t target) {
+	auto& f = F();
 	if (tryRotateLoop(target)) {
 		return;
 	}
@@ -172,17 +289,42 @@ bool tryRotateLoop(uint32_t header) {
 		return false;
 	}
 	const uint32_t* list = m_.extra.data() + br.c;
-	const uint32_t trueBlock = f.resolved[br.b], trueArgc = list[1];
-	if (trueArgc != 0) {
+	if (list[1] != 0 || list[3] != 0) {
 		return false;
 	}
-	const uint32_t falseBlock = f.resolved[list[2]], falseArgc = list[3];
-	if (falseArgc != 0) {
+	if (f.threading.empty()) {
+		const auto cond = emitFlags(cmpId);
+		cc.j(cond, f.labels[f.resolved[br.b]]);
+		cc.jmp(f.labels[f.resolved[list[2]]]);
+		++rotatedLoops_;
+		return true;
+	}
+	return rotateThreadedLoop(header, cmpId, br);
+}
+
+/// The rest of `tryRotateLoop` for a function with threaded edges.
+bool rotateThreadedLoop(uint32_t header, uint32_t cmpId, const nir::Inst& br) {
+	auto& f = F();
+	std::array<BranchThreading::Exit, 2> exits;
+	exits[0].target = br.b;
+	exits[1].target = nir::condBrList(m_.extra.data() + br.c).falseBlock();
+	for (const uint32_t side : {0u, 1u}) {
+		if (f.threading.isThreaded(header, side)) {
+			exits[side] = f.threading.follow(header, side).onTrue;
+		}
+	}
+	// a threaded edge may have copies: those of one side, mostly the one that leaves the loop, go behind the branch
+	const auto copies = [](const auto& exit) {
+		return !exit.writes.empty() || !exit.args.empty();
+	};
+	if (copies(exits[0]) && copies(exits[1])) {
 		return false;
 	}
+	const uint32_t jumps = copies(exits[0]) ? 1 : 0;
 	const auto cond = emitFlags(cmpId);
-	cc.j(cond, f.labels[trueBlock]);
-	cc.jmp(f.labels[falseBlock]);
+	cc.j(jumps == 0 ? cond : negateCond(cond), f.labels[f.resolved[exits[jumps].target]]);
+	emitExit(exits[1 - jumps]);
+	cc.jmp(f.labels[f.resolved[exits[1 - jumps].target]]);
 	++rotatedLoops_;
 	return true;
 }
@@ -220,7 +362,7 @@ Arm armOf(uint32_t target, std::span<const uint32_t> args, uint32_t& budget) {
 		return direct;
 	}
 	const auto& last = f.insts[block.first + block.count - 1];
-	if (static_cast<N>(last.op) != N::Br) {
+	if (static_cast<N>(last.op) != N::Br || f.threading.isThreaded(target, 0)) {
 		return direct;
 	}
 	for (uint32_t i = block.first; i + 1 < block.first + block.count; ++i) {
@@ -265,33 +407,11 @@ Arm armOf(uint32_t target, std::span<const uint32_t> args, uint32_t& budget) {
 /// `if (c) x = x + 1;` and the like without a branch: the arms are computed ahead of the condition, and conditional
 /// moves choose the values that they pass to the block where they join. A few cycles at most, where a branch on
 /// data that does not repeat costs a misprediction every other time.
-bool tryConvertIf(uint32_t id, const nir::Inst& inst, std::pair<uint32_t, std::span<const uint32_t>> onTrue,
-                  std::pair<uint32_t, std::span<const uint32_t>> onFalse) {
-	constexpr uint32_t MAX_OPERATIONS = 2, MAX_SELECTS = 2;
+bool tryConvertIf(uint32_t id, const nir::Inst& inst, Edge onTrue, Edge onFalse) {
 	auto& f = F();
-	if (!ifConversion_) {
+	Arm yes, no;
+	if (!findArms(inst, onTrue, onFalse, yes, no)) {
 		return false;
-	}
-	// a branch that is known to go one way almost always is predicted
-	const uint32_t probability = m_.extra[inst.c];
-	if (probability != nir::NONE && (probability < (1u << 28) || probability > ~(1u << 28))) {
-		return false;
-	}
-	uint32_t budget = MAX_OPERATIONS;
-	const Arm yes = armOf(onTrue.first, onTrue.second, budget);
-	const Arm no = armOf(onFalse.first, onFalse.second, budget);
-	if (yes.join != no.join) {
-		return false;
-	}
-	uint32_t selects = 0;
-	for (size_t i = 0; i < yes.args.size(); ++i) {
-		if (yes.args[i] != no.args[i] && !isConstantArgument(yes.join, i)) {
-			const uint32_t arg = f.blocks[yes.join].first + static_cast<uint32_t>(i);
-			const auto type = typeOfRef(yes.args[i]);
-			if (++selects > MAX_SELECTS || isFp(type) || nir::isExtension(type) || f.extended[arg] != 0) {
-				return false;
-			}
-		}
 	}
 	const uint32_t here = f.block;
 	for (const Arm& arm : {yes, no}) {
@@ -315,7 +435,7 @@ bool tryConvertIf(uint32_t id, const nir::Inst& inst, std::pair<uint32_t, std::s
 	std::array<unsigned, MAX_SELECTS> widths {};
 	std::vector<Copy> copies;
 	copies.reserve(yes.args.size());
-	selects = 0;
+	uint32_t selects = 0;
 	for (size_t i = 0; i < yes.args.size(); ++i) {
 		if (isConstantArgument(yes.join, i)) {
 			continue;
@@ -359,6 +479,37 @@ bool tryConvertIf(uint32_t id, const nir::Inst& inst, std::pair<uint32_t, std::s
 	return true;
 }
 
+/// The sides of a branch that `tryConvertIf` can replace with conditional moves: false if there are none.
+bool findArms(const nir::Inst& inst, Edge onTrue, Edge onFalse, Arm& yes, Arm& no) {
+	constexpr uint32_t MAX_OPERATIONS = 2;
+	auto& f = F();
+	if (!ifConversion_) {
+		return false;
+	}
+	// a branch that is known to go one way almost always is predicted
+	const uint32_t probability = m_.extra[inst.c];
+	if (probability != nir::NONE && (probability < (1u << 28) || probability > ~(1u << 28))) {
+		return false;
+	}
+	uint32_t budget = MAX_OPERATIONS;
+	yes = armOf(onTrue.first, onTrue.second, budget);
+	no = armOf(onFalse.first, onFalse.second, budget);
+	if (yes.join != no.join) {
+		return false;
+	}
+	uint32_t selects = 0;
+	for (size_t i = 0; i < yes.args.size(); ++i) {
+		if (yes.args[i] != no.args[i] && !isConstantArgument(yes.join, i)) {
+			const uint32_t arg = f.blocks[yes.join].first + static_cast<uint32_t>(i);
+			const auto type = typeOfRef(yes.args[i]);
+			if (++selects > MAX_SELECTS || isFp(type) || nir::isExtension(type) || f.extended[arg] != 0) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
 void lowerCondBr(uint32_t id, const nir::Inst& inst) {
 	auto& f = F();
 	const uint32_t* list = m_.extra.data() + inst.c;
@@ -372,6 +523,12 @@ void lowerCondBr(uint32_t id, const nir::Inst& inst) {
 	if (const auto c = constOf(inst.a)) {
 		// a constant condition is an unconditional edge
 		const bool value = (*c & 1) != 0;
+		if (const uint32_t side = value ? 0 : 1; f.threading.isThreaded(f.blockOf[id], side)) {
+			const auto exit = f.threading.follow(f.blockOf[id], side).onTrue;
+			emitExit(exit);
+			emitJump(f.resolved[exit.target]);
+			return;
+		}
 		emitEdge(value ? trueBlock : falseBlock, value ? trueArgs : falseArgs);
 		const auto target = value ? trueBlock : falseBlock;
 		if (target != f.nextBlock) {
@@ -379,12 +536,13 @@ void lowerCondBr(uint32_t id, const nir::Inst& inst) {
 		}
 		return;
 	}
-	if (tryConvertIf(id, inst, {inst.b, trueArgs}, {nir::condBrList(list).falseBlock(), falseArgs})) {
+	const bool isThreaded = f.threading.isThreaded(f.blockOf[id], 0) || f.threading.isThreaded(f.blockOf[id], 1);
+	if (!isThreaded && tryConvertIf(id, inst, {inst.b, trueArgs}, {nir::condBrList(list).falseBlock(), falseArgs})) {
 		return;
 	}
 	// (made only where it is needed: a label costs the register allocator a block)
 	Label elsePath;
-	if (trueArgc != 0 || falseArgc != 0) {
+	if (isThreaded || trueArgc != 0 || falseArgc != 0) {
 		elsePath = cc.newLabel();
 	}
 	CondCode cond;
@@ -398,15 +556,22 @@ void lowerCondBr(uint32_t id, const nir::Inst& inst) {
 		cond = emitBranchCondition(id, inst);
 	}
 
-	if (trueArgc == 0 && falseArgc == 0) {
-		if (trueBlock == f.nextBlock) {
-			cc.j(negateCond(cond), f.labels[falseBlock]);
-		} else {
-			cc.j(cond, f.labels[trueBlock]);
-			if (falseBlock != f.nextBlock) {
-				cc.jmp(f.labels[falseBlock]);
-			}
+	if (isThreaded) {
+		++threadedBranches_;
+		const auto onTrue = f.threading.follow(f.blockOf[id], 0).onTrue;
+		const auto onFalse = f.threading.follow(f.blockOf[id], 1).onTrue;
+		cc.j(negateCond(cond), elsePath);
+		emitExit(onTrue);
+		cc.jmp(f.labels[f.resolved[onTrue.target]]);
+		cc.bind(elsePath);
+		emitExit(onFalse);
+		if (const uint32_t target = f.resolved[onFalse.target]; target != f.nextBlock) {
+			cc.jmp(f.labels[target]);
 		}
+		return;
+	}
+	if (trueArgc == 0 && falseArgc == 0) {
+		emitBranch(cond, trueBlock, falseBlock);
 		return;
 	}
 	// edges with arguments: the copies sit after the conditional jump, so they cannot disturb the flags
