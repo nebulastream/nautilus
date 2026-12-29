@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Block.hpp"
+#include "ConstantBranches.hpp"
 #include "TraceOperation.hpp"
 #include "nautilus/common/Arena.hpp"
 #include "nautilus/common/RegionAttributes.hpp"
@@ -373,10 +374,28 @@ public:
 	 * operation keeps naming its own region. The surviving blocks are then renumbered
 	 * densely. Linear in the size of the trace, and a no-op for a trace without regions.
 	 *
+	 * A branch that foldDecidedBranches() turned into a jump leaves the same shape behind
+	 * -- the block that was taken has the jump as its only way in -- together with the
+	 * block of the direction that was never explored, which is dropped here.
+	 *
 	 * Only valid once tracing is complete: it invalidates the tag map and every recorded
 	 * block index, so it must not run while a scope could still replay the trace.
 	 */
 	void collapseRegionSeams();
+
+	/**
+	 * @brief Replaces every CMP that was decided from a constant and not taken back
+	 * (see ConstantBranches) by a jump to the direction that was explored.
+	 *
+	 * Only valid once tracing is complete, and followed by collapseRegionSeams(), which
+	 * splices the jumps out and drops the blocks that were never entered.
+	 */
+	void foldDecidedBranches() {
+		// Almost every trace has no decided branch, so that case stays inline.
+		if (constantBranches.getDecisionCount() != 0) {
+			foldRemainingDecisions();
+		}
+	}
 
 	/**
 	 * @brief Sets the region every operation recorded from now on belongs to, and
@@ -431,6 +450,14 @@ public:
 
 	/// The region operations recorded right now belong to; see setCurrentRegion.
 	RegionIndex currentRegion = NO_REGION;
+
+	/// The constants of this trace and the branches decided from them (`engine.foldConstantBranches`).
+	void foldRemainingDecisions();
+
+	ConstantBranches constantBranches;
+
+	/// Whether foldDecidedBranches() left jumps and unreachable blocks for collapseRegionSeams() to remove.
+	bool hasFoldedBranches = false;
 
 	/// Appends a new alloca to the table and returns its index.  Called from
 	/// the trace contexts inside the tag-checked traceAlloca lambda, so it

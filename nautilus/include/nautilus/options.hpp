@@ -43,10 +43,10 @@ public:
 
 	template <typename T>
 	T getOptionOrDefault(const std::string& name, T defaultValue) const {
-		if (options.contains(name)) {
-			const OptionValue& val = options.at(name);
-			if (std::holds_alternative<T>(val)) {
-				return std::get<T>(val);
+		// One lookup: tracing reads its options for every function it traces.
+		if (const auto found = options.find(name); found != options.end()) {
+			if (const auto* value = std::get_if<T>(&found->second)) {
+				return *value;
 			}
 		}
 		return defaultValue;

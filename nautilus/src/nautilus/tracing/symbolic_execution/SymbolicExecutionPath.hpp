@@ -1,8 +1,12 @@
 #pragma once
 
-#include "nautilus/tracing/ExecutionTrace.hpp"
+#include "nautilus/tracing/Snapshot.hpp"
 #include "nautilus/tracing/tag/Tag.hpp"
+#include <cstdint>
+#include <list>
 #include <ostream>
+#include <tuple>
+#include <vector>
 
 namespace nautilus::tracing {
 
@@ -29,5 +33,8 @@ private:
 	std::vector<bool> path;
 	Snapshot finalTag;
 };
+
+/// A path SymbolicExecutionContext::decide() keeps back, as SymbolicExecutionContext::takeBack() takes it.
+using HeldBackPath = std::list<SymbolicExecutionPath>::iterator;
 
 } // namespace nautilus::tracing

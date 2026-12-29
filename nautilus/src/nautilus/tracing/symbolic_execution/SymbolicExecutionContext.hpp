@@ -77,6 +77,21 @@ public:
 	 */
 	RecordResult follow();
 
+	/**
+	 * @brief Records a new cmp operation whose direction a constant condition selects (see ConstantBranches).
+	 * Only @p direction is explored; the path to the other one is kept back until takeBack().
+	 * @param tag The snapshot tag for this branch
+	 * @param direction The direction to take
+	 * @return The path that is kept back
+	 */
+	HeldBackPath decide(const Snapshot& tag, bool direction);
+
+	/**
+	 * @brief Takes the decision that kept @p path back back: the direction that was not explored is queued like
+	 * that of any other branch.
+	 */
+	void takeBack(HeldBackPath path);
+
 private:
 	friend TraceContext;
 	/**
@@ -89,8 +104,18 @@ private:
 	 * This indicates if we visited a specific tag one or two times.
 	 * If we already visited it two times, we can skip any further executions at this point.
 	 */
-	enum class TagState : int8_t { FirstVisit, SecondVisit };
+	enum class TagState : int8_t {
+		FirstVisit,
+		SecondVisit,
+		/// Like FirstVisit, for a branch that took the false direction first: the visit that completes it takes
+		/// the true one.
+		FirstVisitFalse,
+		/// Decided from a constant: one direction was taken and the other one is not queued.
+		Decided
+	};
 	std::unordered_map<Snapshot, TagState> tagMap;
+	/// The paths to the decided branches, which takeBack() moves to inflightExecutionPaths.
+	std::list<SymbolicExecutionPath> heldBackPaths;
 	std::list<SymbolicExecutionPath> inflightExecutionPaths;
 	MODE currentMode = MODE::RECORD;
 	SymbolicExecutionPath currentExecutionPath = SymbolicExecutionPath();

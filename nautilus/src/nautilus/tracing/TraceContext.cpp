@@ -26,6 +26,9 @@ namespace nautilus::tracing {
 // Thread-local TraceContext object (not a pointer)
 static thread_local TraceContext traceContext;
 
+// A std::string, so that looking the option up does not allocate one for every traced function.
+static const std::string FOLD_CONSTANT_BRANCHES_OPTION = "engine.foldConstantBranches";
+
 TraceState::TraceState(TagRecorder& tr, ExecutionTrace& et, SymbolicExecutionContext& sec, const engine::Options& opts)
     : tagRecorder(tr), executionTrace(et), symbolicExecutionContext(sec), options(opts),
       normalizeFunctionNames(opts.getOptionOrDefault("engine.normalizeFunctionNames", false)),
@@ -33,6 +36,11 @@ TraceState::TraceState(TagRecorder& tr, ExecutionTrace& et, SymbolicExecutionCon
 	// TraceState only holds references - the actual objects are stack-allocated in trace()
 	// The val<T> layer asks for this on every pointer offset, so it is kept in a thread-local, not looked up here.
 	setFoldStaticConstants(opts.getOptionOrDefault("engine.foldStaticConstants", true));
+	if (!et.constantBranches.configured) {
+		et.constantBranches.enabled = opts.getOptionOrDefault(FOLD_CONSTANT_BRANCHES_OPTION, false);
+		et.constantBranches.configured = true;
+	}
+	foldConstantBranches = et.constantBranches.enabled;
 }
 
 TraceContext* TraceContext::initialize(TagRecorder& tagRecorder, ExecutionTrace& executionTrace,
@@ -126,17 +134,26 @@ TypedValueRef& TraceContext::follow([[maybe_unused]] Op op) {
 	// soon as it stepped over such a pair, corrupting every subsequent follow()
 	// in the block (this was the root cause of #384). Skip any run of
 	// same-tagged reconciliation operations here to keep the cursor aligned.
+	TraceOperation* reconciliation = nullptr;
 	while (true) {
 		auto& block = state->executionTrace.getCurrentBlock();
 		if (state->executionTrace.currentOperationIndex >= block.operations.size()) {
 			break;
 		}
-		if (!(block.operations[state->executionTrace.currentOperationIndex]->tag == consumedTag)) {
+		auto* next = block.operations[state->executionTrace.currentOperationIndex];
+		if (!(next->tag == consumedTag)) {
 			break;
+		}
+		if (next->op == Op::ASSIGN) {
+			reconciliation = next;
 		}
 		state->executionTrace.nextOperation();
 	}
-	return currentOperation.resultRef;
+	// The call that recorded such a pair returned the value its call site created first, the one the
+	// reconciliation assigns. A replay has to hand out that value as well: the value of the primary operation
+	// is not touched by the assignments that follow, so reading it after one of them is replayed reads a value
+	// that is out of date.
+	return reconciliation != nullptr ? reconciliation->resultRef : currentOperation.resultRef;
 }
 
 TypedValueRef& TraceContext::traceConstant(Type type, const ConstantLiteral& constValue) {
@@ -155,6 +172,15 @@ TypedValueRef& TraceContext::traceConstant(Type type, const ConstantLiteral& con
 		auto* originalRef = state->executionTrace.getBlocks()[ref.blockIndex]->operations[ref.operationIndex];
 		auto resultRef = state->executionTrace.addOperationWithResult(tag, op, type, {constValue});
 		state->executionTrace.addAssignmentOperation(tag, originalRef->resultRef, resultRef, resultRef.type);
+		if (state->foldConstantBranches) {
+			// The value this call site created first is assigned here. It stays a constant only if this is the
+			// literal it was created with.
+			const auto* originalLiteral =
+			    originalRef->op == Op::CONST ? std::get_if<ConstantLiteral>(&originalRef->input[0]) : nullptr;
+			if (originalLiteral == nullptr || *originalLiteral != constValue) {
+				state->executionTrace.constantBranches.assign(originalRef->resultRef.ref);
+			}
+		}
 		return originalRef->resultRef;
 	} else {
 		return state->executionTrace.addOperationWithResult(tag, op, type, {constValue});
@@ -221,13 +247,27 @@ TypedValueRef& TraceContext::traceCopy(const TypedValueRef& ref) {
 		    trace.getBlocks()[originalIdentifier.blockIndex]->operations[originalIdentifier.operationIndex];
 		auto resultRef = trace.getNextValueRef();
 		trace.addAssignmentOperation(tag, {resultRef, ref.type}, ref, ref.type);
+		if (state->foldConstantBranches) {
+			trace.constantBranches.define(resultRef, trace.getCurrentBlock().operations.back());
+			// The value this call site created first is assigned here. It stays a copy of one value only if
+			// this is the value it was copied from.
+			const auto* originalSource =
+			    originalOp->op == Op::ASSIGN ? std::get_if<TypedValueRef>(&originalOp->input[0]) : nullptr;
+			if (originalSource == nullptr || originalSource->ref != ref.ref) {
+				trace.constantBranches.assign(originalOp->resultRef.ref);
+			}
+		}
 		trace.addAssignmentOperation(tag, originalOp->resultRef, {resultRef, ref.type}, ref.type);
 		return originalOp->resultRef;
 	}
 	// A tag that is not in globalTagMap is not a control-flow merge either (checkTag() would look it up again and
 	// find nothing), so the copy is recorded directly.
 	auto resultRef = trace.getNextValueRef();
-	return trace.addAssignmentOperation(tag, {resultRef, ref.type}, ref, ref.type);
+	auto& copy = trace.addAssignmentOperation(tag, {resultRef, ref.type}, ref, ref.type);
+	if (state->foldConstantBranches) {
+		trace.constantBranches.define(resultRef, trace.getCurrentBlock().operations.back());
+	}
+	return copy;
 }
 
 TypedValueRef& TraceContext::traceCall(void* fptn, Type resultType,
@@ -443,6 +483,9 @@ void TraceContext::traceAssignment(const TypedValueRef& target, const TypedValue
 		auto* existingOp = trace.getBlocks()[existing.blockIndex]->operations[existing.operationIndex];
 		if (existingOp->op != ASSIGN || existingOp->resultRef.ref != target.ref) {
 			trace.addAssignmentOperation(tag, target, source, resultType);
+			if (state->foldConstantBranches) {
+				trace.constantBranches.assign(target.ref);
+			}
 			return;
 		}
 	}
@@ -451,6 +494,9 @@ void TraceContext::traceAssignment(const TypedValueRef& target, const TypedValue
 		return;
 	}
 	trace.addAssignmentOperation(tag, target, source, resultType);
+	if (state->foldConstantBranches) {
+		trace.constantBranches.assign(target.ref);
+	}
 }
 
 void TraceContext::traceReturnOperation(Type resultType, const TypedValueRef& ref) {
@@ -517,9 +563,20 @@ bool TraceContext::traceBool(const TypedValueRef& value, const double probabilit
 		auto tag = recordSnapshot();
 		if (state->executionTrace.checkTag(tag)) {
 			state->executionTrace.addCmpOperation(tag, value, probability);
-			auto recordResult = state->symbolicExecutionContext.record(tag);
-			result = recordResult.branchDirection;
-			shouldTerminate = recordResult.shouldTerminate;
+			if (const auto direction = state->foldConstantBranches ? constantDirection(value) : std::nullopt) {
+				// The condition is a constant so far: explore the direction it selects, and the other one only
+				// if a value it was computed from turns out to be assigned (see ConstantBranches).
+				auto& trace = state->executionTrace;
+				auto& explorer = state->symbolicExecutionContext;
+				trace.constantBranches.decide(trace.getCurrentBlock().operations.back(), *direction, explorer,
+				                              explorer.decide(tag, *direction), constantSupport_);
+				result = *direction;
+				shouldTerminate = false;
+			} else {
+				auto recordResult = state->symbolicExecutionContext.record(tag);
+				result = recordResult.branchDirection;
+				shouldTerminate = recordResult.shouldTerminate;
+			}
 		} else {
 			// Control flow merge/loop detected. Enter passive mode.
 			paused_ = true;
@@ -544,6 +601,25 @@ bool TraceContext::traceBool(const TypedValueRef& value, const double probabilit
 	}
 	state->executionTrace.setCurrentBlock(nextBlock);
 	return result;
+}
+
+std::optional<bool> TraceContext::constantDirection(const TypedValueRef& condition) {
+	constantSupport_.clear();
+	const auto value = state->executionTrace.constantBranches.evaluate(condition.ref, constantSupport_);
+	if (!value || value->type != Type::b) {
+		return std::nullopt;
+	}
+	if (parent_ != nullptr) {
+		// A region scope can explore the other direction only until its body is completely traced, so it
+		// decides on values its body created and nothing else: only those cannot be assigned afterwards.
+		const auto lastOuterRef = regionState().lastOuterRef;
+		for (const auto ref : constantSupport_) {
+			if (ref <= lastOuterRef) {
+				return std::nullopt;
+			}
+		}
+	}
+	return value->bits != 0;
 }
 
 void TraceContext::runScope(std::function<void()>& body) {
@@ -601,6 +677,7 @@ void TraceContext::initRegionScope(TraceContext& parent, uint32_t entry, uint32_
 	aliveVars.reset();
 	auto& region = regionState();
 	region.exitBlock = exit;
+	region.lastOuterRef = parent.state->executionTrace.lastValueRef;
 	region.attributes = attributes;
 	region.exitSnapshot.reset();
 	// Regions recorded by a previous engagement of this pooled scope belong to that
@@ -707,6 +784,7 @@ void TraceContext::traceRegion(std::function<void()>& regionFunction, const Regi
 	    reinterpret_cast<TagAddress>(__builtin_return_address(0)), trace.getArena());
 	auto& child = acquireChildScope();
 	child.initRegionScope(*this, entry, exit, recorder, attributes);
+	const auto firstDecision = trace.constantBranches.getDecisionCount();
 
 	// The region's attributes are metadata on the enclosing trace, not an operation in it:
 	// recorded once, here, against the blocks that bound the body about to be traced.
@@ -719,6 +797,12 @@ void TraceContext::traceRegion(std::function<void()>& regionFunction, const Regi
 	setActiveTracer(&child);
 	try {
 		child.runScope(regionFunction);
+		// A body that only reaches its end in a direction that a constant ruled out never completes when it
+		// runs. Tracing it has to complete all the same, as it does without constant branch folding: the
+		// decisions of the body are given up and the directions they kept back are explored.
+		while (trace.getBlock(exit).predecessors.empty() && trace.constantBranches.takeBackFrom(firstDecision)) {
+			child.runScope(regionFunction);
+		}
 	} catch (...) {
 		setActiveTracer(this);
 		trace.setCurrentRegion(enclosingRegion);
@@ -726,6 +810,8 @@ void TraceContext::traceRegion(std::function<void()>& regionFunction, const Regi
 	}
 	setActiveTracer(this);
 	trace.setCurrentRegion(enclosingRegion);
+	// The body is completely explored, so the branches it decided from constants stay decided.
+	trace.constantBranches.seal(firstDecision);
 
 	// The body may have released or re-keyed destructors this scope registered (a
 	// move-assignment between two vals declared outside the region does both), and it
@@ -777,11 +863,18 @@ std::unique_ptr<ExecutionTrace> TraceContext::trace(std::function<void()>& trace
 	tc->entryBlock_ = 0;
 	tc->parent_ = nullptr;
 	tc->runScope(traceFunction);
+	// A function that only returns in a direction that a constant ruled out is traced without a return. Its
+	// trace has to have the one it has without constant branch folding, so the decisions are given up.
+	while (executionTrace->returnRefs.empty() && executionTrace->constantBranches.takeBackFrom(0)) {
+		tc->runScope(traceFunction);
+	}
 	executionTrace->materializeCopySites();
 
 	// Clean up: reset state pointer. activeTracer is cleared by ActiveTracerGuard.
 	tc->state.reset();
-	// The trace is complete, so the blocks that only bounded region bodies can go.
+	// The trace is complete, so the branches that are still decided from a constant are folded, and the blocks
+	// that only bounded region bodies or folded branches can go.
+	executionTrace->foldDecidedBranches();
 	executionTrace->collapseRegionSeams();
 	resolveCalleeNames(*executionTrace, options);
 
@@ -858,10 +951,16 @@ std::unique_ptr<TraceModule> TraceContext::startTrace(std::list<compiler::Compil
 		entryBlock_ = 0;
 		parent_ = nullptr;
 		runScope(wrapperFunc);
+		// See Trace(): a function that only returns in a direction that a constant ruled out.
+		while (executionTrace.returnRefs.empty() && executionTrace.constantBranches.takeBackFrom(0)) {
+			runScope(wrapperFunc);
+		}
 		executionTrace.materializeCopySites();
 
 		state.reset();
-		// The trace is complete, so the blocks that only bounded region bodies can go.
+		// The trace is complete, so the branches that are still decided from a constant are folded, and the
+		// blocks that only bounded region bodies or folded branches can go.
+		executionTrace.foldDecidedBranches();
 		executionTrace.collapseRegionSeams();
 		resolveCalleeNames(executionTrace, options);
 		log::trace("Final trace: {}", executionTrace);

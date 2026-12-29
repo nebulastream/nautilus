@@ -18,6 +18,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         CompilationStatisticsTest.cpp
         ConcurrentCompilationTest.cpp
         ConcurrentExecutionTest.cpp
+        ConstantBranchFoldingTest.cpp
         DumpHelperTest.cpp
         FunctionPtrExecutionTest.cpp
 		InvokeExceptionExecutionTest.cpp
