@@ -1,0 +1,6 @@
+base commit c805c5e1e3769eae4b8f02c2bb86eb86d2d35622 (branch claude/bool-semantics-difftest); cases in HostObjects.hpp (prefix obj_), committed with these results
+nautilus installation /data-ssd/lukas/nautilus-booltest/inst-sc-off (Nautilus fbab708e, implicit val<bool>::operator bool, ENABLE_SHORT_CIRCUIT_BOOL off)
+compiler Ubuntu clang version 22.1.2 (1ubuntu1)
+host optimization -O0 and -O2 (build-O0, build-O2), CMAKE_BUILD_TYPE empty
+run: bool-difftest --filter obj_ --timeout 20 (4 shards per level; 3 later cases with --filter <name>)
+modes direct, mlir, cpp, bc, tbc, asmjit; inputs a,b in -2..2, out = {0,1,0,1,0,1,0,1}

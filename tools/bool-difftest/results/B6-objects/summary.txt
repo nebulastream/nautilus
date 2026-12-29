@@ -1,0 +1,67 @@
+rows per configuration and status
+  sc=off -O0       OK=88  DEVIATION=0  MISMATCH=124  TRACE-HANG=0  FAILS=0
+  sc=off -O2       OK=88  DEVIATION=0  MISMATCH=124  TRACE-HANG=0  FAILS=0
+
+cases that are not OK everywhere
+  obj_arrayElement
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_classAssignDiff
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_classSetter
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_functionPointer
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_lambdaCaptureRef
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_lambdaMutableState
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_mapIntErase
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_mapIntInsert
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_optionalInt
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_optionalValBothResetBeforeOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_rawPtrRepoint
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_rawPtrRepointVal
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_refParamMember
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_setInsert
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_sharedPtrReset
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_stdFunctionReassign
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_stringAppend
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_uniquePtrInt
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_unorderedMapIntInsert
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_valTempInBranch
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_variantOtherAlt
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecIntClear
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecIntIterate
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecIntPop
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecIntPush
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecIntPushBothDiff
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecIntResize
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecValAssignElement
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecValDiesBetweenOps
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecValPushClear
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_writeThroughPtr
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0

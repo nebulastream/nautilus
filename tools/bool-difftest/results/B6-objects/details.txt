@@ -1,0 +1,254 @@
+rows per configuration and status
+  sc=off -O0       OK=88  DEVIATION=0  MISMATCH=124  TRACE-HANG=0  FAILS=0
+  sc=off -O2       OK=88  DEVIATION=0  MISMATCH=124  TRACE-HANG=0  FAILS=0
+
+cases that are not OK everywhere
+  obj_arrayElement
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_classAssignDiff
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_classSetter
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_functionPointer
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_lambdaCaptureRef
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_lambdaMutableState
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_mapIntErase
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_mapIntInsert
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_optionalInt
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_optionalValBothResetBeforeOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_rawPtrRepoint
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_rawPtrRepointVal
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_refParamMember
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_setInsert
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_sharedPtrReset
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_stdFunctionReassign
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_stringAppend
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_uniquePtrInt
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_unorderedMapIntInsert
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_valTempInBranch
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_variantOtherAlt
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecIntClear
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecIntIterate
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecIntPop
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecIntPush
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecIntPushBothDiff
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecIntResize
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecValAssignElement
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecValDiesBetweenOps
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_vecValPushClear
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  obj_writeThroughPtr
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+
+== obj_arrayElement MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,0,1,0,1,0,1  mlir 1|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 0|0,2,0,1,0,1,0,1  cpp 1|0,2,0,1,0,1,0,1
+   bc: input #0: direct 0|0,2,0,1,0,1,0,1  bc 1|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 0|0,2,0,1,0,1,0,1  tbc 1|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 0|0,2,0,1,0,1,0,1  asmjit 1|0,2,0,1,0,1,0,1
+== obj_classAssignDiff MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 198|0,2,0,1,0,1,0,1  mlir 98|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 198|0,2,0,1,0,1,0,1  cpp 98|0,2,0,1,0,1,0,1
+   bc: input #0: direct 198|0,2,0,1,0,1,0,1  bc 98|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 198|0,2,0,1,0,1,0,1  tbc 98|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 198|0,2,0,1,0,1,0,1  asmjit 98|0,2,0,1,0,1,0,1
+== obj_classSetter MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,0,1,0,1,0,1  mlir 100|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 0|0,2,0,1,0,1,0,1  cpp 100|0,2,0,1,0,1,0,1
+   bc: input #0: direct 0|0,2,0,1,0,1,0,1  bc 100|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 0|0,2,0,1,0,1,0,1  tbc 100|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 0|0,2,0,1,0,1,0,1  asmjit 100|0,2,0,1,0,1,0,1
+== obj_functionPointer MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,2,0,1,0,1,0,1  mlir -20|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 98|0,2,0,1,0,1,0,1  cpp -20|0,2,0,1,0,1,0,1
+   bc: input #0: direct 98|0,2,0,1,0,1,0,1  bc -20|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 98|0,2,0,1,0,1,0,1  tbc -20|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 98|0,2,0,1,0,1,0,1  asmjit -20|0,2,0,1,0,1,0,1
+== obj_lambdaCaptureRef MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,0,1,0,1,0,1  mlir 1|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 0|0,2,0,1,0,1,0,1  cpp 1|0,2,0,1,0,1,0,1
+   bc: input #0: direct 0|0,2,0,1,0,1,0,1  bc 1|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 0|0,2,0,1,0,1,0,1  tbc 1|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 0|0,2,0,1,0,1,0,1  asmjit 1|0,2,0,1,0,1,0,1
+== obj_lambdaMutableState MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 1|0,2,0,1,0,1,0,1  mlir 2|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 1|0,2,0,1,0,1,0,1  cpp 2|0,2,0,1,0,1,0,1
+   bc: input #0: direct 1|0,2,0,1,0,1,0,1  bc 2|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 1|0,2,0,1,0,1,0,1  tbc 2|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 1|0,2,0,1,0,1,0,1  asmjit 2|0,2,0,1,0,1,0,1
+== obj_mapIntErase MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 2|0,2,0,1,0,1,0,1  mlir 1|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 2|0,2,0,1,0,1,0,1  cpp 1|0,2,0,1,0,1,0,1
+   bc: input #0: direct 2|0,2,0,1,0,1,0,1  bc 1|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 2|0,2,0,1,0,1,0,1  tbc 1|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 2|0,2,0,1,0,1,0,1  asmjit 1|0,2,0,1,0,1,0,1
+== obj_mapIntInsert MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,0,1,0,1,0,1  mlir 1|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 0|0,2,0,1,0,1,0,1  cpp 1|0,2,0,1,0,1,0,1
+   bc: input #0: direct 0|0,2,0,1,0,1,0,1  bc 1|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 0|0,2,0,1,0,1,0,1  tbc 1|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 0|0,2,0,1,0,1,0,1  asmjit 1|0,2,0,1,0,1,0,1
+== obj_optionalInt MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 2|0,2,0,1,0,1,0,1  mlir 1|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 2|0,2,0,1,0,1,0,1  cpp 1|0,2,0,1,0,1,0,1
+   bc: input #0: direct 2|0,2,0,1,0,1,0,1  bc 1|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 2|0,2,0,1,0,1,0,1  tbc 1|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 2|0,2,0,1,0,1,0,1  asmjit 1|0,2,0,1,0,1,0,1
+== obj_optionalValBothResetBeforeOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 2|0,2,0,1,0,1,0,1  mlir 1|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 2|0,2,0,1,0,1,0,1  cpp 1|0,2,0,1,0,1,0,1
+   bc: input #0: direct 2|0,2,0,1,0,1,0,1  bc 1|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 2|0,2,0,1,0,1,0,1  tbc 1|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 2|0,2,0,1,0,1,0,1  asmjit 1|0,2,0,1,0,1,0,1
+== obj_rawPtrRepoint MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 1|0,2,0,1,0,1,0,1  mlir 2|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 1|0,2,0,1,0,1,0,1  cpp 2|0,2,0,1,0,1,0,1
+   bc: input #0: direct 1|0,2,0,1,0,1,0,1  bc 2|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 1|0,2,0,1,0,1,0,1  tbc 2|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 1|0,2,0,1,0,1,0,1  asmjit 2|0,2,0,1,0,1,0,1
+== obj_rawPtrRepointVal MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #1: direct 8|0,2,0,1,0,1,0,1  mlir 9|0,2,0,1,0,1,0,1
+   cpp: input #1: direct 8|0,2,0,1,0,1,0,1  cpp 9|0,2,0,1,0,1,0,1
+   bc: input #1: direct 8|0,2,0,1,0,1,0,1  bc 9|0,2,0,1,0,1,0,1
+   tbc: input #1: direct 8|0,2,0,1,0,1,0,1  tbc 9|0,2,0,1,0,1,0,1
+   asmjit: input #1: direct 8|0,2,0,1,0,1,0,1  asmjit 9|0,2,0,1,0,1,0,1
+== obj_refParamMember MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,0,1,0,1,0,1  mlir 2|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 0|0,2,0,1,0,1,0,1  cpp 2|0,2,0,1,0,1,0,1
+   bc: input #0: direct 0|0,2,0,1,0,1,0,1  bc 2|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 0|0,2,0,1,0,1,0,1  tbc 2|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 0|0,2,0,1,0,1,0,1  asmjit 2|0,2,0,1,0,1,0,1
+== obj_setInsert MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 1|0,2,0,1,0,1,0,1  mlir 2|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 1|0,2,0,1,0,1,0,1  cpp 2|0,2,0,1,0,1,0,1
+   bc: input #0: direct 1|0,2,0,1,0,1,0,1  bc 2|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 1|0,2,0,1,0,1,0,1  tbc 2|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 1|0,2,0,1,0,1,0,1  asmjit 2|0,2,0,1,0,1,0,1
+== obj_sharedPtrReset MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 1|0,2,0,1,0,1,0,1  mlir 2|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 1|0,2,0,1,0,1,0,1  cpp 2|0,2,0,1,0,1,0,1
+   bc: input #0: direct 1|0,2,0,1,0,1,0,1  bc 2|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 1|0,2,0,1,0,1,0,1  tbc 2|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 1|0,2,0,1,0,1,0,1  asmjit 2|0,2,0,1,0,1,0,1
+== obj_stdFunctionReassign MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,2,0,1,0,1,0,1  mlir -20|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 98|0,2,0,1,0,1,0,1  cpp -20|0,2,0,1,0,1,0,1
+   bc: input #0: direct 98|0,2,0,1,0,1,0,1  bc -20|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 98|0,2,0,1,0,1,0,1  tbc -20|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 98|0,2,0,1,0,1,0,1  asmjit -20|0,2,0,1,0,1,0,1
+== obj_stringAppend MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 2|0,2,0,1,0,1,0,1  mlir 4|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 2|0,2,0,1,0,1,0,1  cpp 4|0,2,0,1,0,1,0,1
+   bc: input #0: direct 2|0,2,0,1,0,1,0,1  bc 4|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 2|0,2,0,1,0,1,0,1  tbc 4|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 2|0,2,0,1,0,1,0,1  asmjit 4|0,2,0,1,0,1,0,1
+== obj_uniquePtrInt MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 2|0,2,0,1,0,1,0,1  mlir 1|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 2|0,2,0,1,0,1,0,1  cpp 1|0,2,0,1,0,1,0,1
+   bc: input #0: direct 2|0,2,0,1,0,1,0,1  bc 1|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 2|0,2,0,1,0,1,0,1  tbc 1|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 2|0,2,0,1,0,1,0,1  asmjit 1|0,2,0,1,0,1,0,1
+== obj_unorderedMapIntInsert MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,0,1,0,1,0,1  mlir 1|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 0|0,2,0,1,0,1,0,1  cpp 1|0,2,0,1,0,1,0,1
+   bc: input #0: direct 0|0,2,0,1,0,1,0,1  bc 1|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 0|0,2,0,1,0,1,0,1  tbc 1|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 0|0,2,0,1,0,1,0,1  asmjit 1|0,2,0,1,0,1,0,1
+== obj_valTempInBranch MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,0,1,0,1,0,1  mlir 1|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 0|0,2,0,1,0,1,0,1  cpp 1|0,2,0,1,0,1,0,1
+   bc: input #0: direct 0|0,2,0,1,0,1,0,1  bc 1|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 0|0,2,0,1,0,1,0,1  tbc 1|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 0|0,2,0,1,0,1,0,1  asmjit 1|0,2,0,1,0,1,0,1
+== obj_variantOtherAlt MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,0,1,0,1,0,1  mlir 1|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 0|0,2,0,1,0,1,0,1  cpp 1|0,2,0,1,0,1,0,1
+   bc: input #0: direct 0|0,2,0,1,0,1,0,1  bc 1|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 0|0,2,0,1,0,1,0,1  tbc 1|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 0|0,2,0,1,0,1,0,1  asmjit 1|0,2,0,1,0,1,0,1
+== obj_vecIntClear MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 3|0,2,0,1,0,1,0,1  mlir 0|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 3|0,2,0,1,0,1,0,1  cpp 0|0,2,0,1,0,1,0,1
+   bc: input #0: direct 3|0,2,0,1,0,1,0,1  bc 0|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 3|0,2,0,1,0,1,0,1  tbc 0|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 3|0,2,0,1,0,1,0,1  asmjit 0|0,2,0,1,0,1,0,1
+== obj_vecIntIterate MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct -1|0,2,0,1,0,1,0,1  mlir 9|0,2,0,1,0,1,0,1
+   cpp: input #0: direct -1|0,2,0,1,0,1,0,1  cpp 9|0,2,0,1,0,1,0,1
+   bc: input #0: direct -1|0,2,0,1,0,1,0,1  bc 9|0,2,0,1,0,1,0,1
+   tbc: input #0: direct -1|0,2,0,1,0,1,0,1  tbc 9|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct -1|0,2,0,1,0,1,0,1  asmjit 9|0,2,0,1,0,1,0,1
+== obj_vecIntPop MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 2|0,2,0,1,0,1,0,1  mlir 1|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 2|0,2,0,1,0,1,0,1  cpp 1|0,2,0,1,0,1,0,1
+   bc: input #0: direct 2|0,2,0,1,0,1,0,1  bc 1|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 2|0,2,0,1,0,1,0,1  tbc 1|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 2|0,2,0,1,0,1,0,1  asmjit 1|0,2,0,1,0,1,0,1
+== obj_vecIntPush MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,0,1,0,1,0,1  mlir 1|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 0|0,2,0,1,0,1,0,1  cpp 1|0,2,0,1,0,1,0,1
+   bc: input #0: direct 0|0,2,0,1,0,1,0,1  bc 1|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 0|0,2,0,1,0,1,0,1  tbc 1|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 0|0,2,0,1,0,1,0,1  asmjit 1|0,2,0,1,0,1,0,1
+== obj_vecIntPushBothDiff MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 2|0,2,0,1,0,1,0,1  mlir 1|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 2|0,2,0,1,0,1,0,1  cpp 1|0,2,0,1,0,1,0,1
+   bc: input #0: direct 2|0,2,0,1,0,1,0,1  bc 1|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 2|0,2,0,1,0,1,0,1  tbc 1|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 2|0,2,0,1,0,1,0,1  asmjit 1|0,2,0,1,0,1,0,1
+== obj_vecIntResize MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 1|0,2,0,1,0,1,0,1  mlir 4|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 1|0,2,0,1,0,1,0,1  cpp 4|0,2,0,1,0,1,0,1
+   bc: input #0: direct 1|0,2,0,1,0,1,0,1  bc 4|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 1|0,2,0,1,0,1,0,1  tbc 4|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 1|0,2,0,1,0,1,0,1  asmjit 4|0,2,0,1,0,1,0,1
+== obj_vecValAssignElement MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct -2|0,2,0,1,0,1,0,1  mlir 98|0,2,0,1,0,1,0,1
+   cpp: input #0: direct -2|0,2,0,1,0,1,0,1  cpp 98|0,2,0,1,0,1,0,1
+   bc: input #0: direct -2|0,2,0,1,0,1,0,1  bc 98|0,2,0,1,0,1,0,1
+   tbc: input #0: direct -2|0,2,0,1,0,1,0,1  tbc 98|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct -2|0,2,0,1,0,1,0,1  asmjit 98|0,2,0,1,0,1,0,1
+== obj_vecValDiesBetweenOps MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,1,1,0,1,0,1  mlir 1|0,2,1,1,0,1,0,1
+   cpp: input #0: direct 0|0,2,1,1,0,1,0,1  cpp 1|0,2,1,1,0,1,0,1
+   bc: input #0: direct 0|0,2,1,1,0,1,0,1  bc 1|0,2,1,1,0,1,0,1
+   tbc: input #0: direct 0|0,2,1,1,0,1,0,1  tbc 1|0,2,1,1,0,1,0,1
+   asmjit: input #0: direct 0|0,2,1,1,0,1,0,1  asmjit 1|0,2,1,1,0,1,0,1
+== obj_vecValPushClear MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,0,1,0,1,0,1  mlir 1|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 0|0,2,0,1,0,1,0,1  cpp 1|0,2,0,1,0,1,0,1
+   bc: input #0: direct 0|0,2,0,1,0,1,0,1  bc 1|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 0|0,2,0,1,0,1,0,1  tbc 1|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 0|0,2,0,1,0,1,0,1  asmjit 1|0,2,0,1,0,1,0,1
+== obj_writeThroughPtr MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 2|0,2,0,1,0,1,0,1  mlir 1|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 2|0,2,0,1,0,1,0,1  cpp 1|0,2,0,1,0,1,0,1
+   bc: input #0: direct 2|0,2,0,1,0,1,0,1  bc 1|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 2|0,2,0,1,0,1,0,1  tbc 1|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 2|0,2,0,1,0,1,0,1  asmjit 1|0,2,0,1,0,1,0,1

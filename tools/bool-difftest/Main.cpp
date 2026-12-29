@@ -5,6 +5,7 @@
 // Usage: bool-difftest [--shard i/n] [--filter substring] [--modes direct,mlir,...] [--timeout seconds]
 #include "Handwritten.hpp"
 #include "HostSources.hpp"
+#include "HostObjects.hpp"
 #include "HostState.hpp"
 #include "Registry.hpp"
 
@@ -24,6 +25,7 @@
 #define BDT_HAND_ENTRY(fn) BDT_ENTRY(bdt::hand, fn),
 #define BDT_HOST_ENTRY(fn) BDT_ENTRY(bdt::host, fn),
 #define BDT_SOURCES_ENTRY(fn) BDT_ENTRY(bdt::sources, fn),
+#define BDT_OBJECTS_ENTRY(fn) BDT_ENTRY(bdt::objects, fn),
 
 /// Defined by the generated cases (gen.py), if they are built in
 __attribute__((weak)) void addGeneratedCases(std::vector<Case>&) {
@@ -32,6 +34,7 @@ __attribute__((weak)) void addGeneratedCases(std::vector<Case>&) {
 static std::vector<Case> allCases() {
 	std::vector<Case> cases {BDT_HANDWRITTEN_CASES(BDT_HAND_ENTRY) BDT_HOST_STATE_CASES(BDT_HOST_ENTRY)
 	                            BDT_HOST_SOURCES_CASES(BDT_SOURCES_ENTRY)};
+	                        BDT_HOST_OBJECTS_CASES(BDT_OBJECTS_ENTRY)};
 	addGeneratedCases(cases);
 	return cases;
 }
