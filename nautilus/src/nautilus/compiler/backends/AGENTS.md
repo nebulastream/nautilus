@@ -289,6 +289,11 @@ parts follow each other their includes are between `clang-format off` and `on`, 
 - `A64NirLowering.cpp` has the compare fusion, if conversion, constant division and the single read of the exception
   frame. An `and` / `or` of compares is a chain of `ccmp` / `fccmp` (`kChain`), of any compares, not only of ranges. The extension of an `i32` index belongs to the address there (`kExtendedIndex`: `[x0, w1, sxtw #3]`), which is
   why it needs no extended loop counters. Not mirrored: block threading, the `lea` rule, constant add chains.
+- Conditions stay in the flags on AArch64 (`findChain`, `kIncrement`; `filterRanges` 20% faster, TPC-H Q19 7%): a chain
+  takes a bool in a register, or a second chain, as one more `ccmp b, #0`, and adding a condition to a count is one
+  `cinc`. A `cset` that is tested again costs three instructions, two of which need one of the few units that set flags:
+  that is what limits such a loop, not its loads. A chain with a bool whose result nothing takes from the flags stays an
+  `and` / `orr` (`undoChains`), which is a cycle faster for a bool that a loop carries.
 - Bit tests and rotations on AArch64 (`markBitTest`, `markRotation`; `flagSum` and `validitySum` have one instruction
   less per iteration, `rotateHash` two):
   - A branch on one bit is a `tbz` / `tbnz`, any other test a `tst`. There is no conditional `tst`: in a chain of

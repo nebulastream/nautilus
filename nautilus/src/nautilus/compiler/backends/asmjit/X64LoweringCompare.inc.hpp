@@ -652,6 +652,14 @@ void lowerSelect(uint32_t id, const nir::Inst& inst) {
 		// both values are computed already: a cmov replaces the two-way branch and its misprediction risk
 		const unsigned ow = opBitsOf(t);
 		if (const auto flag = zeroOrOne(inst.b, inst.c)) {
+			if (!fused && nir::isValueRef(inst.a)) { // the low byte of a bool is 0 or 1 already
+				const Gp d = destGp(id, inst.a);
+				cc.movzx(d.r32(), gp(inst.a).r8());
+				if (!*flag) {
+					cc.xor_(d.r32(), 1);
+				}
+				return;
+			}
 			Gp d = cc.newInt64();
 			cc.xor_(d.r32(), d.r32());
 			const auto cond = emitCondition();
