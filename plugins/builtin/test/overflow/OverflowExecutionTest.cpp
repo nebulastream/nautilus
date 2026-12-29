@@ -138,6 +138,7 @@ TEST_CASE("overflow: an artifact has no payload and says why", "[overflow][artif
 TEST_CASE("overflow: through the fallbacks, and with every operation kept", "[overflow]") {
 	nautilus::testing::forEachStage(exercise, {.interpreter = false, .evaluator = false, .tweak = [](auto& options) {
 		                                           options.setOption("mlir.enableIntrinsics", false);
+		                                           options.setOption("asmjit.enableIntrinsics", false);
 		                                           options.setOption("ir.expandExtensions", false);
 		                                           options.setOption("ir.extensionTraits", false);
 	                                           }});
