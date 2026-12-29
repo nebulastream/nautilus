@@ -59,7 +59,7 @@ BDT_CASE(guardedIndex) {
 
 /// a traced condition stored in a C++ bool, used twice; a common store between the uses
 BDT_CASE(storedBoolTwice) {
-	bool c = a > b;
+	bool c = static_cast<bool>(a > b);
 	if (c) {
 		bump(out, 0);
 	}
@@ -72,7 +72,7 @@ BDT_CASE(storedBoolTwice) {
 
 /// like storedBoolTwice, but the uses assign the accumulator (the paths keep different values alive)
 BDT_CASE(storedBoolTwiceAcc) {
-	bool c = a > b;
+	bool c = static_cast<bool>(a > b);
 	I acc = I(0);
 	if (c) {
 		acc = acc + I(1);
@@ -86,7 +86,7 @@ BDT_CASE(storedBoolTwiceAcc) {
 
 /// a traced condition stored in a C++ bool, both paths of the first use end in the same store
 BDT_CASE(storedBoolSameTail) {
-	bool c = a > b;
+	bool c = static_cast<bool>(a > b);
 	if (c) {
 		bump(out, 0);
 	} else {
@@ -101,7 +101,7 @@ BDT_CASE(storedBoolSameTail) {
 
 /// stored C++ bool only used after a common runtime call
 BDT_CASE(storedBoolAfterCall) {
-	bool c = a > b;
+	bool c = static_cast<bool>(a > b);
 	callBump(out, 1);
 	if (c) {
 		bump(out, 2);
@@ -111,7 +111,7 @@ BDT_CASE(storedBoolAfterCall) {
 
 /// stored C++ bool, no use between the conversion and the common store
 BDT_CASE(storedBoolNoUseBetween) {
-	bool c = a > b;
+	bool c = static_cast<bool>(a > b);
 	bump(out, 1);
 	bump(out, 4);
 	if (c) {
@@ -122,7 +122,7 @@ BDT_CASE(storedBoolNoUseBetween) {
 
 /// stored C++ bool feeds a static condition together with S1
 BDT_CASE(storedBoolAndStatic) {
-	bool c = a > b;
+	bool c = static_cast<bool>(a > b);
 	bump(out, 1);
 	if (c && S1) {
 		bump(out, 2);
@@ -135,7 +135,7 @@ BDT_CASE(storedBoolAndStatic) {
 
 /// stored C++ bool from a call with a side effect, used after a common store
 BDT_CASE(storedBoolFromCall) {
-	bool c = callCmp(out, 0, a, 0);
+	bool c = static_cast<bool>(callCmp(out, 0, a, 0));
 	bump(out, 1);
 	if (c) {
 		bump(out, 2);
@@ -145,8 +145,8 @@ BDT_CASE(storedBoolFromCall) {
 
 /// two stored C++ bools combined later
 BDT_CASE(twoStoredBools) {
-	bool c1 = a > I(0);
-	bool c2 = b > I(0);
+	bool c1 = static_cast<bool>(a > I(0));
+	bool c2 = static_cast<bool>(b > I(0));
 	bump(out, 1);
 	if (c1 && !c2) {
 		bump(out, 2);
@@ -159,7 +159,7 @@ BDT_CASE(twoStoredBools) {
 
 /// stored C++ bool used in a traced loop
 BDT_CASE(storedBoolInLoop) {
-	bool c = a > b;
+	bool c = static_cast<bool>(a > b);
 	I acc = I(0);
 	for (I i = I(0); i < I(3); i = i + I(1)) {
 		bump(out, 1);
@@ -226,7 +226,7 @@ BDT_CASE(ternarySameTail) {
 
 /// negation of a stored C++ bool and of a val<bool>
 BDT_CASE(notStoredAndVal) {
-	bool c = !(a > b);
+	bool c = static_cast<bool>(!(a > b));
 	auto v = !(a == b);
 	bump(out, 1);
 	if (c) {
@@ -271,7 +271,7 @@ BDT_CASE(mixedNested) {
 
 /// early return from a stored C++ bool after a common store
 BDT_CASE(storedBoolEarlyReturn) {
-	bool c = a > b;
+	bool c = static_cast<bool>(a > b);
 	bump(out, 1);
 	if (c) {
 		return I(7);
@@ -283,7 +283,7 @@ BDT_CASE(storedBoolEarlyReturn) {
 /// result of && returned through a C++ bool function
 template <class I>
 bool bothPositive(I x, I y) {
-	return x > I(0) && y > I(0);
+	return static_cast<bool>(x > I(0) && y > I(0));
 }
 BDT_CASE(boolHelperFunction) {
 	bool c = bothPositive(a, b);
@@ -300,7 +300,7 @@ bool helperEarly(I x, I y) {
 	if (x > I(0)) {
 		return true;
 	}
-	return y > I(0);
+	return static_cast<bool>(y > I(0));
 }
 BDT_CASE(boolHelperEarlyReturn) {
 	I acc = I(0);
@@ -440,7 +440,7 @@ auto sameTruth(bool x, decltype(I(0) > I(0)) y) {
 BDT_CASE(orResultAsArgument) {
 	I acc = I(0);
 	if constexpr (isTraced<I>) {
-		bool x = (a < I(0)) || (a >= b); // explicit C++ bool, as short-circuit bools produce implicitly
+		bool x = static_cast<bool>((a < I(0)) || (a >= b)); // explicit C++ bool, as short-circuit bools produce implicitly
 		if (sameTruth<I>(x, b < I(0))) {
 			bump(out, 4);
 		}

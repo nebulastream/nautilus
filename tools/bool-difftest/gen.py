@@ -114,7 +114,8 @@ class Gen:
             self.emit(indent, "}")
         elif kind == "storebool":
             name = self.fresh("c")
-            self.emit(indent, f"{self.stored_type()} {name} = {self.cond()};")
+            value = self.cond() if self.bool_type != "cxx" else f"static_cast<bool>({self.cond()})"
+            self.emit(indent, f"{self.stored_type()} {name} = {value};")
             self.scopes[-1].append(name)
         elif kind == "storeauto":
             name = self.fresh("v")
@@ -141,15 +142,19 @@ class Gen:
             name = self.fresh("c")
             self.emit(indent, f"{self.stored_type()} {name} = [&]() -> {self.stored_type()} {{")
             self.emit(indent + 1, f"if ({self.cond()}) {{")
-            self.emit(indent + 2, f"return {self.cond()};")
+            self.emit(indent + 2, f"return {self.wrap(self.cond())};")
             self.emit(indent + 1, "}")
-            self.emit(indent + 1, f"return {self.cond()};")
+            self.emit(indent + 1, f"return {self.wrap(self.cond())};")
             self.emit(indent, "}();")
             self.scopes[-1].append(name)
         elif kind == "break":
             self.emit(indent, f"if ({self.cond()}) {{ break; }}")
         elif kind == "continue":
             self.emit(indent, f"if ({self.cond()}) {{ continue; }}")
+
+    def wrap(self, cond):
+        """a traced condition converted to a C++ bool: explicit since val<bool>::operator bool is explicit"""
+        return f"static_cast<bool>({cond})" if self.bool_type == "cxx" else cond
 
     def stored_type(self):
         return "bool" if self.bool_type == "cxx" else "B"
