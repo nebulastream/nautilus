@@ -10,7 +10,9 @@
 #include "HostState.hpp"
 #include "Registry.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
@@ -76,6 +78,22 @@ static std::string runInChild(TracedFn fn, const std::string& mode, int timeoutS
 		try {
 			nautilus::engine::Options options;
 			options.setOption("engine.Compilation", mode != "direct");
+			/// BDT_OPTIONS="name=value,...": more options (true/false as bool, digits as int, else a string)
+			if (const char* extra = std::getenv("BDT_OPTIONS")) {
+				std::stringstream list(extra);
+				for (std::string item; std::getline(list, item, ',');) {
+					const auto eq = item.find('=');
+					if (eq == std::string::npos)
+						continue;
+					const std::string name = item.substr(0, eq), value = item.substr(eq + 1);
+					if (value == "true" || value == "false")
+						options.setOption(name, value == "true");
+					else if (!value.empty() && std::all_of(value.begin(), value.end(), ::isdigit))
+						options.setOption(name, std::stoi(value));
+					else
+						options.setOption(name, value);
+				}
+			}
 			if (mode != "direct") {
 				options.setOption("engine.backend", mode);
 			}
