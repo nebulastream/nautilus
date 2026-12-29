@@ -141,8 +141,7 @@ PROGRAM_TEST("condition-chain-tests/sharedCompare", sharedCompare) {
 				for (const bool b : {false, true}) {
 					const int64_t first = x + (x < y && a), second = y + (x < y || b);
 					INFO(x << " " << y << " " << a << " " << b);
-					REQUIRE(f(x, y, a, b) ==
-					        first * 1000 + second * 10 + (x < y && y > 3 ? first : second) + (a && b));
+					REQUIRE(f(x, y, a, b) == first * 1000 + second * 10 + (x < y && y > 3 ? first : second) + (a && b));
 				}
 			}
 		}
