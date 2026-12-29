@@ -1,0 +1,14 @@
+{
+	"name": "nautilus-wasm",
+	"version": "0.4.0",
+	"private": true,
+	"description": "Compiles functions while the program runs: the JavaScript API of Nautilus",
+	"license": "MIT",
+	"type": "module",
+	"engines": { "node": ">=24" },
+	"exports": {
+		".": { "types": "./index.d.mts", "default": "./index.mjs" },
+		"./raw": "./nautilus-wasm.mjs"
+	},
+	"files": ["index.mjs", "index.d.mts", "nautilus-wasm.mjs", "nautilus-wasm.wasm"]
+}

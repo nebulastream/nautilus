@@ -292,4 +292,4 @@ The [Rust API](rust-api.md) is a complete binding. Generators of bindings can re
 bindgen; `-DENABLE_C_API_RUST_TEST=ON` adds it to the tests. The few `static inline` functions, such as
 `nautilus_string_ref`, only fill in a struct, which a binding does itself.
 
-The [WebAssembly plugin](wasm-plugin.md) makes a module of the C API for JavaScript.
+The [WebAssembly plugin](wasm-plugin.md) has an API for JavaScript.

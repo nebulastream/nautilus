@@ -557,7 +557,9 @@ jobs:
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           cmake --build --preset wasm
-      - name: test the C API, the JavaScript module and the .nir programs
+      - name: check the types of the JavaScript API
+        run: npx --yes --package typescript@6.0.3 tsc -p plugins/wasm/test
+      - name: test the C API, the JavaScript API and the .nir programs
         shell: bash
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"

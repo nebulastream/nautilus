@@ -10,6 +10,7 @@ target_link_options(nautilus-wasm-tests PRIVATE -sNODERAWFS=1 -sEXIT_RUNTIME=1)
 include(Catch)
 catch_discover_tests(nautilus-wasm-tests)
 
-# the module that a JavaScript program loads
-add_test(NAME nautilus-wasm-module-test
-        COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_CURRENT_SOURCE_DIR}/ModuleTest.mjs $<TARGET_FILE:nautilus-wasm>)
+# the package, as a JavaScript program uses it
+add_test(NAME nautilus-wasm-js-tests
+        COMMAND ${CMAKE_COMMAND} -E env NAUTILUS_WASM_PACKAGE=$<TARGET_FILE_DIR:nautilus-wasm>
+        ${CMAKE_CROSSCOMPILING_EMULATOR} --test ${CMAKE_CURRENT_SOURCE_DIR}/api.test.mjs)
