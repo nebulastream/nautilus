@@ -138,7 +138,7 @@ Some functions stay calls although they are marked. The pass names them while yo
 - a function that uses a `thread_local` variable,
 - a function with inline assembly (an empty compiler barrier is fine).
 
-In a build with a sanitizer, inlined code is not instrumented, like all generated code.
+Inlined code has no checks of AddressSanitizer or ThreadSanitizer, like all generated code. Those of UndefinedBehaviorSanitizer stay in it.
 
 Note: `NAUTILUS_INLINE` only works with Clang. On GCC, it is a no-op.
 
