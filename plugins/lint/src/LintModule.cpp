@@ -10,6 +10,7 @@ public:
 		registerLoopWithoutStaticIterationCheck(factories);
 		registerTracedBranchReturnsCheck(factories);
 		registerTracedBranchTailCollisionCheck(factories);
+		registerUntracedStateInTracedBranchCheck(factories);
 	}
 };
 }} // namespace nautilus::lint
