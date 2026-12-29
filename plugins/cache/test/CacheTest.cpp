@@ -1757,7 +1757,9 @@ TEST_CASE("Tiering: a promotion stores the code of a module with raw addresses",
 	}
 	const TemporaryDirectory directory;
 	std::array<int64_t, 2> values {1, 2};
-	CachedEngine cached(optionsFor("", directory.path()));
+	auto options = optionsFor("", directory.path());
+	options.setOption("engine.tiered.promotion", std::string("eager")); // promoted without being called
+	CachedEngine cached(options);
 	auto a = cached.compile("", reads(&values[0]));
 	REQUIRE(a.waitForPromotion(std::chrono::seconds(60)));
 	CHECK(a.promotionStatus().error.empty());
@@ -1890,7 +1892,9 @@ TEST_CASE("Tiering: a promotion stores the code, and a hit starts at tier 1", "[
 	const TemporaryDirectory directory;
 	std::atomic<int> traces {0};
 	{
-		CachedEngine cold(optionsFor("", directory.path()));
+		auto options = optionsFor("", directory.path());
+		options.setOption("engine.tiered.promotion", std::string("eager")); // promoted without being called
+		CachedEngine cold(options);
 		auto module = cold.compile("key", sample(traces));
 		REQUIRE(module.waitForPromotion(std::chrono::seconds(60)));
 		CHECK(module.promotionStatus().error.empty());

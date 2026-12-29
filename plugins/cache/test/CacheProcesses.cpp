@@ -65,6 +65,9 @@ int run(const std::string& directory, bool warm) {
 		Options options;
 		if (!backend.empty()) {
 			options.setOption("engine.backend", backend);
+		} else {
+			// the first process stores the code of tier 1 before it calls the function
+			options.setOption("engine.tiered.promotion", std::string("eager"));
 		}
 		options.setOption("engine.cache.directory", directory + "/" + (backend.empty() ? "tiered" : backend));
 		options.setOption("engine.cache.key", std::string("guarded"));
