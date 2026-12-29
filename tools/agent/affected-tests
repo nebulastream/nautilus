@@ -45,6 +45,7 @@ PLUGINS = {
     "cache": ["nautilus-cache-tests", "nautilus-cache-gpu-tests"],
     "gpu": ["nautilus-gpu-execution-tests", "nautilus-gpu-source-tests", "nautilus-gpu-tracing-tests",
             "nautilus-gpu-codegen-tests", "nautilus-gpu-fuzz-replay"],
+    "wasm": ["nautilus-wasm-tests", "nautilus-wasm-plugin-tests", "nautilus-nir-wasm"],
     "lint": ["nautilus-lint-tests"],
 }
 # targets that a default (`dev`) configure does not build
@@ -220,6 +221,7 @@ def self_test():
         (["plugins/std/src/string.cpp"], ["nautilus-std-tests"], [FORMAT_CHECK]),
         (["plugins/simd/include/nautilus/simd.hpp"], ["nautilus-simd-nir-tests", "nautilus-simd-tests"], [FORMAT_CHECK]),
         (["plugins/cache/src/Cache.cpp"], ["nautilus-cache-tests", "nautilus-cache-gpu-tests"], [FORMAT_CHECK]),
+        (["plugins/wasm/src/WasmLowering.cpp"], ["nautilus-nir-wasm", "nautilus-wasm-plugin-tests", "nautilus-wasm-tests"], [FORMAT_CHECK]),
         (["plugins/lint/src/LintModule.cpp"], ["nautilus-lint-tests"], [FORMAT_CHECK]),
         (["nautilus/test/nir-tests/compat/0.4.0/calls.nart"], [EXECUTION], []),
         (["nautilus/test/val-tests/ValueTest.cpp"], [VALUE], [FORMAT_CHECK]),
