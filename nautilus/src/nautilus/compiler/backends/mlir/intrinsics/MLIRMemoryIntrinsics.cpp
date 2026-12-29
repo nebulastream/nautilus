@@ -27,10 +27,7 @@ bool replaceWithMemcpyIntrinsic(NirIntrinsicCall& call) {
 	auto count = call.args[2];
 
 	// Create memcpy intrinsic: llvm.memcpy(dest, src, len, isVolatile)
-	auto isVolatile = ::mlir::LLVM::ConstantOp::create(*builder, builder->getUnknownLoc(), builder->getI1Type(),
-	                                                   builder->getBoolAttr(false));
-
-	::mlir::LLVM::MemcpyOp::create(*builder, builder->getUnknownLoc(), dest, src, count, isVolatile);
+	::mlir::LLVM::MemcpyOp::create(*builder, builder->getUnknownLoc(), dest, src, count, /*isVolatile=*/false);
 
 	// memcpy returns the destination pointer
 	call.result = dest;
@@ -45,10 +42,7 @@ bool replaceWithMemmoveIntrinsic(NirIntrinsicCall& call) {
 	auto count = call.args[2];
 
 	// Create memmove intrinsic: llvm.memmove(dest, src, len, isVolatile)
-	auto isVolatile = ::mlir::LLVM::ConstantOp::create(*builder, builder->getUnknownLoc(), builder->getI1Type(),
-	                                                   builder->getBoolAttr(false));
-
-	::mlir::LLVM::MemmoveOp::create(*builder, builder->getUnknownLoc(), dest, src, count, isVolatile);
+	::mlir::LLVM::MemmoveOp::create(*builder, builder->getUnknownLoc(), dest, src, count, /*isVolatile=*/false);
 
 	// memmove returns the destination pointer
 	call.result = dest;
@@ -67,10 +61,8 @@ bool replaceWithMemsetIntrinsic(NirIntrinsicCall& call) {
 	auto truncatedValue = ::mlir::LLVM::TruncOp::create(*builder, builder->getUnknownLoc(), i8Type, value);
 
 	// Create memset intrinsic: llvm.memset(dest, val, len, isVolatile)
-	auto isVolatile = ::mlir::LLVM::ConstantOp::create(*builder, builder->getUnknownLoc(), builder->getI1Type(),
-	                                                   builder->getBoolAttr(false));
-
-	::mlir::LLVM::MemsetOp::create(*builder, builder->getUnknownLoc(), dest, truncatedValue, count, isVolatile);
+	::mlir::LLVM::MemsetOp::create(*builder, builder->getUnknownLoc(), dest, truncatedValue, count,
+	                               /*isVolatile=*/false);
 
 	// memset returns the destination pointer
 	call.result = dest;
