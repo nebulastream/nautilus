@@ -23,7 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <asmjit/a64.h>
-#include <asmjit/arm/armutils.h>
+#include <asmjit/arm/arm_utils.h>
 #include <bit>
 #include <chrono>
 #include <cstring>
@@ -52,8 +52,8 @@ namespace {
 
 class ThrowOnError : public ::asmjit::ErrorHandler {
 public:
-	void handleError(::asmjit::Error err, const char* message, ::asmjit::BaseEmitter* /*origin*/) override {
-		fprintf(stderr, "[AsmJit/A64] Error %u: %s\n", err, message ? message : "(null)");
+	void handle_error(::asmjit::Error err, const char* message, ::asmjit::BaseEmitter* /*origin*/) override {
+		fprintf(stderr, "[AsmJit/A64] Error %u: %s\n", static_cast<uint32_t>(err), message ? message : "(null)");
 		throw std::runtime_error(std::string("AsmJit/A64 error: ") + (message ? message : "unknown"));
 	}
 };
@@ -163,7 +163,7 @@ struct Fn {
 	uint32_t index = 0;
 	std::span<const nir::Inst> insts;
 	std::span<const nir::BlockRecord> blocks;
-	std::vector<BaseReg> regs;
+	std::vector<Reg> regs;
 	std::vector<uint32_t> useCount;
 	std::vector<uint32_t> blockOf;     ///< the block that computes the instruction: its own, or see `invariants`
 	BranchThreading threading;         ///< the edges that pass blocks
@@ -203,13 +203,13 @@ public:
 	    : m_(module), cc(&code), intrinsics_(intrinsics), host_(host), statistics_(statistics),
 	      extensions_(module, cc, *this, options), notes_(module, cc, dumped) {
 		if (CodeMarks::wanted(options)) {
-			marks_.attach(cc);
+			marks_.attach();
 		}
 		// Runs after the register allocator whatever the options: without it a large frame puts stack slots out of
 		// reach of a load's or store's offset (#602)
-		cc.addPassT<A64MemOffsetLegalizationPass>(statistics);
+		cc.add_pass<A64MemOffsetLegalizationPass>(statistics);
 		if (options.getOptionOrDefault<bool>("asmjit.enablePostRAPeephole", true)) {
-			cc.addPassT<A64PostRAPeepholePass>(statistics);
+			cc.add_pass<A64PostRAPeepholePass>(statistics);
 		}
 		branchFusion_ = options.getOptionOrDefault<bool>("asmjit.enableBranchFusion", true);
 		constFolding_ = options.getOptionOrDefault<bool>("asmjit.enableConstFolding", true);
@@ -237,7 +237,7 @@ public:
 			if (record.level != static_cast<uint8_t>(nir::Level::SSA)) {
 				throw RuntimeException("asmjit: function #" + std::to_string(i) + " is not an SSA function");
 			}
-			nodes_[i] = cc.newFunc(signatureOf(m_.signatures[record.signature]));
+			nodes_[i] = cc.new_func(signatureOf(m_.signatures[record.signature]));
 			nodesByName_[std::string(m_.name(record.nameId))] = nodes_[i];
 		}
 		const auto loweringStart = std::chrono::steady_clock::now();
@@ -289,15 +289,15 @@ public:
 		if (irDump != nullptr) {
 			::asmjit::String sb;
 			::asmjit::FormatOptions formatOptions;
-			::asmjit::Formatter::formatNodeList(sb, formatOptions, &cc);
+			::asmjit::Formatter::format_node_list(sb, formatOptions, &cc);
 			irDump->assign(sb.data(), sb.size());
 		}
 		if (branchesOnBit_) {
 			// the last pass: it depends on where the code of the others ends up
-			cc.addPassT<A64BranchRangeLegalizationPass>(statistics_);
+			cc.add_pass<A64BranchRangeLegalizationPass>(statistics_);
 		}
 		const auto finalizeStart = std::chrono::steady_clock::now();
-		cc.finalize();
+		marks_.finalize<a64::Compiler, a64::Assembler>(cc);
 		if (statistics_ != nullptr) {
 			// the builder nodes (this file), then AsmJit's register allocation, the peephole pass and the encoding
 			statistics_->set("asmjit.lowering.ms",
@@ -365,12 +365,12 @@ private:
 	}
 	FuncSignature describe(const nir::SignatureRecord& sig, bool withTarget) const {
 		FuncSignature out;
-		out.setRet(asmjitType(sig.result));
+		out.set_ret(asmjitType(sig.result));
 		if (withTarget) {
-			out.addArg(::asmjit::TypeId::kUIntPtr);
+			out.add_arg(::asmjit::TypeId::kUIntPtr);
 		}
 		for (uint32_t p = 0; p < sig.paramCount; ++p) {
-			out.addArg(asmjitType(m_.paramType(sig, p)));
+			out.add_arg(asmjitType(m_.paramType(sig, p)));
 		}
 		return out;
 	}
@@ -399,7 +399,7 @@ private:
 	Vec floatOperand(Ref r) override {
 		return vec(r);
 	}
-	const BaseReg& extensionOperand(Ref r) override {
+	const Reg& extensionOperand(Ref r) override {
 		return regOf(r);
 	}
 	Mem addressOperand(Ref r, uint32_t /*size*/) override {
@@ -413,23 +413,23 @@ private:
 	}
 
 	Gp gpConst(uint64_t bits) {
-		Gp g = cc.newInt64();
+		Gp g = newInt64(cc);
 		cc.mov(g, Imm(bits));
 		return g;
 	}
 
 	Vec newVec(TypeId t) {
-		return t == TypeId::F32 ? cc.newVecS() : cc.newVecD();
+		return t == TypeId::F32 ? cc.new_vec_s() : cc.new_vec_d();
 	}
 
 	/// A float constant, built through a general register (`fmov` takes W for S and X for D).
 	void loadFloatConst(const Vec& v, uint64_t bits, TypeId t) {
 		if (t == TypeId::F32) {
-			Gp tmp = cc.newUInt32();
+			Gp tmp = cc.new_gp32();
 			cc.mov(tmp, static_cast<uint32_t>(bits));
 			cc.fmov(v, tmp);
 		} else {
-			Gp tmp = cc.newUInt64();
+			Gp tmp = cc.new_gp64();
 			cc.mov(tmp, bits);
 			cc.fmov(v, tmp);
 		}
@@ -446,7 +446,7 @@ private:
 			    index.isSigned && nir::isValueRef(narrow) && F().signExtended[narrow] != 0) {
 				return regOf(narrow).as<Gp>().x(); // loaded by `ldrsw`
 			}
-			const Gp wide = cc.newInt64();
+			const Gp wide = newInt64(cc);
 			index.isSigned ? cc.sxtw(wide.x(), index.reg) : cc.mov(wide.w(), index.reg);
 			return wide;
 		}
@@ -471,8 +471,8 @@ private:
 		return regOf(r).as<Vec>();
 	}
 
-	const BaseReg& regOf(Ref r) {
-		if (!nir::isValueRef(r) || r >= F().regs.size() || !F().regs[r].isValid()) {
+	const Reg& regOf(Ref r) {
+		if (!nir::isValueRef(r) || r >= F().regs.size() || !F().regs[r].is_valid()) {
 			throw RuntimeException("asmjit: value %" + std::to_string(r) + " is used before it is lowered");
 		}
 		return F().regs[r];
@@ -480,16 +480,16 @@ private:
 
 	/// The register of value `id`: a value of a block that is lowered twice keeps the register of its first lowering.
 	Gp defGp(uint32_t id) {
-		if (F().regs[id].isValid()) {
+		if (F().regs[id].is_valid()) {
 			return F().regs[id].as<Gp>();
 		}
-		Gp g = cc.newInt64();
+		Gp g = newInt64(cc);
 		F().regs[id] = g;
 		return g;
 	}
 
 	Vec defVec(uint32_t id, TypeId t) {
-		if (F().regs[id].isValid()) {
+		if (F().regs[id].is_valid()) {
 			return F().regs[id].as<Vec>();
 		}
 		Vec v = newVec(t);
@@ -502,11 +502,11 @@ private:
 		    (f_->inlined && f_->insts[r].op == static_cast<uint16_t>(N::BlockArg))) {
 			return false;
 		}
-		return f_->deferred[r] == 0 && f_->useCount[r] == 1 && f_->blockOf[r] == f_->block && f_->regs[r].isValid();
+		return f_->deferred[r] == 0 && f_->useCount[r] == 1 && f_->blockOf[r] == f_->block && f_->regs[r].is_valid();
 	}
 
 	Gp destGp(uint32_t id, Ref candidate, bool* reused = nullptr) {
-		if (canReuse(candidate) && f_->regs[candidate].isGp()) {
+		if (canReuse(candidate) && f_->regs[candidate].is_gp()) {
 			F().regs[id] = F().regs[candidate];
 			if (reused != nullptr) {
 				*reused = true;
@@ -520,7 +520,7 @@ private:
 	}
 
 	Vec destVec(uint32_t id, Ref candidate, TypeId t, bool* reused = nullptr) {
-		if (canReuse(candidate) && f_->regs[candidate].isVec() && typeOfRef(candidate) == t) {
+		if (canReuse(candidate) && f_->regs[candidate].is_vec() && typeOfRef(candidate) == t) {
 			F().regs[id] = F().regs[candidate];
 			if (reused != nullptr) {
 				*reused = true;
@@ -534,16 +534,16 @@ private:
 	}
 
 	void bindResult(uint32_t id, const AsmReg& r) {
-		F().regs[id] = std::holds_alternative<Gp>(r) ? BaseReg(std::get<Gp>(r)) : BaseReg(std::get<Vec>(r));
+		F().regs[id] = std::holds_alternative<Gp>(r) ? Reg(std::get<Gp>(r)) : Reg(std::get<Vec>(r));
 	}
 
-	BaseReg argRegOf(uint32_t b, uint32_t k) {
+	Reg argRegOf(uint32_t b, uint32_t k) {
 		const auto id = F().blocks[b].first + k;
-		if (!F().regs[id].isValid()) {
+		if (!F().regs[id].is_valid()) {
 			const auto t = static_cast<TypeId>(F().insts[id].type);
 			F().regs[id] = nir::isExtension(t) ? extensions_.type(t).newRegister(t)
-			               : isFp(t)           ? BaseReg(newVec(t))
-			                                   : BaseReg(cc.newInt64());
+			               : isFp(t)           ? Reg(newVec(t))
+			                                   : Reg(newInt64(cc));
 		}
 		return F().regs[id];
 	}
@@ -551,7 +551,7 @@ private:
 	// ---- immediates -------------------------------------------------------------------------------------------
 
 	static bool isAddSubImm(uint64_t value) {
-		return arm::Utils::isAddSubImm(value);
+		return arm::Utils::is_add_sub_imm(value);
 	}
 
 	/// dst = src + value (or - value) at `ow` bits, with the immediate form when the constant encodes.
@@ -566,7 +566,7 @@ private:
 			cc.sub(dst, src, Imm(negated));
 			++foldedImmediates_;
 		} else {
-			Gp tmp = cc.newInt64();
+			Gp tmp = newInt64(cc);
 			cc.mov(tmp, Imm(magnitude));
 			cc.add(dst, src, view(tmp, ow));
 		}
@@ -585,7 +585,7 @@ private:
 		markFusedCompares();
 		markFloatSelects();
 		const auto& record = m_.functions[function];
-		cc.addFunc(nodes_[function]);
+		cc.add_func(nodes_[function]);
 		fn.hasExtensions =
 		    std::any_of(fn.insts.begin(), fn.insts.end(), [](const auto& inst) { return !nir::isCoreOp(inst.op); });
 		if (fn.hasExtensions) {
@@ -596,7 +596,7 @@ private:
 
 		fn.labels.reserve(fn.blocks.size());
 		for (size_t b = 0; b < fn.blocks.size(); ++b) {
-			fn.labels.push_back(cc.newLabel());
+			fn.labels.push_back(cc.new_label());
 		}
 
 		for (uint32_t k = 0; k < fn.blocks[0].argCount; ++k) {
@@ -604,12 +604,12 @@ private:
 			const auto t = static_cast<TypeId>(fn.insts[id].type);
 			if (isFp(t)) {
 				Vec abi = newVec(t);
-				nodes_[function]->setArg(k, abi);
+				nodes_[function]->set_arg(k, abi);
 				Vec value = defVec(id, t);
 				cc.fmov(value, abi);
 			} else {
-				Gp abi = cc.newInt64();
-				nodes_[function]->setArg(k, abi);
+				Gp abi = newInt64(cc);
+				nodes_[function]->set_arg(k, abi);
 				Gp value = defGp(id);
 				cc.mov(value, abi);
 				if (t == TypeId::Bool) {
@@ -632,7 +632,7 @@ private:
 		for (size_t i = 0; i < fn.cold.size(); ++i) {
 			fn.cold[i]();
 		}
-		if (fn.exitLabel.isValid()) {
+		if (fn.exitLabel.is_valid()) {
 			cc.bind(fn.exitLabel);
 			emitDefaultReturn(nir::typeOf(m_.signatures[record.signature].result));
 		}
@@ -641,7 +641,7 @@ private:
 				extension->endFunction(nodes_[function]);
 			}
 		}
-		cc.endFunc();
+		cc.end_func();
 		f_ = nullptr;
 	}
 
@@ -689,20 +689,20 @@ private:
 		} else if (isFp(t)) {
 			// A64 only encodes `fmov Sd, Wn` and `fmov Dd, Xn`: the general register matches the width
 			Vec v = newVec(t);
-			Gp tmp = t == TypeId::F32 ? cc.newUInt32() : cc.newUInt64();
+			Gp tmp = t == TypeId::F32 ? cc.new_gp32() : cc.new_gp64();
 			cc.mov(tmp, 0);
 			cc.fmov(v, tmp);
 			cc.ret(v);
 		} else {
-			Gp g = cc.newInt64();
+			Gp g = newInt64(cc);
 			cc.mov(g, 0);
 			cc.ret(g);
 		}
 	}
 
 	Label exitLabel() {
-		if (!F().exitLabel.isValid()) {
-			F().exitLabel = cc.newLabel();
+		if (!F().exitLabel.is_valid()) {
+			F().exitLabel = cc.new_label();
 		}
 		return F().exitLabel;
 	}
@@ -726,9 +726,9 @@ private:
 		// an extension operation; the switch below names every core operation, so that a new one does not compile
 		// until it is lowered here
 		if (!nir::isCoreOp(inst.op)) {
-			if (const BaseReg result = extensions_.operation(inst.op).lower(inst); !result.isValid()) {
+			if (const Reg result = extensions_.operation(inst.op).lower(inst); !result.is_valid()) {
 				return;
-			} else if (F().regs[id].isValid()) {
+			} else if (F().regs[id].is_valid()) {
 				emitMoveRegs(F().regs[id], result); // a block that is lowered twice
 			} else {
 				F().regs[id] = result;
@@ -857,15 +857,15 @@ NirLowerResult lowerNirModule(const nir::Module& module, ::asmjit::JitRuntime& r
                               const DumpHandler& dumpHandler, CompilationStatistics* statistics,
                               const nirbackend::HostEnvironment& host) {
 	CodeHolder code;
-	code.init(runtime.environment(), runtime.cpuFeatures());
+	code.init(runtime.environment(), runtime.cpu_features());
 	ThrowOnError errHandler;
-	code.setErrorHandler(&errHandler);
+	code.set_error_handler(&errHandler);
 
 	const bool dumpAsmjitIR = dumpHandler.shouldDump("after_asmjit_generation");
 	const bool dumpAssembly = dumpHandler.shouldDump("after_asmjit_assembly");
 	StringLogger asmLogger;
 	if (dumpAssembly) {
-		code.setLogger(&asmLogger);
+		code.set_logger(&asmLogger);
 	}
 
 	std::shared_ptr<const AsmJitIntrinsicManager> handlers;
@@ -881,12 +881,12 @@ NirLowerResult lowerNirModule(const nir::Module& module, ::asmjit::JitRuntime& r
 
 	std::unordered_map<std::string, uint64_t> offsets;
 	for (const auto& [name, node] : lowerer.functionNodes()) {
-		offsets[name] = code.labelOffset(node->label());
+		offsets[name] = code.label_offset(node->label());
 	}
-	const uint64_t codeSize = code.codeSize();
+	const uint64_t codeSize = code.code_size();
 
 	void* basePtr = nullptr;
-	if (runtime.add(&basePtr, &code)) {
+	if (runtime.add(&basePtr, &code) != Error::kOk) {
 		return {};
 	}
 	NirLowerResult result;
@@ -907,7 +907,7 @@ NirLowerResult lowerNirModule(const nir::Module& module, ::asmjit::JitRuntime& r
 		}
 	}
 	if (dumpAssembly) {
-		result.assembly.assign(asmLogger.data(), asmLogger.dataSize());
+		result.assembly.assign(asmLogger.data(), asmLogger.data_size());
 	}
 	return result;
 }

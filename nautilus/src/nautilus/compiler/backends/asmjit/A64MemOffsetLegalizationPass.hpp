@@ -32,11 +32,11 @@ namespace nautilus::compiler::asmjit {
 /// `asmjit.legalizedMemOffsets`.
 class A64MemOffsetLegalizationPass : public ::asmjit::Pass {
 public:
-	explicit A64MemOffsetLegalizationPass(CompilationStatistics* statistics) noexcept
-	    : ::asmjit::Pass("A64MemOffsetLegalizationPass"), statistics_(statistics) {
+	A64MemOffsetLegalizationPass(::asmjit::BaseBuilder& builder, CompilationStatistics* statistics) noexcept
+	    : ::asmjit::Pass(builder, "A64MemOffsetLegalizationPass"), statistics_(statistics) {
 	}
 
-	::asmjit::Error run(::asmjit::Zone* zone, ::asmjit::Logger* logger) override;
+	::asmjit::Error run(::asmjit::axl::Arena& arena, ::asmjit::Logger* logger) override;
 
 private:
 	CompilationStatistics* statistics_ = nullptr;

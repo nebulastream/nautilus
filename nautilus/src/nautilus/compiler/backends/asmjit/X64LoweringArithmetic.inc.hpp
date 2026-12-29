@@ -15,7 +15,7 @@ void lowerFloatBinary(N op, uint32_t id, const nir::Inst& inst) {
 		std::swap(a, b);
 	}
 	bool reused = false;
-	Xmm d = destXmm(id, a, t, &reused);
+	Vec d = destXmm(id, a, t, &reused);
 	if (!reused) {
 		cc.movaps(d, xmm(a));
 	}
@@ -38,7 +38,7 @@ void lowerFloatBinary(N op, uint32_t id, const nir::Inst& inst) {
 		}
 		return;
 	}
-	const Xmm r = xmm(b);
+	const Vec r = xmm(b);
 	switch (op) {
 	case N::Add:
 		single ? cc.addss(d, r) : cc.addsd(d, r);
@@ -249,11 +249,11 @@ void lowerFNeg(uint32_t id, const nir::Inst& inst) {
 	const auto t = static_cast<TypeId>(inst.type);
 	// flip the sign bit with a mask, which is right for zero and NaN too
 	bool reused = false;
-	Xmm d = destXmm(id, inst.a, t, &reused);
+	Vec d = destXmm(id, inst.a, t, &reused);
 	if (!reused) {
 		cc.movaps(d, xmm(inst.a));
 	}
-	Xmm mask = newXmm(t);
+	Vec mask = newXmm(t);
 	if (t == TypeId::F32) {
 		cc.movss(mask, floatConst(0x80000000u, t));
 		cc.xorps(d, mask);
@@ -315,7 +315,7 @@ void lowerRotation(uint32_t id, const nir::Inst& inst) {
 	++rotations_;
 	// the two shifts are the only users of x: its register takes the result, as in `canReuse`
 	const bool dies = nir::isValueRef(x) && f.useCount[x] == 2 && f.deferred[x] == 0 && f.blockOf[x] == f.block &&
-	                  f.regs[x].isValid() && !(f.inlined && f.insts[x].op == static_cast<uint16_t>(N::BlockArg));
+	                  f.regs[x].is_valid() && !(f.inlined && f.insts[x].op == static_cast<uint16_t>(N::BlockArg));
 	if (dies) {
 		f.regs[id] = f.regs[x];
 		cc.rol(view(f.regs[id].as<Gp>(), bits), left);
@@ -396,7 +396,7 @@ void lowerShift(N op, uint32_t id, const nir::Inst& inst) {
 		Gp amount = gp(inst.b);
 		if (bits < 32) {
 			// the hardware masks the count modulo 32 for these registers, not modulo the width
-			Gp masked = cc.newInt32();
+			Gp masked = newInt32(cc);
 			cc.mov(masked, view(amount, 32));
 			cc.and_(masked, bits - 1);
 			amount = masked.r64();
@@ -427,19 +427,19 @@ void lowerDivision(N op, uint32_t id, const nir::Inst& inst) {
 			return lowerFloatBinary(N::Div, id, inst);
 		}
 		// float rem is fmod, a call of a runtime helper
-		Xmm d = defXmm(id, t);
+		Vec d = defXmm(id, t);
 		FuncSignature sig;
-		sig.setRet(asmjitType(nir::makeTypeWord(t)));
-		sig.addArg(asmjitType(nir::makeTypeWord(t)));
-		sig.addArg(asmjitType(nir::makeTypeWord(t)));
-		Xmm a = xmm(inst.a), b = xmm(inst.b);
+		sig.set_ret(asmjitType(nir::makeTypeWord(t)));
+		sig.add_arg(asmjitType(nir::makeTypeWord(t)));
+		sig.add_arg(asmjitType(nir::makeTypeWord(t)));
+		Vec a = xmm(inst.a), b = xmm(inst.b);
 		InvokeNode* node = nullptr;
 		void* helper = t == TypeId::F32 ? reinterpret_cast<void*>(&nirbackend::nautilus_rt_fmod_f32)
 		                                : reinterpret_cast<void*>(&nirbackend::nautilus_rt_fmod_f64);
-		cc.invoke(&node, reinterpret_cast<uint64_t>(helper), sig);
-		node->setArg(0, a);
-		node->setArg(1, b);
-		node->setRet(0, d);
+		cc.invoke(Out(node), reinterpret_cast<uint64_t>(helper), sig);
+		node->set_arg(0, a);
+		node->set_arg(1, b);
+		node->set_ret(0, d);
 		return;
 	}
 	const bool isUnsigned = nir::hasUnsignedBit(inst.flags);
@@ -461,11 +461,11 @@ void lowerDivision(N op, uint32_t id, const nir::Inst& inst) {
 	if (checked) {
 		// the divisor is zero, or the signed minimum is divided by -1: a compare and a branch to a cold block that
 		// throws (13 §5.10)
-		Label cold = cc.newLabel();
+		Label cold = cc.new_label();
 		cc.test(view(right, bits), view(right, bits));
 		cc.jz(cold);
 		if (!isUnsigned) {
-			Label ok = cc.newLabel();
+			Label ok = cc.new_label();
 			cc.cmp(view(right, bits), -1);
 			cc.jne(ok);
 			// a - 1 overflows exactly for the minimum of the type
@@ -481,10 +481,10 @@ void lowerDivision(N op, uint32_t id, const nir::Inst& inst) {
 		});
 	}
 	// the division works on 32 or 64 bits: narrower operands are extended first
-	Gp quot = cc.newInt64(), rem = cc.newInt64();
+	Gp quot = newInt64(cc), rem = newInt64(cc);
 	Gp divisor = right;
 	if (bits < 32) {
-		Gp extended = cc.newInt64();
+		Gp extended = newInt64(cc);
 		if (isUnsigned) {
 			bits == 8 ? cc.movzx(quot.r32(), left.r8()) : cc.movzx(quot.r32(), left.r16());
 			bits == 8 ? cc.movzx(extended.r32(), right.r8()) : cc.movzx(extended.r32(), right.r16());
@@ -534,7 +534,7 @@ void lowerConstantDivision(bool isDiv, uint32_t id, const nir::Inst& inst, TypeI
 		F().extended[id] = isUnsigned ? kZeroExtended : kSignExtended;
 	}
 	const Gp left = gp(inst.a);
-	Gp result = cc.newInt64();
+	Gp result = newInt64(cc);
 	if (powerOfTwo && isUnsigned && !isDiv) {
 		// the bits above the width are garbage in the dividend, and gone after the mask
 		cc.mov(result, left);
@@ -544,7 +544,7 @@ void lowerConstantDivision(bool isDiv, uint32_t id, const nir::Inst& inst, TypeI
 	}
 	Gp x = left;
 	if (bits < 64) {
-		x = cc.newInt64();
+		x = newInt64(cc);
 		emitExtend(x, left, t, !isUnsigned);
 	}
 	if (powerOfTwo) {
@@ -573,7 +573,7 @@ void lowerConstantDivision(bool isDiv, uint32_t id, const nir::Inst& inst, TypeI
 			cc.neg(result);
 		}
 		if (!isDiv && !isUnsigned && log != 0) {
-			Gp remainder = cc.newInt64();
+			Gp remainder = newInt64(cc);
 			cc.mov(remainder, x);
 			cc.sub(remainder, result);
 			result = remainder;
@@ -596,12 +596,12 @@ void lowerConstantDivision(bool isDiv, uint32_t id, const nir::Inst& inst, TypeI
 		const auto wide = bits < 64    ? WideMagic {~uint64_t {0} / magnitude + 1, 0, false}
 		                  : isUnsigned ? unsignedMagic(magnitude)
 		                               : signedMagic(magnitude);
-		Gp low = cc.newInt64();
+		Gp low = newInt64(cc);
 		cc.mov(low, Imm(static_cast<int64_t>(wide.multiplier)));
 		isUnsigned ? cc.mul(result, low, x) : cc.imul(result, low, x);
 		unsigned shift = wide.shift;
 		if (wide.add && isUnsigned) {
-			Gp half = cc.newInt64();
+			Gp half = newInt64(cc);
 			cc.mov(half, x);
 			cc.sub(half, result);
 			cc.shr(half, 1);
@@ -615,7 +615,7 @@ void lowerConstantDivision(bool isDiv, uint32_t id, const nir::Inst& inst, TypeI
 		}
 	}
 	if (!isUnsigned) {
-		Gp sign = cc.newInt64();
+		Gp sign = newInt64(cc);
 		cc.mov(sign, x);
 		cc.shr(sign, 63);
 		cc.add(result, sign);
@@ -633,7 +633,7 @@ void lowerConstantDivision(bool isDiv, uint32_t id, const nir::Inst& inst, TypeI
 				cc.imul(result, factor);
 			}
 		});
-		Gp remainder = cc.newInt64();
+		Gp remainder = newInt64(cc);
 		cc.mov(remainder, x);
 		cc.sub(remainder, result);
 		result = remainder;
@@ -644,11 +644,11 @@ void lowerConstantDivision(bool isDiv, uint32_t id, const nir::Inst& inst, TypeI
 /// The call of `nautilus_rt_throw_arith` through its capture thunk, which stores the exception for the pad.
 void emitThrowArith() {
 	FuncSignature sig;
-	sig.setRet(::asmjit::TypeId::kVoid);
-	sig.addArg(::asmjit::TypeId::kUIntPtr);
-	Gp target = cc.newIntPtr();
+	sig.set_ret(::asmjit::TypeId::kVoid);
+	sig.add_arg(::asmjit::TypeId::kUIntPtr);
+	Gp target = newIntPtr(cc);
 	cc.mov(target, reinterpret_cast<uint64_t>(nirbackend::throwArithTarget()));
 	InvokeNode* node = nullptr;
-	cc.invoke(&node, reinterpret_cast<uint64_t>(nirbackend::throwArithThunk()), sig);
-	node->setArg(0, target);
+	cc.invoke(Out(node), reinterpret_cast<uint64_t>(nirbackend::throwArithThunk()), sig);
+	node->set_arg(0, target);
 }

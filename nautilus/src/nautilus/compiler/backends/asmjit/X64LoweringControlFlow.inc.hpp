@@ -9,9 +9,9 @@ using Edge = std::pair<uint32_t, std::span<const uint32_t>>;
 static constexpr uint32_t MAX_SELECTS = 2; ///< of the conditional moves for one `if`
 
 struct Copy {
-	BaseReg dst;
+	Reg dst;
 	Ref src;
-	BaseReg reg {};                  ///< read instead of the register of `src` when valid
+	Reg reg {};                      ///< read instead of the register of `src` when valid
 	std::optional<uint64_t> bits {}; ///< the value of a constant `src` when it differs from the constant's bits
 };
 
@@ -25,7 +25,7 @@ Copy edgeCopy(uint32_t target, uint32_t k, Ref src) {
 		if (const auto c = constOf(src)) {
 			copy.bits = extendBits(*c, bitsOf(t), mode == kSignExtended);
 		} else if ((F().extended[src] & mode) == 0) {
-			Gp wide = cc.newInt64();
+			Gp wide = newInt64(cc);
 			emitExtend(wide, regOf(src).as<Gp>(), t, mode == kSignExtended);
 			copy.reg = wide;
 		}
@@ -46,28 +46,28 @@ void emitEdge(uint32_t target, std::span<const uint32_t> args) {
 	emitParallelCopy(std::move(copies));
 }
 
-void emitMoveRegs(const BaseReg& dst, const BaseReg& src) {
-	if (dst.isGp()) {
+void emitMoveRegs(const Reg& dst, const Reg& src) {
+	if (dst.is_gp()) {
 		cc.mov(dst.as<Gp>(), src.as<Gp>());
 	} else if (auto* extension = extensions_.ownerOf(dst)) {
 		extension->move(dst, src);
 	} else {
-		cc.movaps(dst.as<Xmm>(), src.as<Xmm>());
+		cc.movaps(dst.as<Vec>(), src.as<Vec>());
 	}
 }
 
 void emitParallelCopy(std::vector<Copy> copies) {
 	struct Move {
-		BaseReg dst;
-		BaseReg src;
+		Reg dst;
+		Reg src;
 	};
 	std::vector<Move> moves;
 	std::vector<Copy> constants;
 	for (auto& copy : copies) {
-		if (!copy.reg.isValid() && constOf(copy.src).has_value()) {
+		if (!copy.reg.is_valid() && constOf(copy.src).has_value()) {
 			constants.push_back(copy);
 		} else {
-			const auto& src = copy.reg.isValid() ? copy.reg : regOf(copy.src);
+			const auto& src = copy.reg.is_valid() ? copy.reg : regOf(copy.src);
 			if (src.id() != copy.dst.id()) {
 				moves.push_back({copy.dst, src});
 			}
@@ -103,12 +103,12 @@ void emitParallelCopy(std::vector<Copy> copies) {
 			if (done[i]) {
 				continue;
 			}
-			const BaseReg dst = moves[i].dst;
+			const Reg dst = moves[i].dst;
 			auto* extension = extensions_.ownerOf(dst);
-			BaseReg temp = dst.isGp()             ? BaseReg(cc.newInt64())
-			               : extension != nullptr ? extension->newRegisterLike(dst)
-			               : F().hasExtensions    ? BaseReg(cc.newXmm())
-			                                      : BaseReg(cc.newXmmSd());
+			Reg temp = dst.is_gp()            ? Reg(newInt64(cc))
+			           : extension != nullptr ? extension->newRegisterLike(dst)
+			           : F().hasExtensions    ? Reg(cc.new_xmm())
+			                                  : Reg(cc.new_xmm_sd());
 			emitMoveRegs(temp, dst);
 			for (size_t j = 0; j < moves.size(); ++j) {
 				if (!done[j] && moves[j].src.id() == dst.id()) {
@@ -121,12 +121,12 @@ void emitParallelCopy(std::vector<Copy> copies) {
 	// constants last: nothing reads a destination any more
 	for (const auto& copy : constants) {
 		const auto bits = copy.bits.has_value() ? *copy.bits : *constOf(copy.src);
-		if (copy.dst.isGp()) {
+		if (copy.dst.is_gp()) {
 			cc.mov(copy.dst.as<Gp>(), Imm(static_cast<int64_t>(bits)));
 			continue;
 		}
 		const auto t = typeOfRef(copy.src);
-		const Xmm x = copy.dst.as<Xmm>();
+		const Vec x = copy.dst.as<Vec>();
 		if (bits == 0) {
 			cc.xorps(x, x);
 		} else if (t == TypeId::F32) {
@@ -228,8 +228,8 @@ void emitBranchToExits(CondCode cond, const BranchThreading::Exit& onTrue, const
 		emitBranch(cond, trueBlock, falseBlock);
 		return;
 	}
-	const Label elsePath = cc.newLabel();
-	cc.j(negateCond(cond), elsePath);
+	const Label elsePath = cc.new_label();
+	cc.j(negate_cond(cond), elsePath);
 	emitExit(onTrue);
 	cc.jmp(f.labels[trueBlock]);
 	cc.bind(elsePath);
@@ -243,7 +243,7 @@ void emitBranchToExits(CondCode cond, const BranchThreading::Exit& onTrue, const
 void emitBranch(CondCode cond, uint32_t trueBlock, uint32_t falseBlock) {
 	auto& f = F();
 	if (trueBlock == f.nextBlock) {
-		cc.j(negateCond(cond), f.labels[falseBlock]);
+		cc.j(negate_cond(cond), f.labels[falseBlock]);
 		return;
 	}
 	cc.j(cond, f.labels[trueBlock]);
@@ -322,7 +322,7 @@ bool rotateThreadedLoop(uint32_t header, uint32_t cmpId, const nir::Inst& br) {
 	}
 	const uint32_t jumps = copies(exits[0]) ? 1 : 0;
 	const auto cond = emitFlags(cmpId);
-	cc.j(jumps == 0 ? cond : negateCond(cond), f.labels[f.resolved[exits[jumps].target]]);
+	cc.j(jumps == 0 ? cond : negate_cond(cond), f.labels[f.resolved[exits[jumps].target]]);
 	emitExit(exits[1 - jumps]);
 	cc.jmp(f.labels[f.resolved[exits[1 - jumps].target]]);
 	++rotatedLoops_;
@@ -442,7 +442,7 @@ bool tryConvertIf(uint32_t id, const nir::Inst& inst, Edge onTrue, Edge onFalse)
 		}
 		Copy copy = edgeCopy(yes.join, static_cast<uint32_t>(i), no.args[i]);
 		if (yes.args[i] != no.args[i]) {
-			chosen[selects] = cc.newInt64();
+			chosen[selects] = newInt64(cc);
 			flags[selects] = zeroOrOne(yes.args[i], no.args[i]);
 			if (flags[selects].has_value()) {
 				cc.xor_(chosen[selects].r32(), chosen[selects].r32());
@@ -461,7 +461,7 @@ bool tryConvertIf(uint32_t id, const nir::Inst& inst, Edge onTrue, Edge onFalse)
 		const auto cond = emitBranchCondition(id, inst);
 		for (uint32_t k = 0; k < selects; ++k) {
 			if (flags[k].has_value()) {
-				cc.set(*flags[k] ? cond : negateCond(cond), chosen[k].r8());
+				cc.set(*flags[k] ? cond : negate_cond(cond), chosen[k].r8());
 				continue;
 			}
 			cc.cmov(cond, view(chosen[k], widths[k]), view(other[k], widths[k]));
@@ -543,15 +543,15 @@ void lowerCondBr(uint32_t id, const nir::Inst& inst) {
 	// (made only where it is needed: a label costs the register allocator a block)
 	Label elsePath;
 	if (isThreaded || trueArgc != 0 || falseArgc != 0) {
-		elsePath = cc.newLabel();
+		elsePath = cc.new_label();
 	}
 	CondCode cond;
 	if (F().fusedCompare[id] != 0 && (F().fusedCompare[inst.a] & kSplit) != 0) {
 		++fusedBranches_;
 		const bool isAnd = static_cast<N>(F().insts[inst.a].op) == N::And;
-		cond = emitSplitCondition(inst.a, !isAnd               ? f.labels[trueBlock]
-		                                  : elsePath.isValid() ? elsePath
-		                                                       : f.labels[falseBlock]);
+		cond = emitSplitCondition(inst.a, !isAnd                ? f.labels[trueBlock]
+		                                  : elsePath.is_valid() ? elsePath
+		                                                        : f.labels[falseBlock]);
 	} else {
 		cond = emitBranchCondition(id, inst);
 	}
@@ -560,7 +560,7 @@ void lowerCondBr(uint32_t id, const nir::Inst& inst) {
 		++threadedBranches_;
 		const auto onTrue = f.threading.follow(f.blockOf[id], 0).onTrue;
 		const auto onFalse = f.threading.follow(f.blockOf[id], 1).onTrue;
-		cc.j(negateCond(cond), elsePath);
+		cc.j(negate_cond(cond), elsePath);
 		emitExit(onTrue);
 		cc.jmp(f.labels[f.resolved[onTrue.target]]);
 		cc.bind(elsePath);
@@ -575,7 +575,7 @@ void lowerCondBr(uint32_t id, const nir::Inst& inst) {
 		return;
 	}
 	// edges with arguments: the copies sit after the conditional jump, so they cannot disturb the flags
-	cc.j(negateCond(cond), elsePath);
+	cc.j(negate_cond(cond), elsePath);
 	emitEdge(trueBlock, trueArgs);
 	cc.jmp(f.labels[trueBlock]);
 	cc.bind(elsePath);
@@ -591,11 +591,11 @@ void lowerRet(const nir::Inst& inst) {
 		if (inst.a != nir::NONE) {
 			const auto t = typeOfRef(inst.a);
 			if (isFp(t)) {
-				Xmm r = newXmm(t);
+				Vec r = newXmm(t);
 				emitMove(AsmReg(r), inst.a);
 				f.inlineResult = AsmReg(r);
 			} else {
-				Gp r = cc.newInt64();
+				Gp r = newInt64(cc);
 				emitMove(AsmReg(r), inst.a);
 				f.inlineResult = AsmReg(r);
 			}
@@ -640,7 +640,7 @@ Gp extendedForAbi(Ref ref, nir::TypeWord word) {
 	if (canReuse(ref) && (F().extended[ref] & (kind == nir::ExtKind::Sext ? kSignExtended : kZeroExtended)) != 0) {
 		return g;
 	}
-	Gp e = cc.newInt64();
+	Gp e = newInt64(cc);
 	emitExtend(e, g, t, kind == nir::ExtKind::Sext);
 	return e;
 }

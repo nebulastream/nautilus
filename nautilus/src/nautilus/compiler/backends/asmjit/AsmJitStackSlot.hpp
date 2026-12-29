@@ -11,14 +11,14 @@ namespace nautilus::compiler::asmjit {
 /// prologue ignores every alignment above that of SP. Neither reports an error.
 template <class Compiler>
 constexpr uint32_t maxStackSlotAlignment() {
-	return requires(Compiler& cc) { cc.lea(cc.newIntPtr(), cc.newStack(8, 8)); } ? 64 : 16;
+	return requires(Compiler& cc) { cc.lea(cc.new_gp_ptr(), cc.new_stack(8, 8)); } ? 64 : 16;
 }
 
 /// A stack slot for an object of any alignment. One that AsmJit cannot align is larger, and its address is rounded up.
 template <class Compiler>
 auto newAlignedStackSlot(Compiler& cc, uint32_t size, uint32_t align) {
 	constexpr auto native = maxStackSlotAlignment<Compiler>();
-	return cc.newStack(size + (align > native ? align - native : 0), std::clamp<uint32_t>(align, 1, native));
+	return cc.new_stack(size + (align > native ? align - native : 0), std::clamp<uint32_t>(align, 1, native));
 }
 
 /// The most that the stack slots of a function may take. AsmJit's AArch64 prologue subtracts less than 16 MiB.
@@ -34,10 +34,10 @@ void loadStackSlotAddress(Compiler& cc, const Gp& address, const Mem& slot, uint
 	if constexpr (native == 64) {
 		cc.lea(address, slot);
 	} else {
-		cc.loadAddressOf(address, slot);
+		cc.load_address_of(address, slot);
 	}
 	if (align > native) {
-		auto constant = cc.newUInt64(); // too large for an immediate of `add` on AArch64 if the alignment is
+		auto constant = cc.new_gp64(); // too large for an immediate of `add` on AArch64 if the alignment is
 		cc.mov(constant, uint64_t {align - native});
 		if constexpr (native == 64) {
 			cc.add(address, constant);
