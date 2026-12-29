@@ -373,6 +373,89 @@ Error RALocalAllocator::spillScratchGpRegsBeforeEntry(RegMask scratchRegs) noexc
   return kErrorOk;
 }
 
+// [Nautilus] The registers on entry of a loop are those at the start of every iteration, so whatever the loop evicts or
+// moves elsewhere has to be restored by each jump back. The values without a home register are the ones that cause it:
+//
+//   - A loop that contains other loops starts without them. The inner loops need the registers anyway.
+//   - An innermost loop starts without those that it does not use.
+//   - An innermost loop starts with every other value in its home register, which a value without one may occupy.
+//   - An innermost loop starts with a few free registers for what it computes.
+Error RALocalAllocator::spillRegsBeforeLoop(RABlock* header) noexcept {
+  constexpr uint32_t kFreeRegsInLoop = 2;
+  const ZoneBitVector& liveIn = header->liveIn();
+
+  auto isUsedInLoop = [&](uint32_t workId) noexcept {
+    for (uint32_t i = header->blockId(); i < header->loopEnd(); i++) {
+      const RABlock* block = _pass->blocks()[i];
+      if (block->isReachable() && block->gen().bitAt(workId))
+        return true;
+    }
+    return false;
+  };
+
+  for (RegGroup group : RegGroupVirtValues{}) {
+    RegMask homeless = 0;
+    uint32_t freeCount = Support::popcnt(_availableRegs[group] & ~_curAssignment.assigned(group));
+
+    Support::BitWordIterator<RegMask> assignedIt(_curAssignment.assigned(group));
+    while (assignedIt.hasNext()) {
+      uint32_t physId = assignedIt.next();
+      uint32_t workId = _curAssignment.physToWorkId(group, physId);
+      if (!liveIn.bitAt(workId)) {
+        freeCount++;
+      }
+      else if (!workRegById(workId)->hasHomeRegId()) {
+        if (header->isOuterLoopHeader() || !isUsedInLoop(workId)) {
+          ASMJIT_PROPAGATE(onSpillReg(group, workId, physId));
+          freeCount++;
+        }
+        else {
+          homeless |= Support::bitMask(physId);
+        }
+      }
+    }
+
+    // A move can empty the home register of another value. Every move puts one value into its home for good, so this ends.
+    bool moved;
+    do {
+      moved = false;
+      Support::BitWordIterator<RegMask> it(_curAssignment.assigned(group) & ~homeless);
+      while (it.hasNext()) {
+        uint32_t physId = it.next();
+        uint32_t workId = _curAssignment.physToWorkId(group, physId);
+        const RAWorkReg* workReg = workRegById(workId);
+        if (!liveIn.bitAt(workId) || !workReg->hasHomeRegId() || workReg->homeRegId() == physId)
+          continue;
+
+        uint32_t homeId = workReg->homeRegId();
+        if (Support::bitTest(homeless, homeId)) {
+          ASMJIT_PROPAGATE(onSpillReg(group, _curAssignment.physToWorkId(group, homeId), homeId));
+          homeless ^= Support::bitMask(homeId);
+          freeCount++;
+        }
+        else if (_curAssignment.isPhysAssigned(group, homeId)) {
+          continue;
+        }
+
+        ASMJIT_PROPAGATE(onMoveReg(group, workId, homeId, physId));
+        // (no instruction uses it here, so nothing else records that the function writes this register)
+        _clobberedRegs[group] |= Support::bitMask(homeId);
+        moved = true;
+      }
+    } while (moved);
+
+    while (homeless && freeCount < kFreeRegsInLoop) {
+      uint32_t spillWorkId;
+      uint32_t physId = decideOnSpillFor(group, RAAssignment::kWorkNone, homeless, &spillWorkId);
+      ASMJIT_PROPAGATE(onSpillReg(group, spillWorkId, physId));
+      homeless ^= Support::bitMask(physId);
+      freeCount++;
+    }
+  }
+
+  return kErrorOk;
+}
+
 // RALocalAllocator - Allocation
 // =============================
 
@@ -624,8 +707,23 @@ Error RALocalAllocator::allocInst(InstNode* node) noexcept {
 
         if (!tiedReg->hasUseId()) {
           // DECIDE where to assign the USE register.
+          //
+          // [Nautilus] One without a home register takes a free register, or the one that is cheapest to spill if there
+          // is none. Upstream chose from all of them, that is mostly the lowest one, which evicted a value that the next
+          // instructions need although other registers were free.
           RegMask allocableRegs = tiedReg->useRegMask() & ~(willFree | willUse);
-          uint32_t useId = decideOnAssignment(group, workId, assignedId, allocableRegs);
+          const RAWorkReg* useWorkReg = workRegById(workId);
+          uint32_t useId;
+          if (useWorkReg->hasHomeRegId() && Support::bitTest(allocableRegs, useWorkReg->homeRegId())) {
+            useId = useWorkReg->homeRegId();
+          }
+          else if (allocableRegs & ~liveRegs) {
+            useId = decideOnAssignment(group, workId, assignedId, allocableRegs & ~liveRegs);
+          }
+          else {
+            uint32_t spillWorkId;
+            useId = decideOnSpillFor(group, workId, allocableRegs, &spillWorkId);
+          }
 
           RegMask useMask = Support::bitMask(useId);
           willUse |= useMask;
@@ -997,29 +1095,50 @@ Error RALocalAllocator::allocInst(InstNode* node) noexcept {
   return kErrorOk;
 }
 
+// [Nautilus] Upstream spilled every register without a home after its last use in the block, although nothing else needed
+// its place: a loop variable was stored and loaded in every iteration. Now only one that a following block, mostly the
+// start of the loop, expects in memory: the jump there has to store it anyway, and would need a block of its own for that.
 Error RALocalAllocator::spillAfterAllocation(InstNode* node) noexcept {
-  // This is experimental feature that would spill registers that don't have home-id and are last in this basic block.
-  // This prevents saving these regs in other basic blocks and then restoring them (mostly relevant for loops).
   RAInst* raInst = node->passData<RAInst>();
   uint32_t count = raInst->tiedCount();
 
   for (uint32_t i = 0; i < count; i++) {
     RATiedReg* tiedReg = raInst->tiedAt(i);
-    if (tiedReg->isLast()) {
-      uint32_t workId = tiedReg->workId();
-      RAWorkReg* workReg = workRegById(workId);
-      if (!workReg->hasHomeRegId()) {
-        RegGroup group = workReg->group();
-        uint32_t assignedId = _curAssignment.workToPhysId(group, workId);
-        if (assignedId != RAAssignment::kPhysNone) {
-          _cc->_setCursor(node);
-          ASMJIT_PROPAGATE(onSpillReg(group, workId, assignedId));
-        }
+    if (!tiedReg->isLast())
+      continue;
+
+    uint32_t workId = tiedReg->workId();
+    RAWorkReg* workReg = workRegById(workId);
+    if (workReg->hasHomeRegId())
+      continue;
+
+    RegGroup group = workReg->group();
+    uint32_t assignedId = _curAssignment.workToPhysId(group, workId);
+    if (assignedId == RAAssignment::kPhysNone || !_curAssignment.isPhysDirty(group, assignedId))
+      continue;
+
+    for (const RABlock* successor : _block->successors()) {
+      if (successor->hasEntryAssignment() && successor->liveIn().bitAt(workId) && !isAssignedOnEntry(successor, group, workId)) {
+        _cc->_setCursor(node);
+        ASMJIT_PROPAGATE(onSpillReg(group, workId, assignedId));
+        break;
       }
     }
   }
 
   return kErrorOk;
+}
+
+bool RALocalAllocator::isAssignedOnEntry(const RABlock* block, RegGroup group, uint32_t workId) const noexcept {
+  const PhysToWorkMap* entry = block->entryPhysToWorkMap();
+  uint32_t physBaseIndex = _curAssignment._layout.physIndex[group];
+
+  Support::BitWordIterator<RegMask> it(entry->assigned[group]);
+  while (it.hasNext()) {
+    if (entry->workIds[physBaseIndex + it.next()] == workId)
+      return true;
+  }
+  return false;
 }
 
 Error RALocalAllocator::allocBranch(InstNode* node, RABlock* target, RABlock* cont) noexcept {

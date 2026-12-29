@@ -120,10 +120,16 @@ public:
   Error switchToAssignment(PhysToWorkMap* dstPhysToWorkMap, const ZoneBitVector& liveIn, bool dstReadOnly, bool tryMode) noexcept;
 
   ASMJIT_INLINE_NODEBUG Error spillRegsBeforeEntry(RABlock* block) noexcept {
+    // [Nautilus] (only on the way in: a jump back finds the entry assignment of the loop)
+    if (block->isLoopHeader() && !block->hasEntryAssignment())
+      ASMJIT_PROPAGATE(spillRegsBeforeLoop(block));
     return spillScratchGpRegsBeforeEntry(block->entryScratchGpRegs());
   }
 
   Error spillScratchGpRegsBeforeEntry(uint32_t scratchRegs) noexcept;
+
+  //! [Nautilus] Decides what is in registers at the start of a loop, see the definition.
+  Error spillRegsBeforeLoop(RABlock* header) noexcept;
 
   //! \}
 
@@ -132,6 +138,8 @@ public:
 
   Error allocInst(InstNode* node) noexcept;
   Error spillAfterAllocation(InstNode* node) noexcept;
+  //! [Nautilus] Whether `block`, which has an entry assignment, expects a register to hold `workId`.
+  bool isAssignedOnEntry(const RABlock* block, RegGroup group, uint32_t workId) const noexcept;
 
   Error allocBranch(InstNode* node, RABlock* target, RABlock* cont) noexcept;
   Error allocJumpTable(InstNode* node, const RABlocks& targets, RABlock* cont) noexcept;

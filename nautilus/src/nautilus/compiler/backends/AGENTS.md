@@ -277,6 +277,13 @@ parts follow each other their includes are between `clang-format off` and `on`, 
   registers which registers are free, for all of them at once. While there are enough registers, those that are copied
   from or to each other are packed first; without enough, the priority decides, and the partner of a loop variable is
   moved to a register with room for both. Its cost is most of a compile: check both `loop-diff.py` and callgrind.
+- A value that `binPack` leaves without a home register does not belong onto the stack: a call empties the caller-saved
+  registers, whose owners stay on the stack until their next use, so the loop after it has registers to spare
+  (`filterAfterCall` of `kernels.cpp`). The local allocator (`core/ralocal.cpp`) gives such a value a free register and
+  leaves it there. What is in registers at the start of a loop has to be there again at each jump back, so
+  `spillRegsBeforeLoop` decides about these values once, before the loop. Check a change here on x86-64 as well, where
+  `registerPressure` and `loop-diff.py` react; on AArch64 most values have a home. Counting instructions hides part of
+  the effect: a loop variable that goes through the stack costs the latency of a store and a load per iteration.
 - `A64NirLowering.cpp` has the compare fusion, if conversion, constant division and the single read of the exception
   frame. An `and` / `or` of compares is a chain of `ccmp` / `fccmp` (`kChain`), of any compares, not only of ranges. The extension of an `i32` index belongs to the address there (`kExtendedIndex`: `[x0, w1, sxtw #3]`), which is
   why it needs no extended loop counters. Not mirrored: block threading, the `lea` rule, constant add chains.
