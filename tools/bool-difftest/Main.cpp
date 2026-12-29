@@ -35,9 +35,8 @@ __attribute__((weak)) void addGeneratedCases(std::vector<Case>&) {
 
 static std::vector<Case> allCases() {
 	std::vector<Case> cases {BDT_HANDWRITTEN_CASES(BDT_HAND_ENTRY) BDT_HOST_STATE_CASES(BDT_HOST_ENTRY)
-	                            BDT_HOST_SOURCES_CASES(BDT_SOURCES_ENTRY)};
-	                        BDT_HOST_OBJECTS_CASES(BDT_OBJECTS_ENTRY)};
-	                                BDT_HOST_CONTROLFLOW_CASES(BDT_CONTROLFLOW_ENTRY)};
+	                             BDT_HOST_SOURCES_CASES(BDT_SOURCES_ENTRY) BDT_HOST_OBJECTS_CASES(BDT_OBJECTS_ENTRY)
+	                                 BDT_HOST_CONTROLFLOW_CASES(BDT_CONTROLFLOW_ENTRY)};
 	addGeneratedCases(cases);
 	return cases;
 }
