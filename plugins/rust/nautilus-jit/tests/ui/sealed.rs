@@ -6,6 +6,9 @@ use nautilus_jit::NativeFn;
 struct Anywhere;
 impl NativeFn<(i64,)> for Anywhere {
     type Output = i64;
+    fn signature() -> String {
+        String::new()
+    }
     fn raising_shim() -> *const () {
         std::ptr::without_provenance(0xdead0)
     }

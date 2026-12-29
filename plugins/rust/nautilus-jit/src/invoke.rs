@@ -6,6 +6,7 @@ use crate::types::{HostReturn, IntoVal, Scalar, Values};
 use std::any::TypeId;
 use std::collections::HashMap;
 use std::error::Error as StdError;
+use std::hash::{Hash, Hasher};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Mutex;
 
@@ -52,6 +53,9 @@ mod sealed {
 pub trait NativeFn<Args>: sealed::NativeFn<Args> + Copy + Send + Sync + 'static {
     /// What it returns.
     type Output: NativeReturn;
+    /// The machine types that compiled code passes and gets, such as `fn(i64, bool) -> f64`.
+    #[doc(hidden)]
+    fn signature() -> String;
     /// Catches errors and panics.
     #[doc(hidden)]
     fn raising_shim() -> *const ();
@@ -80,6 +84,29 @@ fn canonical<Shim: 'static>(address: *const ()) -> *const () {
     std::ptr::with_exposed_provenance(*known)
 }
 
+/// Makes the code of a shim differ from that of all others. The compiler merges functions with the same code, and an image
+/// would then have the name of another function, which need not do the same in the program that loads it.
+#[inline(always)]
+fn distinct<Shim: 'static>() {
+    struct Bits(u64);
+    impl Hasher for Bits {
+        fn write(&mut self, bytes: &[u8]) {
+            for &byte in bytes {
+                self.0 = self.0.rotate_left(8) ^ u64::from(byte);
+            }
+        }
+        fn write_u64(&mut self, bits: u64) {
+            self.0 ^= bits;
+        }
+        fn finish(&self) -> u64 {
+            self.0
+        }
+    }
+    let mut bits = Bits(0);
+    TypeId::of::<Shim>().hash(&mut bits); // a constant after optimization
+    std::hint::black_box(bits.finish());
+}
+
 fn guard<R: NativeReturn>(function: impl FnOnce() -> R) -> R::Value {
     let cause = match catch_unwind(AssertUnwindSafe(|| function().into_result())) {
         Ok(Ok(result)) => return result,
@@ -91,6 +118,25 @@ fn guard<R: NativeReturn>(function: impl FnOnce() -> R) -> R::Value {
         std::process::abort();
     }
     R::Value::zero()
+}
+
+fn type_name(machine: sys::NautilusType) -> &'static str {
+    match machine as u32 {
+        sys::NAUTILUS_TYPE_VOID => "()",
+        sys::NAUTILUS_TYPE_BOOL => "bool",
+        sys::NAUTILUS_TYPE_I8 => "i8",
+        sys::NAUTILUS_TYPE_I16 => "i16",
+        sys::NAUTILUS_TYPE_I32 => "i32",
+        sys::NAUTILUS_TYPE_I64 => "i64",
+        sys::NAUTILUS_TYPE_U8 => "u8",
+        sys::NAUTILUS_TYPE_U16 => "u16",
+        sys::NAUTILUS_TYPE_U32 => "u32",
+        sys::NAUTILUS_TYPE_U64 => "u64",
+        sys::NAUTILUS_TYPE_F32 => "f32",
+        sys::NAUTILUS_TYPE_F64 => "f64",
+        sys::NAUTILUS_TYPE_PTR => "ptr",
+        other => unreachable!("a native function with the type {other}"),
+    }
 }
 
 struct Raising<F>(std::marker::PhantomData<F>);
@@ -108,11 +154,17 @@ macro_rules! native_function {
             F: Fn($($name),*) -> R + Copy + Send + Sync + 'static,
         {
             type Output = R;
+            fn signature() -> String {
+                let parameters: &[&str] = &[$(type_name($name::TYPE)),*];
+                let result = type_name(<R::Value as HostReturn>::RESULT);
+                format!("fn({}) -> {result}", parameters.join(", "))
+            }
             fn raising_shim() -> *const () {
                 const { assert!(size_of::<F>() == 0, "compiled code calls functions and closures that capture nothing") };
                 extern "C" fn shim<$($name: Scalar,)* R: NativeReturn, F: Fn($($name),*) -> R + 'static>(
                     $($x: $name),*
                 ) -> R::Value {
+                    distinct::<Raising<F>>();
                     // SAFETY: a value without size that is `Copy`, and that `invoke` was given one of
                     let function = unsafe { std::ptr::NonNull::<F>::dangling().as_ref() };
                     guard(|| function($($x),*))
@@ -127,6 +179,7 @@ macro_rules! native_function {
                 extern "C" fn shim<$($name: Scalar,)* R: HostReturn, F: Fn($($name),*) -> R + 'static>(
                     $($x: $name),*
                 ) -> R {
+                    distinct::<Plain<F>>();
                     // SAFETY: as above. A panic does not leave an `extern "C"` function: it aborts.
                     let function = unsafe { std::ptr::NonNull::<F>::dangling().as_ref() };
                     function($($x),*)

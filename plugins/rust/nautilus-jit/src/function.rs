@@ -361,6 +361,7 @@ pub unsafe fn import<S: Signature>(module: &str, name: &str) -> Import<S> {
 ///
 /// # Safety
 /// It has the C calling convention and the signature `S`, where a slice is a pointer and a `usize`. It does not unwind.
+/// That holds for the function that any symbols have for the name with which the module is compiled or loaded.
 pub unsafe fn symbol<S: Signature>(name: &str) -> Import<S> {
     Import {
         target: Target::Symbol,

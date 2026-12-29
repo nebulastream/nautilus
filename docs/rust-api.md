@@ -289,8 +289,9 @@ fn main() -> nautilus_jit::Result<()> {
 }
 ```
 
-Code that calls Rust functions refers to them by name in an image. `Symbols` lists them, for saving and for loading. Data
-of the program needs a `Binding`. [Engine configuration](engine.md) says which backends can save code.
+Code that calls Rust functions refers to them by name in an image. `Symbols` lists them, for saving and for loading. The
+signature is part of the name: a function that takes or returns something else is not found, which is an error of the load.
+Data of the program needs a `Binding`. [Engine configuration](engine.md) says which backends can save code.
 
 ## Plugins
 
