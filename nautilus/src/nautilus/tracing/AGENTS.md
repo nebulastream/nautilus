@@ -10,8 +10,9 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
   replay cursor). `runScope` executes a scope body once per pass: a pass *follows* the recording up to the first open
   branch, *records* from there, and after a control-flow merge goes on through the recording or runs *paused*.
 - **Tags** (`tag/`): every recorded operation is identified by a frame-pointer
-  walk (`TagRecorder`, which keeps one `Tag` per stack) up to the frame of `runScope` plus static values, as a
-  `Snapshot`. Equal snapshots mean a control-flow merge. The build therefore
+  walk (`TagRecorder`) up to the frame of `runScope` plus static values, as a
+  `Snapshot`. Equal snapshots mean a control-flow merge. One stack has many `Tag`s, a new one per operation: compare
+  snapshots, which compare the stacks, never the addresses of tags. The build therefore
   uses `-fno-omit-frame-pointer`, and inlining differences change traces:
   tracing behaves differently at `-O0` (#450, the `debug` preset).
 - **What runs per operation** (`createTag`, `TagMap::find`, `FlatTrace::recordOperation`, `consumeOperation`,

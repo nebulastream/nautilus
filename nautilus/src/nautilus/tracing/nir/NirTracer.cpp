@@ -96,7 +96,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		static thread_local FlatTrace flatTrace(session.module);
 		auto& trace = flatTrace;
 		trace.reset(session.module);
-		TagRecorder tr(arena);
+		TagRecorder tr(arena, ++lastRecorder_);
 		// kept by the thread: its tables survive from one function to the next
 		static thread_local PathExplorer explorer;
 		explorer.reset(continueAfterMerge_, checkOperands_);

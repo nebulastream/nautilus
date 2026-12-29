@@ -357,6 +357,8 @@ private:
 	bool paused_ = false;
 	/// The arena of the tags; set on the session's tracer and read through `session_`.
 	common::Arena* arena_ = nullptr;
+	/// The id of the last tag recorder (on the session's tracer).
+	uint32_t lastRecorder_ = 0;
 	TypedValueRef dummyRef_ = {0, Type::v};
 	/// What a traced operation hands back; the `val<T>` copies it before the next call.
 	TypedValueRef result_ = {0, Type::v};

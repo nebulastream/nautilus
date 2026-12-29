@@ -78,10 +78,8 @@ private:
 		uint32_t epoch; // a slot is in use if this is the map's current epoch
 	};
 	static size_t hashOf(const Snapshot& key) {
-		// the address of a tag is a multiple of 16, the static hash is already mixed
-		const uint64_t h = (reinterpret_cast<uintptr_t>(key.getTag()) >> 4) * 0x9E3779B97F4A7C15ull ^
-		                   key.getStaticValueHash() * 0xC2B2AE3D27D4EB4Full;
-		return static_cast<size_t>(h ^ (h >> 29));
+		const uint64_t h = key.getHash(); // mixed, best in its upper half
+		return static_cast<size_t>(h ^ (h >> 32));
 	}
 	void setSlow(const Snapshot& key, uint32_t op);
 	void grow();

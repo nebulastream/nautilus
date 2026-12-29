@@ -7,12 +7,6 @@ namespace nautilus::tracing {
 namespace std {
 
 size_t hash<nautilus::tracing::Snapshot>::operator()(const nautilus::tracing::Snapshot& s) const {
-	// Start with a hash of the first member using std::hash
-	size_t result = hash<uint64_t>()(s.staticValueHash);
-
-	// Combine it with the hash of the second member
-	// Shift and xor approach to combine the hash values
-	result ^= hash<const nautilus::tracing::Tag*>()(s.tag) + 0x9e3779b9 + (result << 6) + (result >> 2);
-	return result;
+	return static_cast<size_t>(s.getHash());
 }
 } // namespace std
