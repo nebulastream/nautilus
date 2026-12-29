@@ -567,6 +567,7 @@ private:
 	std::vector<ValType> locals_; ///< the locals after the parameters
 	std::vector<uint32_t> useCount_, user_, local_, blockOf_, evalPosition_, writersBefore_;
 	std::vector<uint8_t> inline_, forced_, depth_;
+	std::vector<uint8_t> low_; ///< whether a 64-bit value is held as its lower 32 bits (`analyzeWidths`)
 	uint32_t exnLocal_ = NONE, sp0Local_ = NONE, fpLocal_ = NONE, stateLocal_ = NONE;
 	uint32_t scratch_ = NONE;
 	std::vector<uint32_t> allocaOffset_;
@@ -639,15 +640,19 @@ private:
 			i64Const(address);
 		}
 	}
-	/// An address of the memory, which is on the stack, as the value of a `ptr`.
-	void addressToPointer() {
-		if (narrowAddress()) {
+	/// An address of the memory, which is on the stack, as the value of a `ptr` or as the lower 32 bits of one.
+	void addressToPointer(bool low) {
+		if (narrowAddress() && !low) {
 			op(op::I64_EXTEND_I32_U);
+		} else if (!narrowAddress() && low) {
+			op(op::I32_WRAP_I64);
 		}
 	}
-	void pointerToAddress() {
-		if (narrowAddress()) {
-			op(op::I32_WRAP_I64);
+	void pointerConst(uint64_t address, bool low) {
+		if (low) {
+			i32Const(static_cast<uint32_t>(address));
+		} else {
+			i64Const(address);
 		}
 	}
 	/// An integer operation of the width of `type`.
@@ -778,6 +783,171 @@ private:
 		}
 	}
 
+	/// Whether an operation can give the lower 32 bits of its result without computing the others: `emitExpression`
+	/// writes these for a value in `low_`.
+	bool hasLowForm(const nir::Inst& inst) const {
+		switch (static_cast<N>(inst.op)) {
+		case N::Add:
+		case N::Sub:
+		case N::Mul:
+		case N::BAnd:
+		case N::BOr:
+		case N::BXor:
+		case N::BNot:
+		case N::Select:
+		case N::Load:
+		case N::Alloca:
+		case N::FuncAddr:
+		case N::BindAddr:
+		case N::DataAddr:
+		case N::PtrConst:
+		case N::CallIndirect:
+			return true;
+		case N::Shl:
+			// a longer shift leaves none of the lower bits
+			return nir::isConstRef(inst.b) && m_.consts.record(inst.b).bits < 32;
+		case N::Cast: {
+			const auto kind = nir::castKind(inst.flags);
+			return kind == nir::CastKind::PtrToInt || kind == nir::CastKind::IntToPtr || kind == nir::CastKind::Zext ||
+			       kind == nir::CastKind::Sext;
+		}
+		case N::Call: {
+			const auto* known = inlineOf(inst);
+			return known == nullptr || known->kind == Inline::MemoryCopy || known->kind == Inline::MemoryFill;
+		}
+		default:
+			return false;
+		}
+	}
+
+	/// Calls `f` for each operand of which the instruction reads more than the lower 32 bits, given what `low_` says of
+	/// its result. The arguments of an edge are not among them.
+	template <class F>
+	void forEachWideRef(uint32_t id, F&& f) const {
+		const nir::Inst& inst = insts_[id];
+		const bool low = low_[id] && hasLowForm(inst);
+		auto address = [&](nir::Ref ref) {
+			if (!narrowAddress()) {
+				f(ref);
+			}
+		};
+		switch (static_cast<N>(inst.op)) {
+		case N::Br:
+		case N::CondBr:
+			return;
+		case N::Add:
+		case N::Sub:
+		case N::Mul:
+		case N::BAnd:
+		case N::BOr:
+		case N::BXor:
+		case N::BNot:
+		case N::Shl:
+		case N::Select:
+			if (low) {
+				return;
+			}
+			break;
+		case N::Cast:
+			if (low || nir::castKind(inst.flags) == nir::CastKind::Trunc) {
+				return;
+			}
+			break;
+		case N::Load:
+			address(inst.a);
+			return;
+		case N::Store:
+			address(inst.a);
+			f(inst.b);
+			return;
+		case N::Ret:
+			if (inst.a != NONE) {
+				typeOfRef(inst.a) == TypeId::Ptr ? address(inst.a) : f(inst.a);
+			}
+			return;
+		case N::Call:
+		case N::CallIndirect: {
+			const auto arguments = nir::callList(m_.extra.data() + inst.c).args();
+			const auto* known = inlineOf(inst);
+			if (known != nullptr && !hasLowForm(inst)) {
+				break;
+			}
+			if (known != nullptr && !low) {
+				f(arguments[0]); // the result
+			}
+			for (uint32_t i = 0; i < arguments.size(); ++i) {
+				// the length of a copy is an address-sized integer
+				typeOfRef(arguments[i]) == TypeId::Ptr || (known != nullptr && i == 2) ? address(arguments[i])
+				                                                                       : f(arguments[i]);
+			}
+			return; // (a function address is an index of the table, which has 32 bits)
+		}
+		default:
+			break;
+		}
+		nir::forEachRef(inst, m_.extra.data(), nir::Level::SSA, [&](const nir::Ref& ref) { f(ref); });
+	}
+
+	/// Finds the 64-bit values of which only the lower 32 bits are read, as is the case for what becomes a 32-bit
+	/// address. They are computed in `i32`: sums, products and shifts to the left have the same lower bits then. All
+	/// are taken for such values first, and each use that needs more takes that back, also through the loops.
+	void analyzeWidths() {
+		const auto n = static_cast<uint32_t>(insts_.size());
+		low_.assign(n, 0);
+		std::vector<std::pair<uint32_t, nir::Ref>> edges; // the parameter of a block, and an argument for it
+		auto addEdge = [&](uint32_t target, std::span<const uint32_t> arguments) {
+			for (uint32_t i = 0; i < arguments.size(); ++i) {
+				if (nir::isValueRef(arguments[i])) {
+					edges.emplace_back(blocks_[target].first + i, arguments[i]);
+				}
+			}
+		};
+		for (uint32_t i = 0; i < n; ++i) {
+			const auto& inst = insts_[i];
+			const auto type = static_cast<TypeId>(inst.type);
+			low_[i] = producesValue(inst) && (type == TypeId::I64 || type == TypeId::Ptr);
+			if (static_cast<N>(inst.op) == N::Br) {
+				const uint32_t* list = m_.extra.data() + inst.c;
+				addEdge(inst.a, {list + 1, list[0]});
+			} else if (static_cast<N>(inst.op) == N::CondBr) {
+				const auto list = nir::condBrList(m_.extra.data() + inst.c);
+				addEdge(inst.b, {list.trueArgs().data(), list.trueArgc()});
+				addEdge(list.falseBlock(), {list.falseArgs().data(), list.falseArgc()});
+			}
+		}
+		std::sort(edges.begin(), edges.end());
+		// a parameter of the function has the type of the signature
+		for (uint32_t p = 0; p < blocks_[0].argCount; ++p) {
+			auto& low = low_[blocks_[0].first + p];
+			low = low && narrowAddress() && static_cast<TypeId>(insts_[blocks_[0].first + p].type) == TypeId::Ptr;
+		}
+
+		std::vector<uint32_t> widened;
+		auto widen = [&](nir::Ref ref) {
+			if (nir::isValueRef(ref) && low_[ref]) {
+				low_[ref] = 0;
+				widened.push_back(ref);
+			}
+		};
+		for (uint32_t i = 0; i < n; ++i) {
+			forEachWideRef(i, widen);
+		}
+		while (!widened.empty()) {
+			const uint32_t id = widened.back();
+			widened.pop_back();
+			forEachWideRef(id, widen);
+			for (auto edge = std::lower_bound(edges.begin(), edges.end(), std::pair<uint32_t, nir::Ref> {id, 0});
+			     edge != edges.end() && edge->first == id; ++edge) {
+				widen(edge->second);
+			}
+		}
+	}
+
+	/// The type of the local or of the stack entry that holds a value.
+	ValType heldType(uint32_t id) const {
+		return low_[id] ? ValType::I32 : valueType(static_cast<TypeId>(insts_[id].type));
+	}
+
 	/// Use counts, the values that stay on the operand stack, and the locals of the others.
 	void analyze() {
 		const auto n = static_cast<uint32_t>(insts_.size());
@@ -847,10 +1017,12 @@ private:
 			}
 		}
 
+		analyzeWidths();
 		local_.assign(n, NONE);
-		// a parameter is its local, except a `ptr` that arrives as a 32-bit address
+		// a parameter is its local, except a `ptr` that arrives as a 32-bit address and is needed as 64 bits
 		for (uint32_t p = 0; p < blocks_[0].argCount; ++p) {
-			if (static_cast<TypeId>(insts_[blocks_[0].first + p].type) != TypeId::Ptr || !narrowAddress()) {
+			const uint32_t id = blocks_[0].first + p;
+			if (static_cast<TypeId>(insts_[id].type) != TypeId::Ptr || !narrowAddress() || low_[id]) {
 				local_[blocks_[0].first + p] = p;
 			}
 		}
@@ -862,7 +1034,7 @@ private:
 					continue;
 				}
 				const bool blockArgument = static_cast<N>(inst.op) == N::BlockArg;
-				if ((useCount_[i] != 0 || blockArgument) && valueType(static_cast<TypeId>(inst.type)) == type) {
+				if ((useCount_[i] != 0 || blockArgument) && heldType(i) == type) {
 					local_[i] = newLocal(type);
 				}
 			}
@@ -959,13 +1131,41 @@ private:
 		}
 	}
 
+	void emitHeld(uint32_t id) {
+		if (inline_[id]) {
+			emitExpression(id);
+		} else {
+			localGet(local_[id]);
+		}
+	}
+
 	void emitValue(nir::Ref ref) {
 		if (nir::isConstRef(ref)) {
 			emitConstant(ref);
-		} else if (inline_[ref]) {
-			emitExpression(ref);
+			return;
+		}
+		if (low_[ref]) {
+			broken("a value of which a use needs more than the lower 32 bits that are there");
+		}
+		emitHeld(ref);
+	}
+
+	/// The lower 32 bits of a 64-bit value.
+	void emitLow(nir::Ref ref) {
+		if (nir::isConstRef(ref)) {
+			i32Const(static_cast<uint32_t>(m_.consts.record(ref).bits));
+			return;
+		}
+		emitHeld(ref);
+		if (!low_[ref]) {
+			op(op::I32_WRAP_I64);
+		}
+	}
+	void emitValue(nir::Ref ref, bool low) {
+		if (low) {
+			emitLow(ref);
 		} else {
-			localGet(local_[ref]);
+			emitValue(ref);
 		}
 	}
 
@@ -975,10 +1175,9 @@ private:
 		signExtend(typeOfRef(ref));
 	}
 
-	/// A `ptr` as an address of the memory.
+	/// A `ptr` as an address of the memory, or an `i64` as a size in it.
 	void emitAddress(nir::Ref ref) {
-		emitValue(ref);
-		pointerToAddress();
+		emitValue(ref, narrowAddress());
 	}
 
 	/// A shift amount: WebAssembly takes it modulo 32 or 64, a narrow type needs its own mask (D10).
@@ -997,14 +1196,15 @@ private:
 		}
 	}
 
-	void memarg(const nir::Inst& inst, TypeId type) {
+	void memarg(const nir::Inst& inst, TypeId type, bool low = false) {
 		const uint32_t natural = nir::sizeOf(type);
 		// the alignment is a hint, and may not exceed the size of the access; it is written as its logarithm
-		code_.u32(static_cast<uint32_t>(std::countr_zero(std::min(nir::alignmentOf(inst.flags, natural), natural))));
+		code_.u32(static_cast<uint32_t>(
+		    std::countr_zero(std::min(nir::alignmentOf(inst.flags, natural), low ? uint32_t {4} : natural))));
 		code_.u32(0);
 	}
 
-	void emitArithmetic(const nir::Inst& inst) {
+	void emitArithmetic(const nir::Inst& inst, bool low) {
 		const auto operation = static_cast<N>(inst.op);
 		const auto type = static_cast<TypeId>(inst.type);
 		if (nir::isFloat(type)) {
@@ -1014,10 +1214,22 @@ private:
 			return;
 		}
 		const auto binary = operation == N::Add ? op::ADD : operation == N::Sub ? op::SUB : op::MUL;
-		// a `ptr` and its `i64` offset are both 64 bits here, and the address wraps as in NIR
-		emitValue(inst.a);
-		emitValue(inst.b);
-		intOp(valueType(type), binary);
+		// a `ptr` and its `i64` offset have the same width here, and the address wraps as in NIR
+		const auto held = low ? ValType::I32 : valueType(type);
+		emitValue(inst.a, low);
+		if (operation == N::Mul && nir::isConstRef(inst.b)) {
+			// the size of an element is mostly a power of two, and not every engine makes a shift of it
+			const uint64_t bits = m_.consts.record(inst.b).bits;
+			if (const uint64_t factor = low ? static_cast<uint32_t>(bits) : bits; std::has_single_bit(factor)) {
+				const auto shift = static_cast<uint32_t>(std::countr_zero(factor));
+				held == ValType::I64 ? i64Const(shift) : i32Const(shift);
+				intOp(held, op::SHL);
+				mask(type);
+				return;
+			}
+		}
+		emitValue(inst.b, low);
+		intOp(held, binary);
 		mask(type);
 	}
 
@@ -1120,12 +1332,12 @@ private:
 		op(static_cast<uint8_t>(base + offsets[predicate] + (ordered && isUnsigned ? 1 : 0)));
 	}
 
-	void emitCast(const nir::Inst& inst) {
+	void emitCast(const nir::Inst& inst, bool low) {
 		const auto kind = nir::castKind(inst.flags);
 		const auto from = typeOfRef(inst.a);
 		const auto to = static_cast<TypeId>(inst.type);
 		const bool fromWide = from == TypeId::I64;
-		const bool toWide = to == TypeId::I64;
+		const bool toWide = to == TypeId::I64 && !low;
 		switch (kind) {
 		case nir::CastKind::Sext:
 			if (from == TypeId::Bool) {
@@ -1157,10 +1369,7 @@ private:
 			}
 			return;
 		case nir::CastKind::Trunc:
-			emitValue(inst.a);
-			if (fromWide) {
-				op(op::I32_WRAP_I64);
-			}
+			emitValue(inst.a, fromWide);
 			mask(to);
 			return;
 		case nir::CastKind::SiToFp:
@@ -1220,13 +1429,13 @@ private:
 			return;
 		case nir::CastKind::PtrToInt:
 		case nir::CastKind::IntToPtr:
-			emitValue(inst.a); // the same 64 bits
+			emitValue(inst.a, low); // the same bits
 			return;
 		}
 		broken("a cast of an invalid kind");
 	}
 
-	void emitLoad(const nir::Inst& inst) {
+	void emitLoad(const nir::Inst& inst, bool low) {
 		const auto type = static_cast<TypeId>(inst.type);
 		emitAddress(inst.a);
 		switch (type) {
@@ -1242,7 +1451,7 @@ private:
 			break;
 		case TypeId::I64:
 		case TypeId::Ptr:
-			op(op::I64_LOAD);
+			op(low ? op::I32_LOAD : op::I64_LOAD); // the lower half is the first one
 			break;
 		case TypeId::F32:
 			op(op::F32_LOAD);
@@ -1253,7 +1462,7 @@ private:
 		default:
 			throw WasmError("extension", "a load of an extension type; legalize the module first");
 		}
-		memarg(inst, type); // a pointer has the 8 bytes in memory that it has in NIR
+		memarg(inst, type, low); // a pointer has the 8 bytes in memory that it has in NIR
 	}
 
 	void emitStore(const nir::Inst& inst) {
@@ -1290,38 +1499,41 @@ private:
 	/// A value as the signature passes it: a narrow integer extended as its type word says (13 §4.5.1), a `ptr` as
 	/// an address.
 	void emitAbiValue(nir::Ref ref, nir::TypeWord word) {
+		if (nir::typeOf(word) == TypeId::Ptr) {
+			emitAddress(ref);
+			return;
+		}
 		emitValue(ref);
 		if (nir::extKindOf(word) == nir::ExtKind::Sext) {
 			signExtend(nir::typeOf(word));
-		} else if (nir::typeOf(word) == TypeId::Ptr) {
-			pointerToAddress();
 		}
 	}
 	/// What a call left on the stack, as the lowering holds values.
-	void fromAbi(nir::TypeWord word) {
+	void fromAbi(nir::TypeWord word, bool low) {
 		if (nir::typeOf(word) == TypeId::Ptr) {
-			addressToPointer();
+			addressToPointer(low);
+		} else if (low) {
+			op(op::I32_WRAP_I64);
 		} else {
 			mask(nir::typeOf(word));
 		}
 	}
 
 	/// A call of an intrinsic as the instruction that WebAssembly has for it.
-	void emitInline(const nir::Inst& inst, const KnownIntrinsic& known) {
+	void emitInline(const nir::Inst& inst, const KnownIntrinsic& known, bool low) {
 		const auto arguments = nir::callList(m_.extra.data() + inst.c).args();
 		const ValType type = known.result == TypeId::Void ? ValType::I32 : valueType(known.result);
 		switch (known.kind) {
 		case Inline::MemoryCopy:
 		case Inline::MemoryFill:
-			emitValue(arguments[0]); // the result
+			emitValue(arguments[0], low); // the result
 			emitAddress(arguments[0]);
 			if (known.kind == Inline::MemoryCopy) {
 				emitAddress(arguments[1]);
 			} else {
 				emitValue(arguments[1]); // the byte is the lowest of the `int`
 			}
-			emitValue(arguments[2]);
-			pointerToAddress(); // a length is an address-sized integer
+			emitAddress(arguments[2]);
 			op(op::PREFIX_FC);
 			if (known.kind == Inline::MemoryCopy) {
 				code_.u32(op::FC_MEMORY_COPY);
@@ -1372,9 +1584,9 @@ private:
 	}
 
 	/// The call with its arguments; the result is left as the lowering holds values.
-	void emitCall(const nir::Inst& inst) {
+	void emitCall(const nir::Inst& inst, bool low) {
 		if (const auto* known = inlineOf(inst)) {
-			emitInline(inst, *known);
+			emitInline(inst, *known, low);
 			return;
 		}
 		const bool indirect = static_cast<N>(inst.op) == N::CallIndirect;
@@ -1385,8 +1597,7 @@ private:
 		}
 		if (indirect) {
 			// a function address is an index of the table
-			emitValue(inst.a);
-			op(op::I32_WRAP_I64);
+			emitLow(inst.a);
 			op(op::CALL_INDIRECT);
 			code_.u32(typeIndex(functionType(signature)));
 			code_.u32(0);
@@ -1394,17 +1605,26 @@ private:
 			op(op::CALL);
 			code_.u32(calleeIndex(inst.a));
 		}
-		fromAbi(signature.result);
+		fromAbi(signature.result, low);
 	}
 
+	/// Leaves the value on the stack as `heldType` says.
 	void emitExpression(uint32_t id) {
-		const nir::Inst& inst = insts_[id];
+		const bool low = low_[id] && hasLowForm(insts_[id]);
+		emitOperation(insts_[id], low);
+		if (low_[id] && !low) {
+			op(op::I32_WRAP_I64);
+		}
+	}
+
+	/// The value of an instruction, or its lower 32 bits if `low`, which `hasLowForm` allows.
+	void emitOperation(const nir::Inst& inst, bool low) {
 		const auto type = static_cast<TypeId>(inst.type);
 		switch (static_cast<N>(inst.op)) {
 		case N::Add:
 		case N::Sub:
 		case N::Mul:
-			emitArithmetic(inst);
+			emitArithmetic(inst, low);
 			return;
 		case N::Div:
 		case N::Rem:
@@ -1428,21 +1648,29 @@ private:
 		case N::BOr:
 		case N::BXor: {
 			const auto operation = static_cast<N>(inst.op);
-			emitValue(inst.a);
-			emitValue(inst.b);
-			intOp(valueType(type), operation == N::BAnd ? op::AND : operation == N::BOr ? op::OR : op::XOR);
+			emitValue(inst.a, low);
+			emitValue(inst.b, low);
+			intOp(low ? ValType::I32 : valueType(type), operation == N::BAnd  ? op::AND
+			                                            : operation == N::BOr ? op::OR
+			                                                                  : op::XOR);
 			return;
 		}
 		case N::BNot:
-			emitValue(inst.a);
-			if (type == TypeId::I64) {
+			emitValue(inst.a, low);
+			if (type == TypeId::I64 && !low) {
 				i64Const(~uint64_t {0});
 			} else {
 				i32Const(isNarrow(type) ? maskOf(type) : ~uint32_t {0});
 			}
-			intOp(valueType(type), op::XOR);
+			intOp(low ? ValType::I32 : valueType(type), op::XOR);
 			return;
 		case N::Shl:
+			if (low) {
+				emitLow(inst.a);
+				emitLow(inst.b);
+				intOp(ValType::I32, op::SHL);
+				return;
+			}
 			emitValue(inst.a);
 			emitShiftAmount(inst.b, type);
 			intOp(valueType(type), op::SHL);
@@ -1464,16 +1692,16 @@ private:
 			emitCompare(inst);
 			return;
 		case N::Select:
-			emitValue(inst.b);
-			emitValue(inst.c);
+			emitValue(inst.b, low);
+			emitValue(inst.c, low);
 			emitValue(inst.a);
 			op(op::SELECT);
 			return;
 		case N::Cast:
-			emitCast(inst);
+			emitCast(inst, low);
 			return;
 		case N::Load:
-			emitLoad(inst);
+			emitLoad(inst, low);
 			return;
 		case N::Alloca:
 			localGet(fpLocal_);
@@ -1481,11 +1709,11 @@ private:
 				addressConst(allocaOffset_[inst.a]);
 				intOp(address_, op::ADD);
 			}
-			addressToPointer();
+			addressToPointer(low);
 			return;
 		case N::Call:
 		case N::CallIndirect:
-			emitCall(inst);
+			emitCall(inst, low);
 			return;
 		case N::FuncAddr: {
 			const uint32_t slot = calleeSlot_[inst.a];
@@ -1495,15 +1723,17 @@ private:
 					i32Const(slot);
 					op(op::I32_ADD);
 				}
-				op(op::I64_EXTEND_I32_U);
+				if (!low) {
+					op(op::I64_EXTEND_I32_U);
+				}
 			} else {
-				i64Const(1 + slot); // element 0 of the module's own table is the null function
+				pointerConst(1 + slot, low); // element 0 of the module's own table is the null function
 			}
 			return;
 		}
 		case N::BindAddr:
 			globalGet(bindingGlobal_[inst.a]);
-			addressToPointer();
+			addressToPointer(low);
 			return;
 		case N::DataAddr: {
 			const uint64_t offset = m_.data.at(inst.a).byteOffset;
@@ -1513,18 +1743,18 @@ private:
 					addressConst(offset);
 					intOp(address_, op::ADD);
 				}
-				addressToPointer();
+				addressToPointer(low);
 			} else {
-				i64Const(dataBase_ + offset);
+				pointerConst(dataBase_ + offset, low);
 			}
 			return;
 		}
 		case N::PtrConst:
 			if (inst.a == NONE) {
-				i64Const(0);
+				pointerConst(0, low);
 			} else {
 				globalGet(pointerGlobal_[inst.a]);
-				addressToPointer();
+				addressToPointer(low);
 			}
 			return;
 		default:
@@ -1631,7 +1861,7 @@ private:
 	void emitCopies(uint32_t target, const uint32_t* args, uint32_t argc) {
 		for (uint32_t i = 0; i < argc; ++i) {
 			if (args[i] != blocks_[target].first + i) {
-				emitValue(args[i]);
+				emitValue(args[i], low_[blocks_[target].first + i]);
 			}
 		}
 		for (uint32_t i = argc; i-- > 0;) {
@@ -1889,7 +2119,7 @@ private:
 				localSet(p);
 			} else if (local_[blocks_[0].first + p] != p) {
 				localGet(p);
-				addressToPointer();
+				addressToPointer(false);
 				localSet(local_[blocks_[0].first + p]);
 			}
 		}

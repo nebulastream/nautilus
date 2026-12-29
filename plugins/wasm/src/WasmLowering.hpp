@@ -13,8 +13,10 @@ namespace nautilus::wasm::detail {
 ///
 ///  - **Values** are locals. `bool`, `i8`, `i16` and `i32` are `i32`, with the unused upper bits of a narrow integer
 ///    kept 0; `i64` is `i64`, and so is a `ptr`, whose arithmetic is that of NIR then. An address is an `i32`, or an
-///    `i64` with `Options::memory64`, only where it accesses memory, in signatures, and in globals. A value with one
-///    use in its block stays on the operand stack instead, if nothing between the two can change what it computes.
+///    `i64` with `Options::memory64`, only where it accesses memory, in signatures, and in globals. An `i64` or a
+///    `ptr` of which every use reads the lower 32 bits only, as most of what becomes a 32-bit address, is computed in
+///    `i32`. A value with one use in its block stays on the operand stack instead of in a local, if nothing between
+///    the two can change what it computes.
 ///  - **Control flow** is structured from the dominator tree (N. Ramsey, "Beyond Relooper", ICFP 2022): a block that
 ///    several forward edges enter follows a `block`, a loop header opens a `loop`, every other block is written where
 ///    the one edge to it is. A function with an irreducible loop gets a `loop` around a `br_table` instead.

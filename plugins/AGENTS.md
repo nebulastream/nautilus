@@ -148,8 +148,10 @@ engine. `plugins/wasm/src/WasmLowering.hpp` describes the lowering, `WasmWriter.
   in `movable` if it reads no memory and cannot throw. A value that `movable` allows is computed where its user is.
 - **Narrow integers are kept zero-extended.** What can set an upper bit is masked (`mask`), and what needs the sign extends
   first (`emitSigned`).
-- **A `ptr` is an `i64` inside a function in both modes.** `emitAddress`, `emitAbiValue` and `fromAbi` are the only places that
-  know the width of an address.
+- **A `ptr` is an `i64` inside a function in both modes**, unless only the lower 32 bits of it are read. `analyzeWidths` finds
+  such values, integers as well, and they are computed in `i32`. An operand is read with `emitValue` (all bits) or `emitLow`,
+  and `forEachWideRef` has to say the same of it. `emitAddress`, `emitAbiValue` and `fromAbi` are the only places that know the
+  width of an address.
 - **No recursion over blocks or long chains of values**: the structure is written with a stack of actions, inlined values
   are cut at `MAX_INLINE_DEPTH`.
 - **An intrinsic with an instruction** goes into `KNOWN_INTRINSICS`, if the instruction gives the bits of the fallback.
