@@ -968,6 +968,7 @@ TEST_CASE("Function Tiering - Many Threads Make A Function Hot Once", "[function
 	const auto shared = compiled.getFunction<int64_t(int32_t, int64_t)>("scale");
 	std::atomic<int> wrong {0};
 	std::vector<std::thread> threads;
+	threads.reserve(8);
 	for (int t = 0; t < 8; ++t) {
 		threads.emplace_back([&, t] {
 			// a handle of its own in half of the threads, the shared one in the others
