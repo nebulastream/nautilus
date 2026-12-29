@@ -68,8 +68,8 @@ The program has to find the library when it starts, too: `cargo run` and `cargo 
 `==` is not available because Rust fixes its result to `bool`. It does not compile for `Val`, and neither does assigning to
 one in a loop: both would run once, while the function is built.
 
-Overflow wraps, shifts take the count modulo the width, casts from floats saturate, and a division by zero is an
-[error](#errors).
+Overflow wraps, shifts take the count modulo the width, and casts from floats saturate. A division by zero is an
+[error](#errors), and so is `MIN / -1`, with which Rust panics as well.
 
 ## Control flow
 
