@@ -9,20 +9,7 @@ define signext i32 @execute(i32 %0, i32 %1) local_unnamed_addr #0 {
   ret i32 %3
 }
 
-; Function Attrs: alwaysinline mustprogress nofree norecurse nosync nounwind willreturn memory(none) uwtable
-define dso_local noundef i32 @_ZN8nautilus6engine3subEii(i32 noundef %0, i32 noundef %1) local_unnamed_addr #1 {
-  %3 = sub nsw i32 %0, %1
-  ret i32 %3
-}
-
-; Function Attrs: alwaysinline mustprogress nofree norecurse nosync nounwind willreturn memory(none) uwtable
-define dso_local noundef i32 @_ZN8nautilus6engine3addEii(i32 noundef %0, i32 noundef %1) local_unnamed_addr #1 {
-  %3 = add nsw i32 %1, %0
-  ret i32 %3
-}
-
 attributes #0 = { mustprogress nofree norecurse nosync nounwind willreturn memory(none) }
-attributes #1 = { alwaysinline mustprogress nofree norecurse nosync nounwind willreturn memory(none) uwtable "frame-pointer"="all" "is_target" "min-legal-vector-width"="0" "nautilus_inline_v0001" "no-trapping-math"="true" "stack-protector-buffer-size"="8" }
 
 !llvm.module.flags = !{!0, !1, !2, !3, !4, !5}
 !llvm.ident = !{!6}
