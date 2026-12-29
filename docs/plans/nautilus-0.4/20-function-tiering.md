@@ -114,7 +114,7 @@ and not repeated.
 What the jobs compile from (the unit, the options, the pipeline, the table)
 is one `FunctionTiering` object, which the module's control holds for as long
 as the module lives: a function can get a variant long after it was promoted
-(§5.5). It adds no memory of its own, since the module keeps its NIR for
+(§5.5). It adds little memory: the module keeps its NIR and its options for
 `explain()` and `saveModule` anyway. A module that outlives its engine simply
 stops promoting: its control finds no promotion service.
 
@@ -224,7 +224,10 @@ branches. The parameter stays in the signature, so a variant is called like
 the function.
 
 A root whose entry block is the target of a branch is not specialized: its
-arguments are then the values of a loop.
+arguments are then the values of a loop. Neither is a root that calls
+itself, directly or through the functions it reaches, or whose address one
+of them takes: the slice has one copy of the root, and those calls would
+enter the specialized code without passing a guard.
 
 ### 5.4 Assumptions
 
@@ -299,6 +302,8 @@ to those of the module.
     the module, the end of the engine, eight threads;
   - the interpreter as tier 0, exceptions, importers, `setExecutable`;
   - statistics, `explain()`, option validation;
+  - recursion (no variant, right results), a variant that leaves a loop
+    early; the probe runs the verifier on every unit of a promotion;
   - `sliceFunction`, `decisiveConstraints` and the verifier on their
     results.
 - `plugins/specialization/test/FunctionVariantTest.cpp`: sign variants (a
@@ -325,7 +330,12 @@ to those of the module.
   that call the same helper each compile it. `promote()` is one compile for
   everything.
 - Variants bind integers only, at most eight parameters, and are not
-  retired.
+  retired. Recursive functions get none (§5.3); a clone of the root for the
+  outermost call would lift that.
+- `promote(name)` makes no variants, and under `manual` nothing is profiled.
+  Under `eager` there is no table and `promote(name)` does nothing.
+- A first variant whose job never ran (the queue was full) is not asked for
+  again; a later one is, by the calls that keep missing.
 
 ## 10. Where each change lands
 

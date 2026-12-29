@@ -161,8 +161,9 @@ compiled once.
   whether it is called or not, or to measure tier-1 code.
 - `manual`: nothing on its own; nothing is counted.
 
-With every policy `CompiledModule::promote()` promotes the whole module in one compile, and `promote(name)` one
-function. `promote()` from several threads at once queues one job.
+With every policy `CompiledModule::promote()` promotes the whole module in one compile; `promote()` from several
+threads at once queues one job. With `hot` and `manual`, `promote(name)` promotes one function. A function that is
+promoted by hand gets no variants ([below](#specialized-variants)): those come from the calls that made it hot.
 
 While a function runs tier 0 under `hot`, its handle counts the call and records the integer arguments, which costs a
 few stores per call. Promoted code is not counted. Calls from one function of a module to another, calls through an
@@ -201,6 +202,8 @@ val<int64_t> scale(val<int32_t> mode, val<int64_t> x) {
   (positive, not negative, negative) gets a variant for that sign: comparisons that the sign decides fold, and a
   division by an argument that is positive is not checked for zero.
 - Pointers and floating-point arguments are never bound. Up to eight parameters are looked at.
+- A function that calls itself, directly or through the functions it calls, gets no variant: its own calls would not
+  pass the check.
 
 To specialize for values you know before the first call, use `nautilus_assume_constant` or a
 [specialized module](specialization.md) instead; variants are for what only the calls show.
