@@ -2,8 +2,8 @@
 // it builds call frames and trampolines, and WebAssembly has neither. A call through the function table names the
 // signature of its callee, which has to be in the module when it is compiled.
 //
-// JavaScript can do both: it calls an entry of the table with a list of values, and `addFunction` puts a function of any
-// signature into the table. Each direction therefore costs a transition to JavaScript and back.
+// JavaScript can do both: it calls an entry of the table with a list of values, and `addFunction` puts a function of
+// any signature into the table. Each direction therefore costs a transition to JavaScript and back.
 //
 // Pointers cross that border as doubles, which are exact for every address of a memory; as i64 they would be BigInts.
 // The values of a call are in slots of eight bytes, next to a string with their types in the letters of Emscripten:
