@@ -246,10 +246,19 @@ class ModuleFunction<R(Args...)> {
 				const details::FunctionCode::Variant* guard;
 				Callee callee;
 			};
+			// A guard reads the arguments that this handle can turn into words. (A handle of another signature
+			// than the function's is an error of the caller; it must not read past its arguments.)
+			const uint32_t readable = details::profiledArguments<Args...>();
 			std::vector<Variant> variants;
 			variants.reserve(code->variants.size());
 			for (const auto& variant : code->variants) {
-				variants.push_back({&variant, calleeOf(variant.executable)});
+				bool guarded = true;
+				for (const auto& constraint : variant.constraints) {
+					guarded = guarded && constraint.parameter < 32 && (readable >> constraint.parameter & 1u) != 0;
+				}
+				if (guarded) {
+					variants.push_back({&variant, calleeOf(variant.executable)});
+				}
 			}
 			return std::make_unique<const ImplType>([table, function, code, variants = std::move(variants),
 			                                         generic = std::move(generic)](Args... args) -> R {
@@ -259,7 +268,9 @@ class ModuleFunction<R(Args...)> {
 						return variant.callee(std::forward<Args>(args)...);
 					}
 				}
-				if (function->miss(words)) [[unlikely]] {
+				constexpr uint32_t readable = details::profiledArguments<Args...>();
+				if ((function->shape.load(std::memory_order_relaxed) & ~readable) == 0 && function->miss(words))
+				    [[unlikely]] {
 					table->variantHot(*function, words);
 				}
 				return generic(std::forward<Args>(args)...);
@@ -597,10 +608,13 @@ public:
 	}
 
 	/**
-	 * @brief Requests the promotion of the function @p name alone, as if it had become hot (20-function-tiering.md).
+	 * @brief Requests the promotion of the function @p name alone, without waiting for it to become hot
+	 * (20-function-tiering.md). It gets no specialized variants: those are for the arguments of the calls that
+	 * make a function hot.
 	 *
 	 * Returns true if this call queued it; false if it was requested before (by a hot call as well), the module is
-	 * promoted only as a whole, it has no such function, or the engine was destroyed.
+	 * promoted only as a whole (the policy `eager`, a single tier), it has no such function, or the engine was
+	 * destroyed.
 	 */
 	bool promote(const std::string& name) {
 		const auto table = functionTable();

@@ -140,8 +140,7 @@ TEST_CASE("A hot function gets a variant for the sign its arguments have in comm
 		REQUIRE(status.variants[0].constraints == std::vector<ArgumentConstraint> {{0, 1, MAX}});
 		const auto statistics = compiled.functionStatistics("step");
 		REQUIRE(statistics.size() == 2);
-		REQUIRE(std::get<std::string>(*statistics[1]->find("tiering.variant")) ==
-		        "#0 in [1, 9223372036854775807]");
+		REQUIRE(std::get<std::string>(*statistics[1]->find("tiering.variant")) == "#0 in [1, 9223372036854775807]");
 		REQUIRE(std::get<int64_t>(*statistics[1]->find("tiering.foldedBranches")) == 1);
 		const auto texts = tier1.backend->texts();
 		REQUIRE(texts.size() == 2);
