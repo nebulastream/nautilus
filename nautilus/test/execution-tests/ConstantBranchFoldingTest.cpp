@@ -235,7 +235,8 @@ bool compiles(const std::string& backend, Function function, bool foldConstantBr
 	});
 	try {
 		engine.registerFunction(function);
-	} catch (const std::exception&) {
+	} catch (...) {
+		// Whatever a backend throws: not every platform lets a test catch it by its type.
 		return false;
 	}
 	return true;
