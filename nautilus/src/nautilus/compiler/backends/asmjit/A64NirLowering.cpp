@@ -140,6 +140,7 @@ constexpr uint8_t kNotEmitted = 2;   ///< a compare (or a chain of them) that it
 constexpr uint8_t kChain = 4;        ///< an `and` / `or` of compares that is emitted as conditional compares
 constexpr uint8_t kRotate = 8;       ///< an `or` / `xor` of two shifts that is a rotation
 constexpr uint8_t kFactor = 16;      ///< a `select` of floats that is one operation on a choice (FactoredSelect)
+constexpr uint8_t kIncrement = 32;   ///< a condition as a number, 0 or 1, that the `add` which reads it emits
 
 /// What a conditional compare continues: the value of the compares before it, and how the next one joins them.
 struct Chained {
@@ -265,6 +266,7 @@ public:
 		}
 		if (statistics_ != nullptr && branchFusion_ && selectCmov_) {
 			statistics_->add("asmjit.lowering.fusedSelects", fusedSelects_);
+			statistics_->add("asmjit.lowering.fusedIncrements", fusedIncrements_);
 			statistics_->add("asmjit.lowering.factoredSelects", factoredSelects_);
 		}
 		if (statistics_ != nullptr && constantDivision_) {
@@ -334,7 +336,8 @@ private:
 	bool branchesOnBit_ = false; ///< a `tbz` or `tbnz` was emitted
 	int64_t factoredSelects_ = 0, chainedCompares_ = 0, bitTests_ = 0, rotations_ = 0;
 	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
-	        hoistedInvariants_ = 0, duplicatedTails_ = 0, fusedSelects_ = 0, constantDivisions_ = 0, convertedIfs_ = 0;
+	        hoistedInvariants_ = 0, duplicatedTails_ = 0, fusedSelects_ = 0, fusedIncrements_ = 0,
+	        constantDivisions_ = 0, convertedIfs_ = 0;
 
 	Fn& F() {
 		return *f_;

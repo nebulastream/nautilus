@@ -38,6 +38,9 @@ bool onlyLowBitsUsed(Ref r, unsigned bits) const {
 }
 
 void lowerCast(uint32_t id, const nir::Inst& inst) {
+	if (F().fusedCompare[id] == kIncrement) {
+		return; // the `add` emits it
+	}
 	const auto kind = nir::castKind(inst.flags);
 	const auto from = typeOfRef(inst.a);
 	const auto to = static_cast<TypeId>(inst.type);
@@ -90,7 +93,7 @@ void lowerCast(uint32_t id, const nir::Inst& inst) {
 	}
 	case nir::CastKind::Zext: {
 		Gp src = gp(inst.a);
-		if (isLoadedExtended(inst.a, false)) {
+		if (from == TypeId::Bool || isLoadedExtended(inst.a, false)) { // (a bool is 0 or 1)
 			bool reused = false;
 			Gp d = destGp(id, inst.a, &reused);
 			if (!reused) {

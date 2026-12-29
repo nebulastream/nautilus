@@ -15,6 +15,11 @@ void lowerArithmetic(N op, uint32_t id, const nir::Inst& inst) {
 		op == N::Add ? cc.fadd(d, a, b) : op == N::Sub ? cc.fsub(d, a, b) : cc.fmul(d, a, b);
 		return;
 	}
+	if (op == N::Add) {
+		if (const Ref increment = incrementOf(inst); increment != nir::NONE) {
+			return lowerIncrement(id, inst, increment);
+		}
+	}
 	if (op == N::Add && (t == TypeId::Ptr || t == TypeId::I64)) {
 		if (const auto parts = matchAddress(id)) {
 			if (addressFusion_ && F().useCount[id] > 0 && F().addressUses[id] == F().useCount[id]) {

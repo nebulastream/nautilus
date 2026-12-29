@@ -366,15 +366,31 @@ Test emitCondition(uint32_t id, bool allowZeroTest) {
 	for (size_t k = links.size(); k-- > 0;) {
 		const auto& link = f.insts[links[k]];
 		const Chained chained {test.cond, static_cast<N>(link.op) == N::And};
-		test = emitCompare(f.insts[chainSides(link).second], false, &chained);
+		const Ref second = chainSides(link).second;
+		if (isLinked(second)) {
+			test = emitCompare(f.insts[second], false, &chained);
+		} else {
+			test.cond = CC::kNE;
+			const auto [flags, compareIf] = chainOperands(chained, test.cond);
+			cc.ccmp(gp(second).w(), Imm(0), flags, compareIf);
+		}
 		++chainedCompares_;
 	}
 	return test;
 }
 
+/// Whether the operand `r` of a chain is a compare or a chain that is emitted with it. Any other is a bool in a
+/// register.
+bool isLinked(Ref r) const {
+	return (f_->fusedCompare[r] & kNotEmitted) != 0;
+}
+
 /// The operands of an `and` / `or` in a chain: what comes first, and the compare that is added to it.
-/// Of two compares a bit test comes first, since there is no conditional one.
+/// Of two compares a bit test comes first, since there is no conditional one. A bool in a register comes last.
 std::pair<Ref, Ref> chainSides(const nir::Inst& link) const {
+	if (!isLinked(link.a) || !isLinked(link.b)) {
+		return isLinked(link.a) ? std::make_pair(link.a, link.b) : std::make_pair(link.b, link.a);
+	}
 	const auto &a = f_->insts[link.a], &b = f_->insts[link.b];
 	const bool isCompare = static_cast<N>(b.op) == N::Cmp;
 	const bool testsFirst =
@@ -383,27 +399,94 @@ std::pair<Ref, Ref> chainSides(const nir::Inst& link) const {
 }
 
 /// Marks the `and` / `or` `id` as conditional compares if its operands are compares, one of them possibly such a
-/// chain itself, that nothing else reads.
-void findChain(uint32_t id) {
+/// chain itself, that nothing else reads. One of the operands may be any other bool, or a second chain, which is then
+/// a bool in a register: true if so, see `undoChains`.
+bool findChain(uint32_t id) {
 	auto& f = F();
 	const auto& inst = f.insts[id];
-	uint32_t compares = 0;
-	for (const Ref r : {inst.a, inst.b}) {
-		if (!nir::isValueRef(r) || f.useCount[r] != 1 || f.blockOf[r] != f.blockOf[id]) {
-			return;
-		}
-		const bool isCompare = static_cast<N>(f.insts[r].op) == N::Cmp;
-		if (!isCompare && f.fusedCompare[r] != kChain) {
-			return;
-		}
-		compares += isCompare ? 1 : 0;
+	if (inst.a == inst.b || !nir::isValueRef(inst.a) || !nir::isValueRef(inst.b) || constOf(inst.a).has_value() ||
+	    constOf(inst.b).has_value()) {
+		return false;
 	}
-	if (compares != 0) {
-		f.fusedCompare[inst.a] |= kNotEmitted;
-		f.fusedCompare[inst.b] |= kNotEmitted;
-		f.fusedCompare[id] = kChain;
+	const auto isCompare = [&](Ref r) {
+		return static_cast<N>(f.insts[r].op) == N::Cmp;
+	};
+	const auto canLink = [&](Ref r) {
+		return f.useCount[r] == 1 && f.blockOf[r] == f.blockOf[id] && (isCompare(r) || f.fusedCompare[r] == kChain);
+	};
+	const bool linksA = canLink(inst.a);
+	const bool linksB = canLink(inst.b) && (!linksA || isCompare(inst.a) || isCompare(inst.b));
+	if (!linksA && !linksB) {
+		return false;
+	}
+	for (const auto& [r, links] : {std::make_pair(inst.a, linksA), std::make_pair(inst.b, linksB)}) {
+		if (links) {
+			f.fusedCompare[r] |= kNotEmitted;
+		}
+	}
+	f.fusedCompare[id] = kChain;
+	if (linksA && linksB) {
 		unmarkBitTest(f.insts[chainSides(inst).second]);
 	}
+	return !linksA || !linksB;
+}
+
+/// Makes the chains with a bool in a register that nothing takes the flags of an `and` / `or` of registers again. That
+/// is one instruction either way, but such a bool may be what a loop carries (`found |= x == k`), and the way through
+/// the flags takes longer.
+void undoChains() {
+	auto& f = F();
+	for (uint32_t id = static_cast<uint32_t>(f.insts.size()); id-- > 0;) {
+		if (f.fusedCompare[id] != kChain) {
+			continue;
+		}
+		const auto& inst = f.insts[id];
+		if (!isLinked(inst.a) || !isLinked(inst.b)) {
+			f.fusedCompare[id] = 0;
+			f.fusedCompare[inst.a] &= static_cast<uint8_t>(~kNotEmitted);
+			f.fusedCompare[inst.b] &= static_cast<uint8_t>(~kNotEmitted);
+		}
+	}
+}
+
+/// Whether `id` is a condition as a number, 0 or 1, whose only use is an addition to something else: a `cinc` of that.
+bool isIncrement(uint32_t id) const {
+	const auto& f = *f_;
+	const auto& inst = f.insts[id];
+	const bool isNumber = static_cast<N>(inst.op) == N::Select ? zeroOrOne(inst.b, inst.c).has_value()
+	                                                           : nir::castKind(inst.flags) == nir::CastKind::Zext;
+	const uint32_t user = f.soleUser[id];
+	if (!isNumber || user == nir::NONE || f.blockOf[user] != f.blockOf[id] ||
+	    static_cast<N>(f.insts[user].op) != N::Add || f.addressUses[user] != 0) {
+		return false;
+	}
+	const auto t = static_cast<TypeId>(f.insts[user].type);
+	const Ref other = f.insts[user].a == id ? f.insts[user].b : f.insts[user].a;
+	return (t == TypeId::I32 || t == TypeId::I64) && nir::isValueRef(other) && !constOf(other).has_value() &&
+	       f.scaledUses[other] == 0 &&
+	       (f.fusedCompare[other] & kIncrement) == 0; // (one of two conditions that are added)
+}
+
+/// The operand of the `add` `inst` that is a condition (kIncrement), or NONE.
+Ref incrementOf(const nir::Inst& inst) const {
+	for (const Ref r : {inst.a, inst.b}) {
+		if (nir::isValueRef(r) && (f_->fusedCompare[r] & kIncrement) != 0) {
+			return r;
+		}
+	}
+	return nir::NONE;
+}
+
+void lowerIncrement(uint32_t id, const nir::Inst& add, Ref increment) {
+	const auto& number = F().insts[increment];
+	const bool ifTrue = static_cast<N>(number.op) != N::Select || *zeroOrOne(number.b, number.c);
+	const Ref counter = add.a == increment ? add.b : add.a;
+	const unsigned ow = opBitsOf(static_cast<TypeId>(add.type));
+	const Gp source = gp(counter);
+	const CC cond = emitCondition(number.a, false).cond;
+	const Gp d = destGp(id, counter);
+	cc.cinc(view(d, ow), view(source, ow), Imm(static_cast<uint32_t>(ifTrue ? cond : arm::negateCond(cond))));
+	++fusedIncrements_;
 }
 
 void emitBranchOn(const Test& test, bool jumpIfTrue, const Label& target) {
@@ -449,10 +532,11 @@ uint32_t fusedCondBrOf(uint32_t id) const {
 /// `f_` to be the function.
 void markFusedCompares() {
 	auto& f = F();
+	bool chainsBools = false;
 	for (uint32_t id = 0; id < f.insts.size(); ++id) {
 		const auto op = static_cast<N>(f.insts[id].op);
 		if ((op == N::And || op == N::Or) && branchFusion_) {
-			findChain(id);
+			chainsBools |= findChain(id);
 		} else if (op == N::BOr || op == N::BXor) {
 			markRotation(id, f.insts[id]);
 		} else if (op == N::Cmp) {
@@ -464,12 +548,21 @@ void markFusedCompares() {
 		if (const auto branch = fusedCondBrOf(id); branch != nir::NONE) {
 			f.fusedCompare[branch] = kEmitsCompare;
 			f.fusedCompare[id] |= kNotEmitted;
-		} else if (const uint32_t user = f.soleUser[id]; branchFusion_ && selectCmov_ && user != nir::NONE &&
-		                                                 static_cast<N>(f.insts[user].op) == N::Select &&
-		                                                 f.insts[user].a == id && f.blockOf[user] == f.blockOf[id]) {
-			f.fusedCompare[user] = kEmitsCompare;
-			f.fusedCompare[id] |= kNotEmitted;
+		} else if (const uint32_t user = f.soleUser[id];
+		           branchFusion_ && selectCmov_ && user != nir::NONE && f.blockOf[user] == f.blockOf[id]) {
+			const auto& inst = f.insts[user];
+			const bool isSelect = static_cast<N>(inst.op) == N::Select && inst.a == id;
+			if ((isSelect || static_cast<N>(inst.op) == N::Cast) && isIncrement(user)) {
+				f.fusedCompare[user] = kIncrement;
+				f.fusedCompare[id] |= kNotEmitted;
+			} else if (isSelect) {
+				f.fusedCompare[user] = kEmitsCompare;
+				f.fusedCompare[id] |= kNotEmitted;
+			}
 		}
+	}
+	if (chainsBools) {
+		undoChains();
 	}
 }
 
@@ -493,11 +586,24 @@ void lowerCompare(uint32_t id, const nir::Inst& inst) {
 
 void lowerSelect(uint32_t id, const nir::Inst& inst) {
 	const auto t = static_cast<TypeId>(inst.type);
+	if (F().fusedCompare[id] == kIncrement) {
+		return; // the `add` emits it
+	}
 	if (selectCmov_) {
 		CC holdsIf = CC::kNE;
 		if ((F().fusedCompare[id] & kEmitsCompare) != 0) {
 			holdsIf = emitCondition(inst.a, false).cond;
 			++fusedSelects_;
+		} else if (const auto flag = zeroOrOne(inst.b, inst.c); flag.has_value() && nir::isValueRef(inst.a)) {
+			// a bool is 0 or 1 already
+			bool reused = false;
+			const Gp d = destGp(id, inst.a, &reused);
+			if (!*flag) {
+				cc.eor(d.w(), gp(inst.a).w(), Imm(1));
+			} else if (!reused) {
+				cc.mov(d.x(), gp(inst.a).x());
+			}
+			return;
 		} else {
 			cc.cmp(gp(inst.a).w(), Imm(0));
 		}
