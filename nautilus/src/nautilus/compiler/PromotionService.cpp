@@ -357,9 +357,14 @@ void PromotionService::runJob(const std::shared_ptr<PromotionJob>& job) {
 		error = describeCurrentException();
 	}
 	if (failed) {
-		log::error("Tier 1 promotion failed, the {} stays on tier 0: {}",
-		           job->target_.function != nullptr ? "function '" + job->target_.function->name + "'" : "module",
-		           error);
+		if (job->target_.variant) {
+			log::error("A specialized variant of the function '{}' could not be compiled, it goes on without: {}",
+			           job->target_.function->name, error);
+		} else {
+			log::error("Tier 1 promotion failed, the {} stays on tier 0: {}",
+			           job->target_.function != nullptr ? "function '" + job->target_.function->name + "'" : "module",
+			           error);
+		}
 		finish(job, PromotionJob::State::failed, std::move(error));
 		return;
 	}
@@ -424,7 +429,11 @@ void PromotionService::publish(PromotionJob& job, engine::details::ModuleState& 
 	if (job.target_.function == nullptr) {
 		module.setPromotion(published, std::move(error));
 	} else if (job.target_.variant) {
-		// a variant that did not come about leaves the function as it is; its arguments are not tried again
+		// A variant that did not come about leaves the function as it is. One that failed is not tried again; one
+		// that never ran (the queue was full, it was cancelled) may be asked for again by later calls.
+		if (state == PromotionJob::State::skipped || state == PromotionJob::State::cancelled) {
+			job.target_.function->candidateRequested.store(false, std::memory_order_release);
+		}
 		module.countPendingVariant(*job.target_.function, -1);
 	} else {
 		module.setFunctionPromotion(*job.target_.function, published, std::move(error));
