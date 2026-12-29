@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -194,6 +195,11 @@ private:
 	uint64_t dataBase_ = 0, stackTop_ = 0, heapBase_ = 0;
 	uint32_t dataAlign_ = 1;
 
+	/// A valid module never gets here: the mistake is one of Nautilus, not of the caller.
+	[[noreturn]] static void broken(const std::string& what) {
+		throw std::logic_error("wasm: " + what);
+	}
+
 	[[noreturn]] void unsupported(const std::string& what) const {
 		throw WasmError("unsupported", what);
 	}
@@ -322,7 +328,7 @@ private:
 			break;
 		}
 		default:
-			unsupported("a callee of an unknown kind");
+			broken("a callee of an unknown kind");
 		}
 		calleeImport_[index] = function;
 		return function;
@@ -853,7 +859,7 @@ private:
 				return static_cast<uint32_t>(frames_.size() - 1 - i);
 			}
 		}
-		throw WasmError("unsupported", "internal: a branch to a block that is not in scope");
+		broken("a branch to a block that is not in scope");
 	}
 
 	void open(uint8_t construct, Frame::Kind kind, uint32_t block) {
@@ -1024,7 +1030,7 @@ private:
 	void emitCompare(const nir::Inst& inst) {
 		const uint32_t predicate = nir::cmpPredicate(inst.flags);
 		if (predicate > 5) {
-			unsupported("a compare with an invalid predicate");
+			broken("a compare with an invalid predicate");
 		}
 		const auto type = typeOfRef(inst.a);
 		if (nir::isFloat(type)) {
@@ -1154,7 +1160,7 @@ private:
 			emitValue(inst.a); // the same 64 bits
 			return;
 		}
-		unsupported("a cast of an invalid kind");
+		broken("a cast of an invalid kind");
 	}
 
 	void emitLoad(const nir::Inst& inst) {
@@ -1299,7 +1305,7 @@ private:
 		case Inline::None:
 			break;
 		}
-		unsupported("internal: an intrinsic without an instruction");
+		broken("an intrinsic without an instruction");
 	}
 
 	/// The call with its arguments; the result is left as the lowering holds values.
@@ -1459,7 +1465,7 @@ private:
 			}
 			return;
 		default:
-			unsupported("an instruction that is not an operation of NIR 1.0 (opcode " + std::to_string(inst.op) + ")");
+			broken("an instruction that is not an operation of NIR 1.0 (opcode " + std::to_string(inst.op) + ")");
 		}
 	}
 
@@ -1683,7 +1689,7 @@ private:
 			op(op::THROW_REF);
 			return;
 		default:
-			unsupported("a block that does not end in a terminator");
+			broken("a block that does not end in a terminator");
 		}
 	}
 
