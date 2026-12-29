@@ -521,6 +521,53 @@ int64_t cfOwnedReturnRef(int64_t n) {
 	return n;
 }
 
+[[maybe_unused]] val<int64_t> cfContinueOutsideLoop(val<int64_t> n) {
+	If(n > 0, [&] { Continue(); });
+	return n;
+}
+
+[[maybe_unused]] val<int64_t> cfContinueThroughRegion(val<int64_t> n) {
+	val<int64_t> i = 0;
+	While([&] { return i < n; },
+	      [&] {
+		      i = i + 1;
+		      region([&] { Continue(); });
+	      });
+	return i;
+}
+
+// the loop is left from its body: its condition is evaluated before every iteration, also the one that ends it
+[[maybe_unused]] val<int64_t> cfBreakInCondition(val<int64_t> n) {
+	val<int64_t> i = 0;
+	While(
+	    [&] {
+		    If(i > 1, [&] { Break(); });
+		    return i < n;
+	    },
+	    [&] { i = i + 1; });
+	return i;
+}
+
+[[maybe_unused]] val<int64_t> cfContinueInCondition(val<int64_t> n) {
+	val<int64_t> i = 0;
+	While(
+	    [&] {
+		    If(i > 1, [&] { Continue(); });
+		    return i < n;
+	    },
+	    [&] { i = i + 1; });
+	return i;
+}
+
+// a loop of another function is not the loop of this one
+[[maybe_unused]] void cfBreaks() {
+	Break();
+}
+[[maybe_unused]] val<int64_t> cfBreakInHelperWithoutLoop(val<int64_t> n) {
+	If(n > 0, [&] { cfBreaks(); });
+	return n;
+}
+
 // ---- the harness
 // ---------------------------------------------------------------------------------------------------------
 
@@ -798,6 +845,12 @@ TEST_CASE("Explicit control flow: an exit without a place to go is an error", "[
 			CHECK_THAT(exitError(name, cfReturnThroughRegion),
 			           StartsWith("NAUT-T005") && ContainsSubstring("region()"));
 			CHECK_THAT(exitError(name, cfBreakOutsideLoop), StartsWith("NAUT-T005") && ContainsSubstring("loop"));
+			CHECK_THAT(exitError(name, cfBreakInHelperWithoutLoop),
+			           StartsWith("NAUT-T005") && ContainsSubstring("loop"));
+			CHECK_THAT(exitError(name, cfContinueOutsideLoop),
+			           StartsWith("NAUT-T005") && ContainsSubstring("Continue()") && ContainsSubstring("loop"));
+			CHECK_THAT(exitError(name, cfContinueThroughRegion),
+			           StartsWith("NAUT-T005") && ContainsSubstring("Continue()") && ContainsSubstring("region()"));
 			// a value of another type is not converted silently
 			CHECK_THAT(exitError(name, cfReturnNarrow),
 			           StartsWith("NAUT-T005") && file &&
@@ -808,6 +861,30 @@ TEST_CASE("Explicit control flow: an exit without a place to go is an error", "[
 			CHECK_THAT(exitError(name, cfReturnOtherSign), StartsWith("NAUT-T005") && file);
 		}
 	}
+}
+
+// The interpreter has no loop header to tell from the body, so only the tracer reports these.
+TEST_CASE("Explicit control flow: an exit in the condition of a loop is an error", "[explicit-control-flow]") {
+	for (const auto& name : tracedEngines()) {
+		DYNAMIC_SECTION(name) {
+			using Catch::Matchers::ContainsSubstring;
+			using Catch::Matchers::StartsWith;
+			CHECK_THAT(exitError(name, cfBreakInCondition),
+			           StartsWith("NAUT-T005") && ContainsSubstring("Break() in the condition of a loop"));
+			CHECK_THAT(exitError(name, cfContinueInCondition),
+			           StartsWith("NAUT-T005") && ContainsSubstring("Continue() in the condition of a loop"));
+		}
+	}
+}
+
+// Without an engine there is no function to return from.
+TEST_CASE("Explicit control flow: Return() outside of an engine is an error", "[explicit-control-flow]") {
+	using Catch::Matchers::ContainsSubstring;
+	CHECK_THROWS_WITH(cfReturnInArm(val<int64_t>(-4)),
+	                  ContainsSubstring("NAUT-T005") &&
+	                      ContainsSubstring("Return() outside of a function that the engine runs"));
+	// the path without a Return() is an ordinary call
+	CHECK(nautilus::details::RawValueResolver<int64_t>::getRawValue(cfReturnInArm(val<int64_t>(4))) == 8);
 }
 
 TEST_CASE("Explicit control flow: an engine works on after an exit failed", "[explicit-control-flow]") {

@@ -26,8 +26,8 @@
  * - A module, its functions and their values may be moved to another thread, but must not be used from two threads at
  *   once.
  * - An engine may be used from several threads at once.
- * - An executable may be called and queried from several threads at once. It stays valid after the module and the engine
- *   that produced it are disposed.
+ * - An executable may be called and queried from several threads at once. It stays valid after the module and the
+ * engine that produced it are disposed.
  * - Options objects are not thread-safe; functions that take one copy it.
  * - The last error is per thread.
  */
@@ -60,7 +60,7 @@ extern "C" {
 /* The major version changes on any incompatible change to the API or ABI; the minor version when functions or
  * enumeration values are added. While the major version is 0 the API is not frozen yet. */
 #define NAUTILUS_C_API_VERSION_MAJOR 0
-#define NAUTILUS_C_API_VERSION_MINOR 3
+#define NAUTILUS_C_API_VERSION_MINOR 4
 #define NAUTILUS_C_API_VERSION ((NAUTILUS_C_API_VERSION_MAJOR << 16) | NAUTILUS_C_API_VERSION_MINOR)
 
 /* Version of the library actually loaded, encoded as NAUTILUS_C_API_VERSION. Bindings should check that its major
@@ -97,8 +97,8 @@ enum {
 	NAUTILUS_ERROR_MAY_THROW = 12,
 	/* The bytes are not an image that this library can load, or it is one of another process that only loads there. */
 	NAUTILUS_ERROR_INVALID_IMAGE = 13,
-	/* Something the module refers to is missing or does not match: a runtime binding, a function of another module, or a
-	 * name that the resolver does not know. */
+	/* Something the module refers to is missing or does not match: a runtime binding, a function of another module, or
+	 * a name that the resolver does not know. */
 	NAUTILUS_ERROR_LINK_FAILED = 14,
 };
 
@@ -140,8 +140,8 @@ NAUTILUS_C_API NautilusStatus nautilus_last_error_code(void);
 /* Message of the last failed call on this thread; empty if none has failed. Valid until the next failing call on this
  * thread. */
 NAUTILUS_C_API NautilusStringRef nautilus_last_error_message(void);
-/* The code of that failure if it was found in the intermediate representation: "NIR-V..." by the verifier, "NIR-P..." by
- * the parser, "NIR-L..." by the loader. Empty for others. Valid as long as the message. */
+/* The code of that failure if it was found in the intermediate representation: "NIR-V..." by the verifier, "NIR-P..."
+ * by the parser, "NIR-L..." by the loader. Empty for others. Valid as long as the message. */
 NAUTILUS_C_API NautilusStringRef nautilus_last_error_diagnostic(void);
 
 /* -- Options ------------------------------------------------------------- */
@@ -161,9 +161,9 @@ NAUTILUS_C_API NautilusStatus nautilus_options_set_string(NautilusOptionsRef opt
 
 /* -- Names and addresses -------------------------------------------------- */
 
-/* The native functions and the memory that a module refers to have other addresses in every process. What a module refers
- * to by name, or by an address that a namer gives a name to, is looked up again where the module is compiled or loaded,
- * so that a saved module (nautilus/c/image.h) can be loaded in another process. */
+/* The native functions and the memory that a module refers to have other addresses in every process. What a module
+ * refers to by name, or by an address that a namer gives a name to, is looked up again where the module is compiled or
+ * loaded, so that a saved module (nautilus/c/image.h) can be loaded in another process. */
 
 /* The name of the function or object at `address`, the same in every process, or an empty string for one that has none.
  * The string is copied before the next call. Must not unwind. */
@@ -175,14 +175,25 @@ typedef NautilusStringRef (*NautilusSymbolNamer)(void* user, const void* address
 typedef void* (*NautilusSymbolResolver)(void* user, NautilusStringRef name);
 
 /* Uses `resolver` instead of the engine's for the compile or load these options are passed to, or for every one of the
- * engine that is created with them. `user` is passed on to it, and must stay valid for as long as the engine or
- * executable. NULL takes it back. */
+ * engine that is created with them. `user` is passed on to it, and must stay valid for as long as the options, and the
+ * engine that they are used with and its executables: it is not enough that the executable of one compile is disposed
+ * of, since a tier that is being compiled in the background may still look names up. NULL takes it back. */
 NAUTILUS_C_API NautilusStatus nautilus_options_set_resolver(NautilusOptionsRef options, NautilusSymbolResolver resolver,
                                                             void* user);
 
+/* Frees what a callback was given as `user`. Must not unwind. */
+typedef void (*NautilusRelease)(void* user);
+
+/* nautilus_options_set_resolver() that takes over `user`: `release` is called with it once, when neither the options
+ * nor a compile, not even one in the background, will call `resolver` again. That may be on another thread. It is also
+ * called if this function fails. */
+NAUTILUS_C_API NautilusStatus nautilus_options_set_owned_resolver(NautilusOptionsRef options,
+                                                                  NautilusSymbolResolver resolver, void* user,
+                                                                  NautilusRelease release);
+
 /* Gives the runtime binding `name` (nautilus_build_binding()) its memory: `size` bytes at `address` with the alignment
- * `align`, both as the module states them. The memory must stay valid for as long as the compiled code runs. Options with
- * at least one binding replace all bindings of the engine they are used with. */
+ * `align`, both as the module states them. The memory must stay valid for as long as the compiled code runs. Options
+ * with at least one binding replace all bindings of the engine they are used with. */
 NAUTILUS_C_API NautilusStatus nautilus_options_set_binding(NautilusOptionsRef options, NautilusStringRef name,
                                                            void* address, uint32_t size, uint32_t align);
 
@@ -206,9 +217,9 @@ enum {
 	NAUTILUS_TYPE_F64 = 11,
 	NAUTILUS_TYPE_PTR = 12,
 	/* The types of plugins, such as a vector or a 128-bit integer, have numbers above this one. A number is that of the
-	 * type in this process only: nautilus_ir_extension_type() in nautilus/c/ir.h finds it by the name of the type. Which
-	 * functions take such types is said in builder.h and ir.h. The type of a function in an image that is not loaded is
-	 * this number itself. */
+	 * type in this process only: nautilus_ir_extension_type() in nautilus/c/ir.h finds it by the name of the type.
+	 * Which functions take such types is said in builder.h and ir.h. The type of a function in an image that is not
+	 * loaded is this number itself. */
 	NAUTILUS_TYPE_EXTENSION = 256,
 };
 

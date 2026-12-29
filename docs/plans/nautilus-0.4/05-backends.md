@@ -220,7 +220,7 @@ runtime helpers and **system symbols** (the libcalls LLVM emits by name,
 such as `memcpy`, `_Unwind_Resume`, `__stack_chk_fail`, `__divti3`,
 accepted only from a fixed allowlist in `libnautilus`);
 position-independent code with the small code model; the accepted
-relocations (x86-64 ELF in 0.4). A payload carries **no TLS** and **no
+relocations (x86-64 and AArch64 ELF in 0.4). A payload carries **no TLS** and **no
 `.debug_*` sections**: debug info is dropped before the payload is stored,
 so DWARF and GDB registration (§7) apply to in-process compiles only. This
 section lists only what the MLIR backend changes to produce it.

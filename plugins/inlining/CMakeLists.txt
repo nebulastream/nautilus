@@ -60,6 +60,13 @@ if (ENABLE_TESTS)
     add_subdirectory(test)
 endif ()
 
+# The `inline_` benchmarks. The target is made before the plugins are.
+if (TARGET nautilus-benchmarks AND TARGET InliningPassDependency AND ENABLE_MLIR_BACKEND)
+    target_sources(nautilus-benchmarks PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/benchmark/InliningBenchmark.cpp)
+    target_link_libraries(nautilus-benchmarks PRIVATE nautilus-inlining)
+    nautilus_inline(nautilus-benchmarks)
+endif ()
+
 # Install rules: register nautilus-inlining (and the optional InliningPass
 # LLVM pass plugin) in the same export set used by the core nautilus library
 # so that `find_package(nautilus)` exposes the plugin as

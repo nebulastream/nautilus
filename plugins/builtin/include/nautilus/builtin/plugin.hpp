@@ -50,12 +50,15 @@ struct NautilusBuiltinMlirPluginRegistrar {
 namespace nautilus::compiler::asmjit {
 // Defined in plugins/builtin/src/prefetch/AsmJitPrefetchIntrinsics.cpp
 void RegisterAsmJitPrefetchIntrinsicPlugin();
+// Defined in plugins/builtin/src/overflow/AsmJitOverflowIntrinsics.cpp
+void RegisterAsmJitOverflowIntrinsicPlugin();
 } // namespace nautilus::compiler::asmjit
 
 namespace {
 struct NautilusBuiltinAsmJitPluginRegistrar {
 	NautilusBuiltinAsmJitPluginRegistrar() {
 		nautilus::compiler::asmjit::RegisterAsmJitPrefetchIntrinsicPlugin();
+		nautilus::compiler::asmjit::RegisterAsmJitOverflowIntrinsicPlugin();
 	}
 };
 [[maybe_unused]] static NautilusBuiltinAsmJitPluginRegistrar nautilus_builtin_asmjit_plugin_registrar_;

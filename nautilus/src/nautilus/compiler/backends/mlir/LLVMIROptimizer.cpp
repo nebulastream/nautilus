@@ -100,6 +100,18 @@ llvm::Error runLLVMOptimizationLevel(llvm::Module& module, int level, llvm::Targ
 	                     });
 }
 
+/// The pipeline `llvm.passPipeline=light`: the passes of -O2 that pay off for generated code, most of them once instead
+/// of several times. What the inlining plugin splices in was optimized by clang already.
+constexpr const char* LIGHT_PIPELINE =
+    // the simplifications that the inliner needs to see the size of a function
+    "always-inline,function(sroa,early-cse<memssa>,simplifycfg,instcombine<no-verify-fixpoint>),"
+    "cgscc(inline),globaldce,"
+    // loads, redundant computations and loops
+    "function(sroa,early-cse<memssa>,instcombine<no-verify-fixpoint>,simplifycfg,loop-mssa(loop-rotate,licm),"
+    "loop(indvars,loop-idiom,loop-deletion),gvn,dse,instcombine<no-verify-fixpoint>,simplifycfg,"
+    // the target
+    "loop-vectorize,loop-unroll<O2>,instcombine<no-verify-fixpoint>,simplifycfg)";
+
 /// Runs a user-selected pass pipeline, in LLVM's textual new-pass-manager syntax
 /// (`opt -passes=...`), instead of one of the fixed -O levels. `default<O2>`
 /// names a preset, a comma-separated list such as `sroa,instcombine` runs those
@@ -225,27 +237,6 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 			        : &state.targetMachine(pinnedCpu, codegenLevel);
 		}
 
-		// Add target-specific attributes to all non-declaration functions in the module.
-		for (auto& func : *llvmIRModule) {
-			if (func.isDeclaration()) {
-				continue;
-			}
-			func.addAttributeAtIndex(
-			    ~0, llvm::Attribute::get(llvmIRModule->getContext(), "target-cpu", targetMachinePtr->getTargetCPU()));
-			func.addAttributeAtIndex(~0, llvm::Attribute::get(llvmIRModule->getContext(), "target-features",
-			                                                  targetMachinePtr->getTargetFeatureString()));
-			func.addAttributeAtIndex(
-			    ~0, llvm::Attribute::get(llvmIRModule->getContext(), "tune-cpu", targetMachinePtr->getTargetCPU()));
-			// At -O3 LLVM omits frame pointers by default, so a
-			// frame-pointer-based unwinder cannot walk out of a JIT frame into
-			// the host application's stack. That is true of `perf record -g`
-			// out of process and of an in-process sampler's callchain alike,
-			// so both `perf` and `perf.sample` ask for this. Cheap either way.
-			if (debugInfoForCodegen.emitPerfMetadata() && debugInfoForCodegen.perfFramePointers) {
-				func.addAttributeAtIndex(~0, llvm::Attribute::get(llvmIRModule->getContext(), "frame-pointer", "all"));
-			}
-		}
-
 		// When debug info was requested during MLIR lowering, the translated
 		// LLVM module needs the `Debug Info Version` and `Dwarf Version` module
 		// flags so LLVM's codegen emits the DWARF sections that GDB's JIT
@@ -273,11 +264,33 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 			}
 		}
 
+		// Add target-specific attributes to all non-declaration functions in the module, also to those
+		// that the transform added: what is left of them runs on the same CPU.
+		for (auto& func : *llvmIRModule) {
+			if (func.isDeclaration()) {
+				continue;
+			}
+			func.addAttributeAtIndex(
+			    ~0, llvm::Attribute::get(llvmIRModule->getContext(), "target-cpu", targetMachinePtr->getTargetCPU()));
+			func.addAttributeAtIndex(~0, llvm::Attribute::get(llvmIRModule->getContext(), "target-features",
+			                                                  targetMachinePtr->getTargetFeatureString()));
+			func.addAttributeAtIndex(
+			    ~0, llvm::Attribute::get(llvmIRModule->getContext(), "tune-cpu", targetMachinePtr->getTargetCPU()));
+			// At -O3 LLVM omits frame pointers by default, so a
+			// frame-pointer-based unwinder cannot walk out of a JIT frame into
+			// the host application's stack. That is true of `perf record -g`
+			// out of process and of an in-process sampler's callchain alike,
+			// so both `perf` and `perf.sample` ask for this. Cheap either way.
+			if (debugInfoForCodegen.emitPerfMetadata() && debugInfoForCodegen.perfFramePointers) {
+				func.addAttributeAtIndex(~0, llvm::Attribute::get(llvmIRModule->getContext(), "frame-pointer", "all"));
+			}
+		}
+
 		// Nothing the module only declares is within reach of a 32-bit offset from its code. The bitcode that the
 		// inlining plugin links was compiled for the host program, where `dso_local` and hidden visibility state the
 		// opposite.
 		for (auto& global : llvmIRModule->global_values()) {
-			if (global.isDeclaration()) {
+			if (global.isDeclarationForLinker()) {
 				global.setVisibility(llvm::GlobalValue::DefaultVisibility);
 				global.setDSOLocal(false);
 			}
@@ -307,7 +320,8 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 			if (llvmPassPipeline.empty()) {
 				return runLLVMOptimizationLevel(*llvmIRModule, getOptimizationLevel(options), targetMachinePtr);
 			}
-			return runLLVMPassPipeline(*llvmIRModule, llvmPassPipeline, targetMachinePtr);
+			return runLLVMPassPipeline(*llvmIRModule, llvmPassPipeline == "light" ? LIGHT_PIPELINE : llvmPassPipeline,
+			                           targetMachinePtr);
 		}();
 		if (const auto& hook = getLLVMBackendHooks().postOptModuleTransform; hook && !optimizedModule) {
 			hook(*llvmIRModule);
@@ -319,6 +333,14 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 			llvmIRModule->print(llvmStringStream, nullptr);
 			return llvmIRString;
 		});
+
+		// A frame larger than the guard page below the stack must not reach past it: its pages are touched from the top
+		// down. That is a matter of code generation alone, so the dumps are without the attribute.
+		for (auto& function : *llvmIRModule) {
+			if (!function.isDeclaration()) {
+				function.addFnAttr("probe-stack", "inline-asm");
+			}
+		}
 
 		return optimizedModule;
 	};

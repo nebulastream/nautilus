@@ -169,7 +169,7 @@ private:
 			s.kind = Statement::Kind::If;
 			s.block = b;
 			edge(b, index_[t.inst.b], false, s.body);
-			edge(b, index_[t.list[2 + t.list[1]]], true, s.otherwise);
+			edge(b, index_[nir::condBrList(t.list).falseBlock()], true, s.otherwise);
 			out.push_back(std::move(s));
 			break;
 		}

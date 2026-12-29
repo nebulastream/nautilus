@@ -2,6 +2,7 @@
 
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/nir/Operands.hpp"
+#include <cassert>
 #include <span>
 #include <vector>
 
@@ -26,19 +27,60 @@ public:
 	/// Appends an instruction to the current block and returns its function-local id, which is also its value
 	/// reference. Instructions without a result have ids too.
 	Ref emit(Op op, TypeId type, uint8_t flags, uint32_t a = 0, uint32_t b = 0, uint32_t c = 0);
-	Ref emit(const Inst& inst);
+	Ref emit(const Inst& inst) {
+		// the case of a producer that writes a finished function: nothing to do but to append and to count
+		if (blockOpen_ && !trackUses_ && level() == Level::SSA) [[likely]] {
+			if (const auto id = instCount(); id <= MAX_VALUE_ID) [[likely]] {
+				m_.insts.push_back(inst);
+				m_.blocks.back().count++;
+				return id;
+			}
+		}
+		return emitTracked(inst);
+	}
 	/// Closes the open function.
 	void endFunction();
 	/// Appends a whole pre-SSA block: the instructions in order and the block's id list (the ids are consecutive).
 	/// Equivalent to `beginBlock` and one `emit` each, without the per-instruction bookkeeping. Returns the id of the
 	/// first instruction. No block may be open, and use counts are not kept.
 	Ref appendPreSSABlock(std::span<const Inst> insts);
-	/// The same in two steps for a producer that writes the instructions in place: `beginPreSSABlock` makes room for
-	/// up to @p capacity instructions at the end of the module (default-initialized; the pointer is valid until the
-	/// next instruction is added to the module), `endPreSSABlock` keeps the first @p count of them as the block.
-	/// Returns the id of the first instruction.
-	Inst* beginPreSSABlock(size_t capacity);
-	Ref endPreSSABlock(size_t count);
+	/// The same for all blocks of the open function, for a producer that knows how large they are at most: the
+	/// instructions, the lists in `extra` and the block records are written in place. The room is made once, so
+	/// nothing else may be added to the module's `insts` and `extra` until `finish`, which gives back what was not
+	/// used. A producer that gives up before that restores the tables itself.
+	class PreSSAWriter {
+	public:
+		/// Room for @p insts instructions and @p extraWords words of operand lists and block lists.
+		PreSSAWriter(Builder& b, size_t insts, size_t extraWords);
+		[[nodiscard]] Ref nextInst() const {
+			return nextInst_;
+		}
+		void emit(const Inst& inst) {
+			assert(nextInst_ < instLimit_);
+			insts_[nextInst_++] = inst;
+		}
+		/// Adds a list to `extra`; its index.
+		template <size_t N>
+		uint32_t addExtra(const uint32_t (&words)[N]) {
+			assert(nextExtra_ + N <= extraLimit_);
+			const auto index = static_cast<uint32_t>(nextExtra_);
+			for (const auto word : words) {
+				extra_[nextExtra_++] = word;
+			}
+			return index;
+		}
+		/// The instructions since the last block are one.
+		void endBlock();
+		void finish();
+
+	private:
+		Builder& b_;
+		Inst* insts_;     ///< the first instruction of the function
+		uint32_t* extra_; ///< the module's `extra`
+		size_t instLimit_, extraLimit_;
+		Ref nextInst_ = 0, blockStart_ = 0;
+		size_t nextExtra_;
+	};
 
 	/// Whether `emit` counts the uses of the values (`useCount`); on by default. A producer that never asks switches
 	/// it off and saves a walk over the operands of every instruction.
@@ -70,12 +112,12 @@ private:
 		return m_.functions[fn_];
 	}
 	void closeBlock();
+	Ref emitTracked(const Inst& inst);
 
 	Module& m_;
 	uint32_t fn_ = NONE;
 	bool blockOpen_ = false;
 	bool trackUses_ = true;
-	size_t pendingBlockStart_ = 0;
 	std::vector<uint32_t> useCount_;
 	std::vector<uint32_t> blockIds_; // pre-SSA: ids of the current block's instructions
 };

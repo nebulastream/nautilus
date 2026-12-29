@@ -2,6 +2,8 @@
 
 #include "nautilus/compiler/backends/mlir/MLIRExecutable.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRPassManager.hpp"
+#include "nautilus/exceptions/RuntimeException.hpp"
+#include <llvm/Support/Error.h>
 #include <mlir/IR/MLIRContext.h>
 
 namespace nautilus::compiler::mlir {
@@ -30,7 +32,13 @@ MLIRExecutable& MLIRExecutable::operator=(MLIRExecutable&& other) noexcept {
 }
 void* MLIRExecutable::getInvocableFunctionPtr(const std::string& member) {
 	std::scoped_lock lock(llvm_jit_mutex);
-	return jit->lookup(member).get();
+	// The lookup fails for a name the module does not have, and for code that could not be made executable: reading
+	// the value of a failed Expected is undefined, and was a call of an address that is none.
+	auto address = jit->lookup(member);
+	if (!address) {
+		throw RuntimeException("mlir: no code for function \"" + member + "\": " + llvm::toString(address.takeError()));
+	}
+	return *address;
 }
 bool MLIRExecutable::hasInvocableFunctionPtr() {
 	return true;

@@ -39,7 +39,8 @@ set(LINT_SOURCES
 		${CMAKE_CURRENT_SOURCE_DIR}/src/JumpOverTracedDestructorCheck.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/src/LoopWithoutStaticIterationCheck.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/src/TracedBranchReturnsCheck.cpp
-		${CMAKE_CURRENT_SOURCE_DIR}/src/TracedBranchTailCollisionCheck.cpp)
+		${CMAKE_CURRENT_SOURCE_DIR}/src/TracedBranchTailCollisionCheck.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/src/NoreturnInTracedBranchCheck.cpp)
 
 function(nautilus_lint_library name)
 	add_library(${name} MODULE ${LINT_SOURCES})

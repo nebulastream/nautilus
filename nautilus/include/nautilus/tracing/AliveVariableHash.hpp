@@ -22,31 +22,35 @@ private:
 	friend size_t getStaticVarValue(const StaticVarHolder& holder);
 };
 
+/// The bytes of a static variable of a size that no integer has. Out of line: its loop would keep the caller from
+/// holding the value of the common sizes in a register.
+__attribute__((noinline)) inline uint64_t bytesOfStaticVar(const void* ptr, size_t size) {
+	uint64_t value = 0;
+	std::memcpy(&value, ptr, size);
+	return value;
+}
+
 /// The hash of the values of the static variables that are alive. Inline: it runs for every traced operation, and the
 /// common sizes of a static variable are read without a call to memcpy.
 inline uint64_t hashStaticVector(const std::vector<StaticVarHolder>& data) {
 	constexpr uint64_t fnvPrime = 0x100000001b3;
+	const auto load = []<typename T>(T value, const void* ptr) -> uint64_t {
+		std::memcpy(&value, ptr, sizeof(T));
+		return value;
+	};
 	uint64_t hash = 0xcbf29ce484222325;
 	for (const auto& entry : data) {
-		uint64_t val = 0;
-		switch (entry.size) {
-		case 8:
-			std::memcpy(&val, entry.ptr, 8);
-			break;
-		case 4:
-			std::memcpy(&val, entry.ptr, 4);
-			break;
-		case 2:
-			std::memcpy(&val, entry.ptr, 2);
-			break;
-		case 1:
-			std::memcpy(&val, entry.ptr, 1);
-			break;
-		default:
-			std::memcpy(&val, entry.ptr, entry.size);
-			break;
+		uint64_t value;
+		if (entry.size == 4) {
+			value = load(uint32_t {}, entry.ptr);
+		} else if (entry.size == 8) {
+			value = load(uint64_t {}, entry.ptr);
+		} else if (entry.size == 1) {
+			value = load(uint8_t {}, entry.ptr);
+		} else {
+			value = bytesOfStaticVar(entry.ptr, entry.size);
 		}
-		hash ^= val;
+		hash ^= value;
 		hash *= fnvPrime;
 	}
 	return hash;
@@ -67,17 +71,16 @@ inline size_t getStaticVarValue(const StaticVarHolder& holder) {
  * incrementally in O(1) time.
  *
  * Implementation details:
- * - Uses XOR-based hashing for O(1) incremental updates
- * - Each variable ID is mixed with a constant multiplier for better hash distribution
- * - The hash incorporates both variable identity (ID) and reference count
+ * - The hash is the sum of a mixed value for every reference, so that it covers both the ID and the number of
+ *   references and is updated in O(1) time, in any order
  * - Uses a growable vector indexed by id - no allocation on increment/decrement beyond
  *   the amortized growth needed to cover the highest id seen so far
  * - A separate alive-count is maintained so size() stays O(1) even though zero-count
  *   entries are not removed from the vector
  *
  * Performance characteristics:
- * - increment(): O(1) amortized - vector index + two XOR operations, two multiplications
- * - decrement(): O(1) - vector index + two XOR operations, two multiplications
+ * - increment(): O(1) amortized - vector index, mix() and an addition
+ * - decrement(): O(1) - vector index, mix() and a subtraction
  * - hash(): O(1) - returns cached value
  * - size(): O(1) - returns cached alive count
  *
@@ -87,6 +90,16 @@ inline size_t getStaticVarValue(const StaticVarHolder& holder) {
  */
 class AliveVariableHash {
 	static constexpr uint64_t HASH_MULTIPLIER = 0x9e3779b97f4a7c15; // Golden ratio constant for good mixing
+
+	/// What one reference to @p id adds to the hash. Two sets of references with the same hash are one state for the
+	/// tracer, which then merges paths that differ. So no step may be left out that keeps this from being linear: with
+	/// `id * constant` two references to 5 are one to 10.
+	static constexpr uint64_t mix(uint32_t id) {
+		uint64_t h = id * HASH_MULTIPLIER + 0xC2B2AE3D27D4EB4Full;
+		h ^= h >> 32;
+		h *= 0xC2B2AE3D27D4EB4Full;
+		return h ^ (h >> 29);
+	}
 
 	std::vector<uint32_t> counts;
 	// The entries from here on are zero: nothing incremented them since the last reset. The table itself keeps the size
@@ -104,6 +117,11 @@ class AliveVariableHash {
 		}
 	}
 
+	void add(uint32_t id) noexcept {
+		alive_hash += mix(id);
+		aliveCount += counts[id]++ == 0;
+	}
+
 public:
 	/**
 	 * @brief Default constructor. No initialization needed as counts are zero-initialized.
@@ -113,22 +131,25 @@ public:
 	/**
 	 * @brief Increments the reference count for a variable and updates the hash.
 	 *
-	 * The hash is updated by XOR-ing out the old contribution ((id * HASH_MULTIPLIER) * old_count)
-	 * and XOR-ing in the new contribution ((id * HASH_MULTIPLIER) * new_count).
-	 *
 	 * @param id Variable identifier (32-bit value)
 	 */
 	inline void increment(uint32_t id) noexcept {
 		if (__builtin_expect(id >= top, 0)) {
 			raiseTop(id);
 		}
-		uint32_t& c = counts[id];
-		alive_hash ^= (id * HASH_MULTIPLIER) * c;
-		if (c == 0) {
-			++aliveCount;
+		add(id);
+	}
+
+	/**
+	 * @brief `increment` if the table has an entry for @p id; false (and nothing changed) if it does not.
+	 * The inline fast path of taking a value, which saves no registers for growing the table.
+	 */
+	inline bool tryIncrement(uint32_t id) noexcept {
+		if (id >= top) [[unlikely]] {
+			return false;
 		}
-		++c;
-		alive_hash ^= (id * HASH_MULTIPLIER) * c;
+		add(id);
+		return true;
 	}
 
 	/**
@@ -136,18 +157,16 @@ public:
 	 * The inline fast path of a value's release: the caller falls back to the tracer's own logic on false.
 	 */
 	inline bool tryDecrement(uint32_t id) noexcept {
-		if (id >= counts.size() || counts[id] == 0) {
+		if (id >= top || counts[id] == 0) {
 			return false;
 		}
-		decrement(id);
+		alive_hash -= mix(id);
+		aliveCount -= --counts[id] == 0;
 		return true;
 	}
 
 	/**
 	 * @brief Decrements the reference count for a variable and updates the hash.
-	 *
-	 * The hash is updated by XOR-ing out the old contribution ((id * HASH_MULTIPLIER) * old_count)
-	 * and XOR-ing in the new contribution ((id * HASH_MULTIPLIER) * new_count).
 	 *
 	 * @param id Variable identifier (32-bit value), previously passed to increment()
 	 */
@@ -161,16 +180,7 @@ public:
 		// unconditionally refilling the vector; it no longer is, and the invariant that
 		// aliveCount equals the number of non-zero entries is what reset() and
 		// forEachAlive now rely on to stay O(1).
-		if (id >= counts.size() || counts[id] == 0) {
-			return;
-		}
-		uint32_t& c = counts[id];
-		alive_hash ^= (id * HASH_MULTIPLIER) * c;
-		--c;
-		alive_hash ^= (id * HASH_MULTIPLIER) * c;
-		if (c == 0) {
-			--aliveCount;
-		}
+		tryDecrement(id);
 	}
 
 	/**
@@ -198,7 +208,7 @@ public:
 	 * @brief Returns whether @p id currently has a non-zero reference count.
 	 */
 	inline bool isAlive(uint32_t id) const noexcept {
-		return id < counts.size() && counts[id] != 0;
+		return id < top && counts[id] != 0;
 	}
 
 	/**

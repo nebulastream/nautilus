@@ -315,6 +315,10 @@ double manyFloats(double a, float b, double c, float d, double e, float f, doubl
                   double k, int32_t l) {
 	return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + 10 * j + 11 * k + 12 * l;
 }
+val<double> receiveFloats(val<double> a, val<float> b, val<double> c, val<float> d, val<double> e, val<float> f,
+                          val<double> g, val<float> h, val<double> i, val<float> j, val<double> k, val<int32_t> l) {
+	return invoke(manyFloats, a, b, c, d, e, f, g, h, i, j, k, l);
+}
 val<double> passFloats(val<double> x, val<float> y, val<int32_t> z) {
 	return invoke(manyFloats, x, y, x + 1.0, y + 1.0f, x + 2.0, y + 2.0f, x + 3.0, y + 3.0f, x + 4.0, y + 4.0f, x + 5.0,
 	              z);
@@ -368,13 +372,37 @@ PROGRAM_TEST_WITH("call-argument-tests/passMany", ({.evaluator = false}), passMa
 
 // Known bug: on mlir an indirect call passes the narrowed int16_t without its sign (-32768 arrives as 32768), as the
 // call has no `signext`. A direct call has it (passMany).
-PROGRAM_TEST_WITH("call-argument-tests/passManyIndirect", ({.evaluator = false, .notOn = {"mlir"}}), passManyIndirect) {
+PROGRAM_TEST_WITH("call-argument-tests/passManyIndirect", ({.evaluator = false}), passManyIndirect) {
 	checkMany([&](int64_t x, int8_t y, uint16_t z) { return f(&manyIntegers, x, y, z); });
 }
 
-// Known bug: on asmjit the callee reads 0 for a double on the stack that follows a float on the stack.
-PROGRAM_TEST_WITH("call-argument-tests/passFloats", ({.evaluator = false, .notOn = {"asmjit"}}), passFloats) {
+// More floating-point arguments than registers: on the stack a float takes a whole slot, and the double after it
+// follows at the next one.
+PROGRAM_TEST_WITH("call-argument-tests/passFloats", ({.evaluator = false}), passFloats) {
 	REQUIRE(f(0.5, 0.25f, -7) == manyFloats(0.5, 0.25f, 1.5, 1.25f, 2.5, 2.25f, 3.5, 3.25f, 4.5, 4.25f, 5.5, -7));
+	REQUIRE(f(-1e300, 3e38f, 1) ==
+	        manyFloats(-1e300, 3e38f, -1e300, 3e38f, -1e300, 3e38f, -1e300, 3e38f, -1e300, 3e38f, -1e300, 1));
+}
+
+// The same for the compiled function itself, when its caller passes them.
+PROGRAM_TEST_WITH("call-argument-tests/receiveFloats", ({.evaluator = false}), receiveFloats) {
+	REQUIRE(f(0.5, 0.25f, 1.5, 1.25f, 2.5, 2.25f, 3.5, 3.25f, 4.5, 4.25f, 5.5, -7) ==
+	        manyFloats(0.5, 0.25f, 1.5, 1.25f, 2.5, 2.25f, 3.5, 3.25f, 4.5, 4.25f, 5.5, -7));
+	// each argument alone: one that is read from the place of another shows
+	for (int position = 0; position < 12; ++position) {
+		CAPTURE(position);
+		double d[6] = {};
+		float s[5] = {};
+		int32_t last = 0;
+		if (position == 11) {
+			last = 1;
+		} else if (position % 2 == 0) {
+			d[position / 2] = 1.0;
+		} else {
+			s[position / 2] = 1.0f;
+		}
+		REQUIRE(f(d[0], s[0], d[1], s[1], d[2], s[2], d[3], s[3], d[4], s[4], d[5], last) == position + 1);
+	}
 }
 
 } // namespace nautilus::engine

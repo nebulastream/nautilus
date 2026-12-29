@@ -3,7 +3,6 @@
 #ifdef ENABLE_TRACING
 #include "nautilus/tracing/TracingUtil.hpp"
 #endif
-#include <iostream>
 #include <iterator>
 #include <type_traits>
 #include <vector>

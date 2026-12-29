@@ -354,6 +354,27 @@ func export pressa @f : (i64) -> i64 {
 	CHECK(stats.instructions == 2);
 }
 
+TEST_CASE("a conjunction or disjunction of a value with itself is the value", "[nir][conversion][fold]") {
+	ConversionStatistics stats;
+	auto text = converted(R"(nir 1.0
+
+func export pressa @f : (i64, i64) -> bool zext {
+^b0(%0: i64, %1: i64):
+  %2 = band %0, %0
+  %3 = bor %2, %0
+  %4 = cmp.lt.s %3, %1
+  %5 = and %4, %4
+  %6 = or %5, %4
+  [7] ret %6
+}
+)",
+	                      &stats);
+	CHECK(stats.folded == 4);
+	CHECK(text.find("cmp.lt.s %0, %1") != std::string::npos);
+	// only the comparison and the return are left
+	CHECK(stats.instructions == 2);
+}
+
 TEST_CASE("a division by a safe constant needs no check and no landing pad", "[nir][conversion][fold]") {
 	ConversionStatistics stats;
 	auto text = converted(R"(nir 1.0

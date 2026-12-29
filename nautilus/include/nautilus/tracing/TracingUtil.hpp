@@ -49,11 +49,27 @@ inline void publishAliveVariables(AliveVariableHash* alive, bool paused = false)
 	detail::pausedFast = paused;
 }
 
+namespace detail {
+/// `engine.foldStaticConstants` of the function being traced on this thread.
+inline constinit thread_local bool foldStaticConstants = true;
+
+/// What traceAssignment, traceCopy, holdCopy and holdConstant do while a tracer is active.
+void recordAssignment(TypedValueRef target, TypedValueRef source, Type resultType);
+TypedValueRef recordCopy(TypedValueRef ref);
+CountedRef recordHeldCopy(TypedValueRef ref);
+CountedRef recordHeldConstant(Type type, const ConstantLiteral& value);
+CountedRef recordShortCircuit(TypedValueRef left);
+} // namespace detail
+
 /// Whether the val<T> layer folds operations over values C++ already knows while tracing, e.g. the byte offset of
 /// `ptr + 2` or the `* sizeof(T)` of a byte pointer (`engine.foldStaticConstants`, see docs/options.md).
 /// Only meaningful while inTracer(); set per traced function by the tracer.
-bool foldsStaticConstants();
-void setFoldStaticConstants(bool fold);
+inline bool foldsStaticConstants() {
+	return detail::foldStaticConstants;
+}
+inline void setFoldStaticConstants(bool fold) {
+	detail::foldStaticConstants = fold;
+}
 
 /// RAII guard that clears the active tracer on scope exit. Use in tracing entry
 /// points so an exception escaping the symbolic-execution loop (RuntimeException
@@ -71,15 +87,20 @@ struct ActiveTracerGuard {
 	ActiveTracerGuard& operator=(ActiveTracerGuard&&) = delete;
 };
 
-TypedValueRef& traceBinaryOp(Op op, Type resultType, const TypedValueRef& left, const TypedValueRef& right);
-TypedValueRef& traceUnaryOp(Op op, Type resultType, const TypedValueRef& input);
-TypedValueRef& traceTernaryOp(Op op, Type resultType, const TypedValueRef& first, const TypedValueRef& second,
-                              const TypedValueRef& third);
+TypedValueRef& traceBinaryOp(Op op, Type resultType, TypedValueRef left, TypedValueRef right);
+TypedValueRef& traceUnaryOp(Op op, Type resultType, TypedValueRef input);
+TypedValueRef& traceTernaryOp(Op op, Type resultType, TypedValueRef first, TypedValueRef second, TypedValueRef third);
 
 TypedValueRef& traceAlloca(size_t size, size_t align);
 
 /// Traces a boolean branch with an associated taken-probability hint.
-bool traceBool(const TypedValueRef& value, double probability);
+bool traceBool(TypedValueRef value, double probability);
+/// The left operand of a `&&` or `||` and the operator itself, see TracingInterface. The first is for a constructor
+/// that also runs outside a trace, like holdCopy; the second is only called while a tracer is active.
+inline CountedRef holdShortCircuit(TypedValueRef left) {
+	return inTracer() ? detail::recordShortCircuit(left) : CountedRef {0};
+}
+TypedValueRef& traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right, double probability);
 TypedValueRef& traceConstant(Type type, const ConstantLiteral& value);
 template <typename T>
 TypedValueRef traceConstant(T&& value) {
@@ -87,6 +108,16 @@ TypedValueRef traceConstant(T&& value) {
 		return traceConstant(TypeResolver<T>::to_type(), createConstLiteral(value));
 	}
 	return {0, TypeResolver<T>::to_type()};
+}
+/// A constant operand of the binary operation that is traced next; see TracingInterface::constantOperand.
+TypedValueRef constantOperand(Type type, uint64_t bits);
+template <typename T>
+TypedValueRef constantOperand(const T& value) {
+	if constexpr (is_ptr<T>) {
+		return traceConstant(value); // `ptr.const` is an instruction
+	} else {
+		return constantOperand(TypeResolver<T>::to_type(), constantBits(value));
+	}
 }
 
 /// Extension operations, data objects and runtime bindings; see TracingInterface. They throw when no tracer is active.
@@ -103,8 +134,25 @@ TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align);
 /// The address of a runtime binding of the module being traced (`RuntimeBinding<T>::get`).
 TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry);
 
-void traceAssignment(const TypedValueRef& target, const TypedValueRef& source, Type resultType);
-TypedValueRef traceCopy(const TypedValueRef& ref);
+/// An assignment and a copy of a `val<T>`. Both also run outside a trace, where they only test for a tracer.
+inline void traceAssignment(TypedValueRef target, TypedValueRef source, Type resultType) {
+	if (inTracer()) {
+		detail::recordAssignment(target, source, resultType);
+	}
+}
+inline TypedValueRef traceCopy(TypedValueRef ref) {
+	return inTracer() ? detail::recordCopy(ref) : TypedValueRef();
+}
+/// traceCopy and traceConstant for the `state` of a new `val<T>`: the reference they return is counted already, so
+/// recording it is one call in the code of the user and not constructing it (outside a trace) is none.
+inline CountedRef holdCopy(TypedValueRef ref) {
+	return inTracer() ? detail::recordHeldCopy(ref) : CountedRef {0};
+}
+template <typename T>
+CountedRef holdConstant(T&& value) {
+	return inTracer() ? detail::recordHeldConstant(TypeResolver<T>::to_type(), createConstLiteral(value))
+	                  : CountedRef {0};
+}
 /// The next traceCopy is a copy the library makes on purpose (`ptr + 0`); see TracingInterface::noteExplicitCopy.
 void noteExplicitCopy();
 
@@ -132,25 +180,26 @@ TypedValueRef& traceIndirectCallWithExceptionHandling(const TypedValueRef& fnPtr
                                                       const std::vector<tracing::TypedValueRef>& arguments,
                                                       FunctionAttributes fnAttrs, void* captureFunc = nullptr);
 
-TypedValueRef& traceNautilusCall(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper,
+TypedValueRef& traceNautilusCall(const NautilusFunctionDefinition* definition, const std::function<void()>& fwrapper,
                                  Type resultType, const std::vector<tracing::TypedValueRef>& arguments,
                                  FunctionAttributes fnAttrs);
 
 TypedValueRef& traceNautilusCallWithExceptionHandling(const NautilusFunctionDefinition* definition,
-                                                      std::function<void()> fwrapper, Type resultType,
+                                                      const std::function<void()>& fwrapper, Type resultType,
                                                       const std::vector<tracing::TypedValueRef>& arguments,
                                                       FunctionAttributes fnAttrs);
 
-TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper);
+TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
+                                        const std::function<void()>& fwrapper);
 
 TypedValueRef& registerFunctionArgument(Type type, size_t index);
 
-void traceReturnOperation(Type type, const TypedValueRef& ref);
+void traceReturnOperation(Type type, TypedValueRef ref);
 
 /// Traces @p regionFunction as an isolated tracing region described by @p attributes;
 /// see docs/region.md.
 ///
-/// Forced inline (like TagRecorder::createTag(), for the same reason) so this dispatch never
+/// Forced inline so that this dispatch never
 /// shows up as its own stack frame: NirTracer::traceRegion roots a new region scope's
 /// tags at __builtin_return_address(0), which is only call-site-specific if its immediate
 /// caller is region()'s own (per-lambda) instantiation. A real, out-of-line frame for this

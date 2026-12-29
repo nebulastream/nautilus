@@ -11,18 +11,25 @@
 #include "nautilus/compiler/backends/CompilationBackend.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/nir/Artifact.hpp"
+#include "nautilus/persist/Persistence.hpp"
 #include "nautilus/val.hpp"
+#include "nautilus/val_memcpy.hpp"
 #include "nautilus/val_std.hpp"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <fcntl.h>
 #include <fstream>
+#include <limits>
+#include <optional>
+#include <set>
 #include <stdexcept>
 #include <sys/file.h>
 #include <sys/mount.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -50,7 +57,7 @@ std::vector<std::string> backends() {
 }
 
 constexpr bool HAS_PAYLOADS =
-#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && defined(__x86_64__)
+#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
     true;
 #else
     false;
@@ -218,6 +225,27 @@ TEST_CASE("L0: the number and the size of the entries are bounded", "[cache][l0]
 	CHECK(call(b, 1) == 8); // evicted, and still in use
 }
 
+// A size or a time below zero is a mistake, and not a very large unsigned number.
+TEST_CASE("Options: a bound must not be negative", "[cache][options]") {
+	for (const char* name :
+	     {"engine.cache.memoryEntries", "engine.cache.memoryBytes", "engine.cache.waitMs", "engine.cache.maxBytes"}) {
+		CAPTURE(name);
+		for (const int value : {-1, std::numeric_limits<int>::min()}) {
+			auto options = optionsFor(backends().front());
+			options.setOption(name, value);
+			CHECK_THROWS_WITH(cache::createCompiler(options),
+			                  Catch::Matchers::ContainsSubstring(std::string(name) + " must not be negative"));
+		}
+		// the largest value of an option is a bound like any other
+		auto options = optionsFor(backends().front());
+		options.setOption(name, std::numeric_limits<int>::max());
+		std::atomic<int> traces {0};
+		CachedEngine cached(options);
+		auto module = cached.compile("", sample(traces));
+		CHECK(call(module, 1) == 8);
+	}
+}
+
 TEST_CASE("L0: it can be turned off", "[cache][l0]") {
 	std::atomic<int> traces {0};
 	auto options = optionsFor(backends().front());
@@ -359,6 +387,7 @@ Options probeOptions(const std::shared_ptr<ProbeBackend::Control>& control) {
 	auto options = optionsFor("");
 	options.setOption("engine.tier0.backend", std::string("tbc"));
 	options.setOption("engine.tier1.backend", name);
+	options.setOption("engine.tiered.promotion", std::string("eager")); // the module, as soon as it is compiled
 	options.setOption("engine.tiered.promotionThreads", 1);
 	return options;
 }
@@ -409,6 +438,43 @@ TEST_CASE("L0: a hit queues a promotion again that was skipped", "[cache][l0][ti
 	CHECK(again.tier() == Tier::tier1);
 	CHECK(skipped.tier() == Tier::tier1); // the modules that shared the entry before have the code too
 	CHECK(call(skipped, 2) == 13);
+}
+
+TEST_CASE("L0: a function that is hot is promoted once, for every module that shares the code",
+          "[cache][l0][tiering]") {
+	std::atomic<int> traces {0};
+	const auto control = std::make_shared<ProbeBackend::Control>();
+	auto options = probeOptions(control);
+	options.setOption("engine.tiered.promotion", std::string("hot"));
+	options.setOption("engine.tiered.hotThreshold", 4);
+	CachedEngine cached(options);
+	auto a = cached.compile("", sample(traces));
+	auto b = cached.compile("", sample(traces));
+	REQUIRE(a.waitForPromotion(std::chrono::seconds(60))); // nothing is queued before a function is hot
+	CHECK(a.tier() == Tier::tier0);
+	CHECK(b.tier() == Tier::tier0);
+	// the calls of both modules count for the one function they share
+	CHECK(call(a, 1) == 8);
+	CHECK(call(b, 1) == 8);
+	CHECK(call(a, 2) == 11);
+	CHECK(a.functionStatus("f").calls == 3);
+	CHECK(b.functionStatus("f").calls == 3);
+	CHECK(b.tier() == Tier::tier0);
+	CHECK(call(b, 2) == 11);
+	REQUIRE(a.waitForPromotion(std::chrono::seconds(60)));
+	REQUIRE(b.waitForPromotion(std::chrono::seconds(60)));
+	CHECK(a.promotionStatus().state == PromotionState::done);
+	CHECK(b.promotionStatus().state == PromotionState::done);
+	CHECK(a.tier() == Tier::tier1);
+	CHECK(b.tier() == Tier::tier1);
+	CHECK(a.getExecutable() == b.getExecutable());
+	CHECK(control->entered == 1);
+	CHECK(call(a, 2) == 11);
+	CHECK(call(b, 3) == 14);
+	// a module that comes later starts with the optimized code
+	auto c = cached.compile("", sample(traces));
+	CHECK(c.tier() == Tier::tier1);
+	CHECK(call(c, 2) == 11);
 }
 
 TEST_CASE("L0: a hit queues a promotion again that failed, a few times", "[cache][l0][tiering]") {
@@ -687,21 +753,31 @@ TEST_CASE("L1: an entry that needs what this process lacks is not used", "[cache
 	}
 }
 
-TEST_CASE("L1: a module that is not portable compiles and is not stored", "[cache][l1]") {
+TEST_CASE("L1: a module that is not portable compiles and is not stored under its key", "[cache][l1]") {
 	const TemporaryDirectory directory;
 	std::atomic<int> traces {0};
 	auto options = optionsFor(backends().back(), directory.path());
 	options.setOption("engine.pointers.buildId", false);
+	// with native payloads the code is stored under the shape of the module, which has no raw address (L2)
+	const bool shaped = HAS_PAYLOADS && backends().back() == "mlir";
 	for (int i = 0; i < 2; ++i) {
 		CachedEngine cached(options);
 		auto module = cached.compile("key", sample(traces));
-		CHECK(statistic(module, "cache.level") == "miss");
-		CHECK(statistic(module, "cache.l2") == "ineligible");
-		CHECK(statistic(module, "cache.payloadIneligible") == "pointer.processLocal");
+		CHECK(traces == i + 1);
+		CHECK(statistic(module, "cache.l1") == "ineligible");
+		if (shaped) {
+			CHECK(statistic(module, "cache.level") == (i == 0 ? "miss" : "L2"));
+			CHECK(statistic(module, "cache.rawAddresses") == "1");
+		} else {
+			CHECK(statistic(module, "cache.level") == "miss");
+			CHECK(statistic(module, "cache.l2") == "ineligible");
+			CHECK(statistic(module, "cache.payloadIneligible") == "pointer.processLocal");
+		}
 		CHECK(call(module, 2) == 11);
+		CHECK(cache::waitForStores(cached.engine.getCompiler()));
 	}
 	CHECK(entriesOf(directory.path(), "l1-").empty());
-	CHECK(entriesOf(directory.path(), "l2-").empty());
+	CHECK(entriesOf(directory.path(), "l2-").size() == (shaped ? 1 : 0));
 }
 
 TEST_CASE("L1: a damaged entry is a miss and is replaced", "[cache][l1]") {
@@ -1011,7 +1087,7 @@ TEST_CASE("Storage failures never fail a compile", "[cache][storage]") {
 
 // ---- payloads and L2 -----------------------------------------------------------------------------------------------
 
-#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && defined(__x86_64__)
+#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 
 TEST_CASE("L2: a structurally equal module under another key has its code", "[cache][l2]") {
 	const TemporaryDirectory directory;
@@ -1083,6 +1159,695 @@ TEST_CASE("L2: an entry with the image of another module is not used", "[cache][
 	CHECK(call(module, 2) == 13);
 }
 
+namespace {
+
+/// *value + x: the address of @p value is in the code, as a raw address.
+Function reads(const int64_t* value) {
+	return [value](val<int64_t> x) -> val<int64_t> {
+		return *val<const int64_t*>(value) + x;
+	};
+}
+
+} // namespace
+
+TEST_CASE("L2: modules that differ only in raw addresses have one piece of code", "[cache][l2][raw]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	const TemporaryDirectory directory;
+	std::array<int64_t, 3> values {1, 2, 3};
+	{
+		CachedEngine cached(optionsFor("mlir", directory.path()));
+		auto a = cached.compile("", reads(&values[0]));
+		CHECK(statistic(a, "cache.level") == "miss");
+		CHECK(statistic(a, "cache.rawAddresses") == "1");
+		CHECK(cached.counters().payloadsStored == 1);
+		auto b = cached.compile("", reads(&values[1]));
+		CHECK(statistic(b, "cache.level") == "L2");
+		CHECK(statistic(b, "artifact.payload") == "1");
+		CHECK(cached.counters().payloadsStored == 1);
+		CHECK(cached.counters().payloadsUsed == 1);
+		// each runs with its own address
+		CHECK(call(a, 10) == 11);
+		CHECK(call(b, 10) == 12);
+		values[1] = 20;
+		CHECK(call(a, 10) == 11);
+		CHECK(call(b, 10) == 30);
+		CHECK(cache::waitForStores(cached.engine.getCompiler()));
+	}
+	// another engine, as another process would: it traces, and its addresses are its own
+	CachedEngine other(optionsFor("mlir", directory.path()));
+	auto c = other.compile("", reads(&values[2]));
+	CHECK(statistic(c, "cache.level") == "L2");
+	CHECK(call(c, 10) == 13);
+	CHECK(other.counters().payloadsStored == 0);
+	// nothing with a raw address is in the directory: one entry, found by the shape
+	CHECK(entriesOf(directory.path(), "l2-").size() == 1);
+	CHECK(entriesOf(directory.path(), "l1-").empty());
+}
+
+TEST_CASE("Relink: modules that differ only in raw addresses share their code without a directory", "[cache][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::array<int64_t, 2> values {1, 2};
+	auto options = optionsFor("mlir");
+	SECTION("off, each address has its own code") {
+		CachedEngine cached(options);
+		(void) cached.compile("", reads(&values[0]));
+		auto b = cached.compile("", reads(&values[1]));
+		CHECK(statistic(b, "cache.level") == "miss");
+		CHECK(statistic(b, "cache.l2") == "disabled");
+	}
+	SECTION("on, the code is linked again") {
+		options.setOption("engine.cache.relink", true);
+		CachedEngine cached(options);
+		auto a = cached.compile("", reads(&values[0]));
+		CHECK(statistic(a, "cache.level") == "miss");
+		// where the time of the compile went
+		const auto milliseconds = [&](const char* name) {
+			CAPTURE(name);
+			const auto* value = a.getStatistics()->find(name);
+			REQUIRE(value != nullptr);
+			return std::get<double>(*value);
+		};
+		CHECK(milliseconds("artifact.payloadLowering.ms") + milliseconds("artifact.payloadMlir.ms") +
+		          milliseconds("artifact.payloadOptimize.ms") + milliseconds("artifact.payloadCodegen.ms") <=
+		      milliseconds("artifact.payloadCompile.ms"));
+		auto b = cached.compile("", reads(&values[1]));
+		CHECK(statistic(b, "cache.level") == "L2");
+		CHECK(statistic(b, "artifact.payload") == "1");
+		CHECK(call(a, 10) == 11);
+		CHECK(call(b, 10) == 12);
+		values[1] = 20;
+		CHECK(call(a, 10) == 11);
+		CHECK(call(b, 10) == 30);
+		// the same address again is a hit of L0, which links nothing
+		CHECK(statistic(cached.compile("", reads(&values[1])), "cache.level") == "L0");
+		// other code is no hit
+		auto other = cached.compile(
+		    "", [&values](val<int64_t> x) -> val<int64_t> { return *val<const int64_t*>(&values[0]) - x; });
+		CHECK(statistic(other, "cache.level") == "miss");
+		CHECK(call(other, 10) == -9);
+		CHECK(cached.counters().payloadsStored == 2);
+		CHECK(cached.counters().payloadsUsed == 1);
+		CHECK(cached.counters().storeFailures == 0);
+	}
+}
+
+TEST_CASE("Relink: the modules that are linked from one piece of code share its bytes", "[cache][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::array<int64_t, 3> values {1, 2, 3};
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	(void) cached.compile("", reads(&values[0]));
+	auto b = cached.compile("", reads(&values[1]));
+	auto c = cached.compile("", reads(&values[2]));
+	const auto codeOf = [](const CompiledModule& module) {
+		return module.getState()->persistence->artifact;
+	};
+	REQUIRE(codeOf(b) != nullptr);
+	CHECK(codeOf(b) == codeOf(c));
+	CHECK(codeOf(b)->image.empty());
+	CHECK(b.getExecutable() != c.getExecutable()); // the machine code is linked for each
+	// the modules keep the bytes when the cache drops them
+	cache::clearMemory(cached.engine.getCompiler());
+	CHECK(codeOf(b)->payloads.size() == 1);
+	CHECK(call(b, 10) == 12);
+	CHECK(call(c, 10) == 13);
+}
+
+TEST_CASE("Relink: a function that the backend expands needs no name", "[cache][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	// The handler of memcpy is found by the address of the function. Without a name for it only this process knows
+	// which function that is.
+	static int64_t scratch = 0;
+	std::array<int64_t, 3> values {1, 2, 3};
+	const auto copies = [](const int64_t* value) -> Function {
+		return [value](val<int64_t> x) -> val<int64_t> {
+			nautilus::memcpy(val<void*>(static_cast<void*>(&scratch)),
+			                 val<const void*>(static_cast<const void*>(value)), val<size_t>(sizeof(int64_t)));
+			return *val<int64_t*>(&scratch) + x;
+		};
+	};
+	Options options;
+	options.setOption("engine.backend", std::string("mlir"));
+	SECTION("in memory its address is its name") {
+		options.setOption("engine.cache.relink", true);
+		CachedEngine cached(options);
+		auto a = cached.compile("", copies(&values[0]));
+		auto b = cached.compile("", copies(&values[1]));
+		CHECK(statistic(a, "cache.level") == "miss");
+		CHECK(statistic(b, "cache.level") == "L2");
+		CHECK(call(a, 10) == 11);
+		CHECK(call(b, 10) == 12);
+	}
+	SECTION("and such code never reaches the directory") {
+		const TemporaryDirectory directory;
+		options.setOption("engine.cache.directory", directory.path());
+		{
+			options.setOption("engine.cache.relink", true);
+			CachedEngine cached(options);
+			(void) cached.compile("", copies(&values[0]));
+			auto b = cached.compile("", copies(&values[1]));
+			CHECK(statistic(b, "cache.level") == "L2");
+			CHECK(call(b, 10) == 12);
+			CHECK(cached.counters().storeFailures == 0);
+			CHECK(cache::waitForStores(cached.engine.getCompiler()));
+		}
+		CHECK(entriesOf(directory.path(), "l2-").empty());
+		// a directory alone cannot tell which function it is
+		options.setOption("engine.cache.relink", false);
+		CachedEngine other(options);
+		auto c = other.compile("", copies(&values[2]));
+		CHECK(statistic(c, "cache.level") == "miss");
+		CHECK(statistic(c, "cache.payloadIneligible") == "pointer.processLocal");
+		CHECK(call(c, 10) == 13);
+	}
+}
+
+TEST_CASE("Relink: modules with other binding addresses share their code", "[cache][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	int64_t first = 1, second = 2;
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	const auto compile = [&](int64_t* value) {
+		RuntimeBindings bindings;
+		auto state = bindings.bind<int64_t>("state", value);
+		auto module = cached.engine.createModule();
+		module.setRuntimeBindings(bindings);
+		module.registerFunction<val<int64_t>(val<int64_t>)>(
+		    "f", [state](val<int64_t> x) -> val<int64_t> { return *state.get() + x; });
+		return module.compile();
+	};
+	auto a = compile(&first);
+	auto b = compile(&second);
+	CHECK(statistic(b, "cache.l0") == "absent"); // the code of L0 has the address of the binding in it
+	CHECK(statistic(b, "cache.level") == "L2");
+	CHECK(call(a, 10) == 11);
+	CHECK(call(b, 10) == 12);
+}
+
+// To link a module again from the code of its shape takes a fraction of a millisecond, and most such modules are never
+// asked for again: each has addresses of its own. L0 would keep the code of every one of them alive.
+TEST_CASE("Relink: L0 keeps a module that can be linked again from the second request on", "[cache][relink][l0]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::array<int64_t, 6> values {1, 2, 3, 4, 5, 6};
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	SECTION("the code of a module goes with it; asked for again, the module is linked and kept") {
+		CachedEngine cached(options);
+		std::weak_ptr<compiler::Executable> generated, linked;
+		{
+			auto a = cached.compile("", reads(&values[0]));
+			generated = a.getState()->executable;
+			CHECK(call(a, 10) == 11);
+		}
+		CHECK(generated.expired());
+		{
+			auto b = cached.compile("", reads(&values[0]));
+			CHECK(statistic(b, "cache.l0") == "absent");
+			CHECK(statistic(b, "cache.level") == "L2");
+			linked = b.getState()->executable;
+		}
+		CHECK_FALSE(linked.expired());
+		auto c = cached.compile("", reads(&values[0]));
+		CHECK(statistic(c, "cache.level") == "L0");
+		CHECK(call(c, 10) == 11);
+		CHECK(cached.counters().payloadsStored == 1);
+		CHECK(cached.counters().payloadsUsed == 1);
+	}
+	SECTION("a module that runs is shared, and kept from then on") {
+		CachedEngine cached(options);
+		std::weak_ptr<compiler::Executable> code;
+		{
+			auto a = cached.compile("", reads(&values[0]));
+			auto b = cached.compile("", reads(&values[0]));
+			CHECK(statistic(b, "cache.level") == "L0");
+			CHECK(a.getState()->executable == b.getState()->executable);
+			code = b.getState()->executable;
+		}
+		CHECK_FALSE(code.expired());
+		CHECK(statistic(cached.compile("", reads(&values[0])), "cache.level") == "L0");
+		CHECK(cached.counters().payloadsUsed == 0);
+	}
+	SECTION("modules that are asked for once leave no code behind and push out none that is kept") {
+		options.setOption("engine.cache.memoryEntries", 2);
+		CachedEngine cached(options);
+		{
+			auto a = cached.compile("", reads(&values[0]));
+			auto b = cached.compile("", reads(&values[0])); // the second request: kept
+		}
+		std::vector<std::weak_ptr<compiler::Executable>> codes;
+		for (size_t i = 1; i < values.size(); ++i) {
+			auto module = cached.compile("", reads(&values[i]));
+			CHECK(statistic(module, "cache.level") == "L2");
+			CHECK(call(module, 10) == 10 + values[i]);
+			codes.push_back(module.getState()->executable);
+		}
+		CHECK(std::all_of(codes.begin(), codes.end(), [](const auto& code) { return code.expired(); }));
+		CHECK(cached.counters().memoryEvictions == 0);
+		CHECK(statistic(cached.compile("", reads(&values[0])), "cache.level") == "L0");
+	}
+	SECTION("the memory can be cleared while such a module runs") {
+		CachedEngine cached(options);
+		auto a = cached.compile("", reads(&values[0]));
+		cache::clearMemory(cached.engine.getCompiler());
+		auto b = cached.compile("", reads(&values[0]));
+		CHECK(statistic(b, "cache.level") == "miss"); // the code of the shape is gone as well
+		CHECK(call(a, 10) == 11);
+		CHECK(call(b, 10) == 11);
+	}
+	SECTION("without the option every module is kept: nothing else spares its compile") {
+		options.setOption("engine.cache.relink", false);
+		CachedEngine cached(options);
+		std::weak_ptr<compiler::Executable> code;
+		{
+			auto a = cached.compile("", reads(&values[0]));
+			code = a.getState()->executable;
+		}
+		CHECK_FALSE(code.expired());
+		CHECK(statistic(cached.compile("", reads(&values[0])), "cache.level") == "L0");
+	}
+}
+
+TEST_CASE("Relink: threads that ask for one module share the code of one link", "[cache][relink][l0][concurrency]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	int64_t value = 1, other = 2;
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	(void) cached.compile("", reads(&other)); // the code of the shape
+	constexpr int THREADS = 8;
+	std::vector<std::optional<CompiledModule>> modules(THREADS);
+	{
+		std::vector<std::jthread> threads;
+		for (int i = 0; i < THREADS; ++i) {
+			threads.emplace_back([&, i] { modules[i].emplace(cached.compile("", reads(&value))); });
+		}
+	}
+	std::set<const compiler::Executable*> codes;
+	for (auto& module : modules) {
+		CHECK(call(*module, 10) == 11);
+		codes.insert(module->getState()->executable.get());
+	}
+	// the first one links, and the others wait for it and share its code while it runs
+	CHECK(codes.size() == 1);
+	CHECK(cached.counters().payloadsUsed == 1);
+	CHECK(cached.counters().payloadsStored == 1);
+	modules.clear();
+	CHECK(statistic(cached.compile("", reads(&value)), "cache.level") == "L0");
+}
+
+TEST_CASE("Relink: modules in the registry and their importers share code", "[cache][relink][link]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::array<int64_t, 2> values {1, 2};
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	const auto named = [&](const std::string& name, const int64_t* value) {
+		auto module = cached.engine.createModule(name);
+		module.registerFunction("f", reads(value));
+		return module.compile();
+	};
+	auto a = named("a", &values[0]);
+	auto b = named("b", &values[1]);
+	CHECK(statistic(b, "cache.l0") == "linked"); // L0 leaves them alone
+	CHECK(statistic(b, "cache.level") == "L2");
+	CHECK(call(a, 10) == 11);
+	CHECK(call(b, 10) == 12);
+
+	auto exporter = cached.engine.createModule("exporter");
+	exporter.registerFunction<val<int64_t>(val<int64_t>)>(
+	    "scale", [](val<int64_t> x) -> val<int64_t> { return x * val<int64_t>(2); });
+	const auto compiledExporter = exporter.compile();
+	const auto importer = [&](const std::string& name, const int64_t* value) {
+		auto module = cached.engine.createModule(name);
+		auto scale = module.importFunction<int64_t(int64_t)>("exporter", "scale");
+		module.registerFunction<val<int64_t>(val<int64_t>)>(
+		    "f", [scale, value](val<int64_t> x) -> val<int64_t> { return scale(x) + *val<const int64_t*>(value); });
+		return module.compile();
+	};
+	auto first = importer("first", &values[0]);
+	auto second = importer("second", &values[1]);
+	CHECK(statistic(second, "cache.level") == "L2");
+	CHECK(call(first, 10) == 21);
+	CHECK(call(second, 10) == 22);
+}
+
+TEST_CASE("Relink: exceptions pass through code that was linked again", "[cache][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::array<int64_t, 2> values {1, 2};
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	const auto checked = [](const int64_t* value) -> Function {
+		return [value](val<int64_t> x) -> val<int64_t> {
+			return invoke(throwIfNegative, x) + *val<const int64_t*>(value);
+		};
+	};
+	(void) cached.compile("", checked(&values[0]));
+	auto b = cached.compile("", checked(&values[1]));
+	CHECK(statistic(b, "cache.level") == "L2");
+	CHECK(call(b, 1) == 3);
+	CHECK_THROWS_AS(call(b, -1), std::runtime_error);
+}
+
+TEST_CASE("Relink: with a directory the code is found in memory first, and by other engines", "[cache][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	const TemporaryDirectory directory;
+	std::array<int64_t, 4> values {1, 2, 3, 4};
+	auto options = optionsFor("mlir", directory.path());
+	options.setOption("engine.cache.relink", true);
+	{
+		CachedEngine cached(options);
+		(void) cached.compile("", reads(&values[0]));
+		CHECK(cache::waitForStores(cached.engine.getCompiler()));
+		const auto entries = entriesOf(directory.path(), "l2-");
+		REQUIRE(entries.size() == 1);
+		// the directory may lose the entry at any time
+		fs::remove(entries.front());
+		auto b = cached.compile("", reads(&values[1]));
+		CHECK(statistic(b, "cache.level") == "L2");
+		CHECK(call(b, 10) == 12);
+		CHECK(cached.counters().payloadsStored == 1);
+		// and what was only in memory is not written again
+		CHECK(cache::waitForStores(cached.engine.getCompiler()));
+		CHECK(entriesOf(directory.path(), "l2-").empty());
+	}
+	{
+		CachedEngine cached(options);
+		(void) cached.compile("", reads(&values[0]));
+		CHECK(cached.counters().payloadsStored == 1);
+	}
+	// another engine reads the entry once, and links the next modules from its memory
+	CachedEngine other(options);
+	auto c = other.compile("", reads(&values[2]));
+	CHECK(statistic(c, "cache.level") == "L2");
+	for (const auto& entry : entriesOf(directory.path(), "l2-")) {
+		fs::remove(entry);
+	}
+	auto d = other.compile("", reads(&values[3]));
+	CHECK(statistic(d, "cache.level") == "L2");
+	CHECK(call(c, 10) == 13);
+	CHECK(call(d, 10) == 14);
+	CHECK(other.counters().payloadsStored == 0);
+	CHECK(other.counters().payloadsUsed == 2);
+}
+
+TEST_CASE("Relink: a backend without native code to store pays nothing for the option", "[cache][relink]") {
+	const auto others = testing::availableBackends({"asmjit", "tbc"});
+	if (others.empty()) {
+		return;
+	}
+	std::array<int64_t, 2> values {1, 2};
+	auto options = optionsFor(others.front());
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	// with a key, which has an image to store if there is a directory
+	(void) cached.compile("key", reads(&values[0]));
+	auto b = cached.compile("key", reads(&values[1]));
+	CHECK(statistic(b, "cache.level") == "miss");
+	CHECK(statistic(b, "cache.l2") == "backend"); // nothing was hashed for it
+	CHECK(statistic(b, "cache.payloadIneligible").empty());
+	CHECK(call(b, 10) == 12);
+}
+
+TEST_CASE("Relink: which raw addresses are equal counts in memory too", "[cache][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::array<int64_t, 2> values {1, 2};
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	const auto sum = [&](const int64_t* a, const int64_t* b) {
+		return cached.compile("", [a, b](val<int64_t> x) -> val<int64_t> {
+			return *val<const int64_t*>(a) + *val<const int64_t*>(b) * x;
+		});
+	};
+	auto same = sum(&values[0], &values[0]);
+	auto different = sum(&values[0], &values[1]);
+	auto swapped = sum(&values[1], &values[0]);
+	CHECK(statistic(different, "cache.level") == "miss");
+	CHECK(statistic(swapped, "cache.level") == "L2");
+	CHECK(call(same, 10) == 11);
+	CHECK(call(different, 10) == 21);
+	CHECK(call(swapped, 10) == 12);
+}
+
+TEST_CASE("Relink: a module with a key works without a directory", "[cache][l1][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::atomic<int> traces {0};
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	auto a = cached.compile("first", sample(traces));
+	auto b = cached.compile("first", sample(traces));
+	CHECK(statistic(b, "cache.level") == "L1");
+	CHECK(call(a, 2) == 11);
+	CHECK(call(b, 2) == 11);
+	CHECK(cached.counters().storeFailures == 0);
+}
+
+TEST_CASE("Relink: the code in memory is bounded and can be cleared", "[cache][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::array<int64_t, 3> values {1, 2, 3};
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	SECTION("cleared") {
+		CachedEngine cached(options);
+		(void) cached.compile("", reads(&values[0]));
+		cache::clearMemory(cached.engine.getCompiler());
+		CHECK(statistic(cached.compile("", reads(&values[1])), "cache.level") == "miss");
+		CHECK(statistic(cached.compile("", reads(&values[2])), "cache.level") == "L2");
+	}
+	SECTION("no memory") {
+		options.setOption("engine.cache.memoryEntries", 0);
+		CachedEngine cached(options);
+		(void) cached.compile("", reads(&values[0]));
+		auto b = cached.compile("", reads(&values[1]));
+		CHECK(statistic(b, "cache.level") == "miss");
+		CHECK(call(b, 10) == 12);
+	}
+	SECTION("one entry") {
+		options.setOption("engine.cache.memoryEntries", 1);
+		CachedEngine cached(options);
+		const auto negated = [](const int64_t* value) -> Function {
+			return [value](val<int64_t> x) -> val<int64_t> {
+				return *val<const int64_t*>(value) - x;
+			};
+		};
+		(void) cached.compile("", reads(&values[0]));
+		CHECK(statistic(cached.compile("", reads(&values[1])), "cache.level") == "L2");
+		const auto before = cached.counters().memoryEvictions;
+		(void) cached.compile("", negated(&values[0])); // the code of another shape takes the place
+		CHECK(cached.counters().memoryEvictions > before);
+		auto c = cached.compile("", reads(&values[2]));
+		CHECK(statistic(c, "cache.level") == "miss");
+		CHECK(call(c, 10) == 13);
+	}
+	SECTION("code that is larger than the bound is not kept, and what is there stays") {
+		options.setOption("engine.cache.memoryBytes", 1024);
+		CachedEngine cached(options);
+		(void) cached.compile("", reads(&values[0]));
+		auto b = cached.compile("", reads(&values[1]));
+		CHECK(statistic(b, "cache.level") == "miss");
+		CHECK(call(b, 10) == 12);
+		CHECK(cached.counters().memoryEvictions == 0);
+	}
+}
+
+TEST_CASE("Relink: threads that miss with other addresses generate the code once", "[cache][relink][concurrency]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::array<int64_t, 8> values {0, 1, 2, 3, 4, 5, 6, 7};
+	std::atomic<int> wrong {0}, misses {0}, linked {0};
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	std::vector<std::thread> threads;
+	for (size_t i = 0; i < values.size(); ++i) {
+		threads.emplace_back([&, i] {
+			auto module = cached.compile("", reads(&values[i]));
+			wrong += call(module, 10) == 10 + values[i] ? 0 : 1;
+			// a thread that waited for the code of another one did not miss
+			const auto level = statistic(module, "cache.level");
+			misses += level == "miss" ? 1 : 0;
+			linked += level == "L2" ? 1 : 0;
+		});
+	}
+	for (auto& t : threads) {
+		t.join();
+	}
+	CHECK(wrong == 0);
+	CHECK(misses == 1);
+	CHECK(linked == 7);
+	CHECK(cached.counters().payloadsStored == 1);
+	CHECK(cached.counters().structuralHits == 7);
+}
+
+TEST_CASE("L2: which raw addresses are equal is part of the shape", "[cache][l2][raw]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	const TemporaryDirectory directory;
+	std::array<int64_t, 3> values {1, 2, 4};
+	const auto sum = [](const int64_t* a, const int64_t* b) -> Function {
+		return [a, b](val<int64_t> x) -> val<int64_t> {
+			return *val<const int64_t*>(a) + *val<const int64_t*>(b) + x;
+		};
+	};
+	CachedEngine cached(optionsFor("mlir", directory.path()));
+	auto two = cached.compile("", sum(&values[0], &values[1]));
+	auto one = cached.compile("", sum(&values[2], &values[2]));
+	auto twoAgain = cached.compile("", sum(&values[1], &values[2]));
+	auto twoDescending = cached.compile("", sum(&values[2], &values[0])); // the order of the addresses is not
+	CHECK(statistic(one, "cache.level") == "miss");
+	CHECK(statistic(twoAgain, "cache.level") == "L2");
+	CHECK(statistic(twoDescending, "cache.level") == "L2");
+	CHECK(call(twoDescending, 10) == 15);
+	CHECK(call(two, 10) == 13);
+	CHECK(call(one, 10) == 18);
+	CHECK(call(twoAgain, 10) == 16);
+}
+
+TEST_CASE("L2: a key does not find a module with raw addresses, its shape does", "[cache][l1][l2][raw]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	const TemporaryDirectory directory;
+	std::array<int64_t, 2> values {1, 2};
+	std::atomic<int> traces {0};
+	const auto counted = [&](const int64_t* value) -> Function {
+		return [&traces, value](val<int64_t> x) -> val<int64_t> {
+			++traces;
+			return *val<const int64_t*>(value) + x;
+		};
+	};
+	CachedEngine cached(optionsFor("mlir", directory.path()));
+	auto a = cached.compile("key", counted(&values[0]));
+	const int before = traces;
+	auto b = cached.compile("key", counted(&values[1]));
+	CHECK(traces > before); // the key cannot vouch for the address
+	CHECK(statistic(b, "cache.l1") == "ineligible");
+	CHECK(statistic(b, "cache.level") == "L2");
+	CHECK(call(a, 10) == 11);
+	CHECK(call(b, 10) == 12);
+	CHECK(cache::waitForStores(cached.engine.getCompiler()));
+	CHECK(entriesOf(directory.path(), "l1-").empty());
+}
+
+TEST_CASE("Tiering: a promotion stores the code of a module with raw addresses", "[cache][tiering][raw]") {
+	if (!HAS_PAYLOADS || testing::availableBackends({"asmjit", "tbc"}).empty()) {
+		return;
+	}
+	const TemporaryDirectory directory;
+	std::array<int64_t, 2> values {1, 2};
+	auto options = optionsFor("", directory.path());
+	options.setOption("engine.tiered.promotion", std::string("eager")); // promoted without being called
+	CachedEngine cached(options);
+	auto a = cached.compile("", reads(&values[0]));
+	REQUIRE(a.waitForPromotion(std::chrono::seconds(60)));
+	CHECK(a.promotionStatus().error.empty());
+	CHECK(cached.counters().payloadsStored == 1);
+	auto b = cached.compile("", reads(&values[1]));
+	CHECK(b.tier() == Tier::tier1);
+	CHECK(statistic(b, "artifact.payload") == "1");
+	CHECK(call(a, 10) == 11);
+	CHECK(call(b, 10) == 12);
+}
+
+TEST_CASE("Tiering: with relink a promotion keeps the code, and a module of its shape starts at tier 1",
+          "[cache][tiering][relink]") {
+	if (!HAS_PAYLOADS || testing::availableBackends({"asmjit", "tbc"}).empty()) {
+		return;
+	}
+	std::array<int64_t, 3> values {1, 2, 3};
+	auto options = optionsFor("");
+	options.setOption("engine.cache.relink", true);
+	const bool manual = GENERATE(false, true);
+	options.setOption("engine.tiered.promotion", std::string(manual ? "manual" : "eager"));
+	CachedEngine cached(options);
+	auto a = cached.compile("", reads(&values[0]));
+	if (manual) {
+		// nothing was promoted yet, so there is no code to link: the next module starts at tier 0 as well
+		auto early = cached.compile("", reads(&values[2]));
+		CHECK(early.tier() == Tier::tier0);
+		CHECK(a.promote());
+		REQUIRE(a.waitForPromotion(std::chrono::seconds(60)));
+		// and its promotion links what the first one generated
+		CHECK(early.promote());
+		REQUIRE(early.waitForPromotion(std::chrono::seconds(60)));
+		CHECK(early.tier() == Tier::tier1);
+		CHECK(statistic(early, "cache.level") == "L2");
+		CHECK(call(early, 10) == 13);
+	} else {
+		REQUIRE(a.waitForPromotion(std::chrono::seconds(60)));
+	}
+	CHECK(a.promotionStatus().error.empty());
+	CHECK(cached.counters().payloadsStored == 1);
+	auto b = cached.compile("", reads(&values[1]));
+	CHECK(b.tier() == Tier::tier1);
+	CHECK(b.promotionStatus().state == PromotionState::none);
+	CHECK(statistic(b, "cache.level") == "L2");
+	CHECK(statistic(b, "artifact.payload") == "1");
+	CHECK(call(a, 10) == 11);
+	CHECK(call(b, 10) == 12);
+	CHECK(cached.counters().payloadsStored == 1);
+}
+
+TEST_CASE("Tiering: with relink modules of one shape that come together are promoted with one compile",
+          "[cache][tiering][relink][concurrency]") {
+	if (!HAS_PAYLOADS || testing::availableBackends({"asmjit", "tbc"}).empty()) {
+		return;
+	}
+	std::array<int64_t, 8> values {0, 1, 2, 3, 4, 5, 6, 7};
+	auto options = optionsFor("");
+	options.setOption("engine.cache.relink", true);
+	// the promotions that come together are those that `compile()` queues, not those of functions that got hot
+	options.setOption("engine.tiered.promotion", std::string("eager"));
+	CachedEngine cached(options);
+	std::vector<CompiledModule> modules;
+	for (const auto& value : values) {
+		modules.push_back(cached.compile("", reads(&value)));
+	}
+	for (size_t i = 0; i < modules.size(); ++i) {
+		REQUIRE(modules[i].waitForPromotion(std::chrono::seconds(60)));
+		CHECK(modules[i].promotionStatus().error.empty());
+		CHECK(modules[i].tier() == Tier::tier1);
+		CHECK(call(modules[i], 10) == 10 + values[i]);
+	}
+	// one of them generated the code; the others linked it, at the start or in their promotion
+	const auto counters = cached.counters();
+	CHECK(counters.payloadsStored == 1);
+	CHECK(counters.payloadsUsed == 7);
+	CHECK(counters.structuralHits == 7);
+}
+
 TEST_CASE("Payloads: that of another build is not run, its image is used", "[cache][l1][payload]") {
 	const TemporaryDirectory directory;
 	std::atomic<int> traces {0};
@@ -1139,7 +1904,9 @@ TEST_CASE("Tiering: a promotion stores the code, and a hit starts at tier 1", "[
 	const TemporaryDirectory directory;
 	std::atomic<int> traces {0};
 	{
-		CachedEngine cold(optionsFor("", directory.path()));
+		auto options = optionsFor("", directory.path());
+		options.setOption("engine.tiered.promotion", std::string("eager")); // promoted without being called
+		CachedEngine cold(options);
 		auto module = cold.compile("key", sample(traces));
 		REQUIRE(module.waitForPromotion(std::chrono::seconds(60)));
 		CHECK(module.promotionStatus().error.empty());

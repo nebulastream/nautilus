@@ -2,7 +2,7 @@
 #include "nautilus/exceptions/ArithmeticException.hpp"
 #include <cmath>
 
-// nautilus-rt (docs/plans/nautilus-0.4/19-aot.md §4.5). Nothing here may use the engine, the tracer, NIR or a
+// nautilus-rt (docs/plans/nautilus-0.4/21-aot.md §4.5). Nothing here may use the engine, the tracer, NIR or a
 // backend: a program that links code compiled ahead of time links this library and not `nautilus`.
 
 extern "C" {

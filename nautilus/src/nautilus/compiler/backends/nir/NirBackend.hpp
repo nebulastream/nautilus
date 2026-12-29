@@ -13,6 +13,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -99,6 +100,13 @@ public:
 	/// Equal texts mean that one payload serves both. Empty if the backend makes no payloads here.
 	[[nodiscard]] virtual std::string payloadTarget(const engine::Options& options) const;
 
+	/// What the code of a payload takes from the native function at each of `addresses` besides its address, which the
+	/// payload imports: nothing (an empty text), something that has no name (`*`: a handler that expands calls of the
+	/// function, say), or something that the text identifies in every process, such as the bitcode that is inlined.
+	/// Two modules that differ only in native functions with equal texts other than `*` have the same payload.
+	[[nodiscard]] virtual std::vector<std::string> payloadDependence(const std::vector<void*>& addresses,
+	                                                                 const engine::Options& options) const;
+
 	/// Links `payload`, which was compiled from an equal module, into this process. Checks everything that 07 §2.2 asks
 	/// of the payload itself (versions, target, CPU features, sections, relocations, imports) before any of it can run.
 	/// Never throws for a payload that does not fit: it gives the reason, and the caller compiles the module.
@@ -143,5 +151,12 @@ inline std::shared_ptr<const nir::Module> legalizeExtensions(std::shared_ptr<con
 /// resolution of the symbol (mode 1), or the load bias of the ELF object with the build id plus the offset (mode 2).
 /// Throws for an entry that does not resolve.
 void* resolvePointer(const nir::Module& module, uint32_t pointerIndex, const HostEnvironment& host);
+
+/// What the stack slots of one function may take together, unless a backend can do less. The backends compute the
+/// layout of a frame in 32 bits: a larger frame would wrap around to a small one.
+inline constexpr uint64_t MAX_STACK_SLOT_BYTES = uint64_t {1} << 30;
+/// Throws NotImplementedException for `backend` if the stack slots `allocas` of a function take more than `limit`.
+void checkStackSlots(std::span<const nir::AllocaRecord> allocas, const char* backend,
+                     uint64_t limit = MAX_STACK_SLOT_BYTES);
 
 } // namespace nautilus::compiler::nirbackend

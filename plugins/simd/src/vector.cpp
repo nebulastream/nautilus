@@ -248,6 +248,14 @@ val<int32_t> val<vec<T>>::CompressStore(val<T*> dst, const val& mask) const {
 }
 
 template <typename T>
+val<int32_t> val<vec<T>>::CompressStorePadded(val<T*> dst, const val& mask) const {
+	NAUTILUS_IF_TRACING(return static_cast<val<int32_t>>(Access::template scalar<int64_t>(
+	    Access::recorder().compressStore(Access::ref(dst), mask.value_.state, value_.state, true))))
+	// the exact store is a padded one that writes no slack
+	return Access::call(NAUTILUS_FALLBACK(compressStore), dst, mask, *this);
+}
+
+template <typename T>
 val<vec<T>> val<vec<T>>::Shuffle(const val& a, const val& b, const int32_t* idx) {
 #ifdef ENABLE_TRACING
 	if (tracing::inTracer()) {

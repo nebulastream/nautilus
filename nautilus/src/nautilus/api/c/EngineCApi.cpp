@@ -306,7 +306,24 @@ NautilusStatus nautilus_callable_call(NautilusCallableRef callable, const Nautil
 }
 
 int32_t nautilus_executable_tier(NautilusExecutableRef executable) {
-	return executable != nullptr && CompiledModule(executable->state).tier() == nautilus::engine::Tier::tier0 ? 0 : 1;
+	using nautilus::engine::Tier;
+	if (executable == nullptr) {
+		return 1;
+	}
+	const CompiledModule module(executable->state);
+	if (module.tier() != Tier::tier0) {
+		return 1;
+	}
+	// Functions are promoted one by one, when they are hot (20-function-tiering.md). What this API calls are the
+	// adapters; the functions behind them are promoted with them and have no calls of their own to become hot by.
+	return guarded<int32_t>(0, [&] {
+		for (const auto* entry : executable->ordered) {
+			if (module.functionStatus(entry->function.adapter).tier == Tier::tier0) {
+				return 0;
+			}
+		}
+		return executable->ordered.empty() ? 0 : 1;
+	});
 }
 
 NautilusStatus nautilus_executable_promotion(NautilusExecutableRef executable, NautilusPromotionState* state,

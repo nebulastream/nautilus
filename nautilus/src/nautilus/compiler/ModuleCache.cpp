@@ -13,8 +13,9 @@ void shareCode(const std::shared_ptr<engine::details::ModuleState>& owner,
 	state->persistence = owner->persistence;
 	state->compileOptions = owner->compileOptions;
 	// the state is not published yet: no handle and no other thread knows it
-	state->executable = owner->executable;
-	state->tier.store(owner->tier.load(std::memory_order_relaxed), std::memory_order_relaxed);
+	state->setInitialExecutable(owner->executable, owner->tier.load(std::memory_order_relaxed));
+	// the functions are counted and promoted once for all modules that run this code (20-function-tiering.md §6)
+	state->functions = owner->functions;
 	state->cacheStatistics = std::move(statistics);
 
 	auto& sharers = owner->sharers;
@@ -26,19 +27,28 @@ void shareCode(const std::shared_ptr<engine::details::ModuleState>& owner,
 	sharers.push_back(state);
 	if (owner->installObservers.empty()) {
 		// called with the mutex of the owner held; the lock order is owner, then sharer, everywhere
-		owner->installObservers.push_back([](ModuleState& installed) {
-			std::vector<std::shared_ptr<compiler::Executable>> superseded;
-			for (const auto& weak : installed.sharers) {
-				if (const auto sharer = weak.lock()) {
-					const std::unique_lock<std::shared_mutex> sharerLock(sharer->mutex);
-					superseded.push_back(std::move(sharer->executable));
-					sharer->executable = installed.executable;
-					sharer->tier.store(installed.tier.load(std::memory_order_relaxed), std::memory_order_relaxed);
-					sharer->cacheStatistics.reset();
-					sharer->version.fetch_add(1, std::memory_order_release);
-				}
-			}
-		});
+		owner->installObservers.push_back(
+		    [seen = std::weak_ptr<compiler::Executable>(owner->executable)](ModuleState& installed) mutable {
+			    // The version of the owner also changes when one function got code of its own (20 §4.3). The
+			    // modules that share its function table then only have to resolve again: their executable, their
+			    // statistics and what a caller installed with `setExecutable` stay.
+			    const bool moduleInstalled = seen.lock() != installed.executable;
+			    seen = installed.executable;
+			    std::vector<std::shared_ptr<compiler::Executable>> superseded;
+			    for (const auto& weak : installed.sharers) {
+				    if (const auto sharer = weak.lock()) {
+					    const std::unique_lock<std::shared_mutex> sharerLock(sharer->mutex);
+					    if (moduleInstalled) {
+						    sharer->cacheStatistics.reset();
+						    superseded.push_back(sharer->installExecutable(
+						        installed.executable, installed.tier.load(std::memory_order_relaxed)));
+					    } else if (sharer->functions == installed.functions) {
+						    // a function of the shared table has new code: the handles resolve again
+						    sharer->version.fetch_add(1, std::memory_order_release);
+					    }
+				    }
+			    }
+		    });
 	}
 }
 

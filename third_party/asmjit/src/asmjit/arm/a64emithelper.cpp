@@ -358,17 +358,32 @@ ASMJIT_FAVOR_SIZE Error EmitHelper::emitProlog(const FuncFrame& frame) {
   }
 
   if (frame.hasStackAdjustment()) {
+    // [Nautilus] Touches every page of a large frame from the top down, which upstream has as a TODO, so that it cannot
+    // reach past the guard page below the stack. A call does not touch the stack here. So as in the ABI of
+    // '-fstack-clash-protection' no function leaves more than 1024 bytes above SP that it did not touch.
+    constexpr uint32_t kPageSize = 4096;
+    constexpr uint32_t kMaxUntouched = 1024;
+
     uint32_t adj = frame.stackAdjustment();
-    if (adj <= 0xFFFu) {
-      ASMJIT_PROPAGATE(emitter->sub(sp, sp, adj));
-    }
-    else if (adj <= 0xFFFFFFu)  {
-      // TODO: [ARM] Prolog - we must touch the pages otherwise it's undefined.
-      ASMJIT_PROPAGATE(emitter->sub(sp, sp, adj & 0x000FFFu));
-      ASMJIT_PROPAGATE(emitter->sub(sp, sp, adj & 0xFFF000u));
-    }
-    else {
+    if (adj > 0xFFFFFFu)
       return DebugUtils::errored(kErrorInvalidState);
+
+    if (adj >= kPageSize) {
+      // X16 (IP0) is neither an argument nor preserved by a callee.
+      Label probe = emitter->newLabel();
+      ASMJIT_PROPAGATE(emitter->mov(w16, adj / kPageSize));
+      ASMJIT_PROPAGATE(emitter->bind(probe));
+      ASMJIT_PROPAGATE(emitter->sub(sp, sp, kPageSize));
+      ASMJIT_PROPAGATE(emitter->str(xzr, ptr(sp)));
+      ASMJIT_PROPAGATE(emitter->subs(w16, w16, 1));
+      ASMJIT_PROPAGATE(emitter->b_ne(probe));
+      adj %= kPageSize;
+    }
+
+    if (adj) {
+      ASMJIT_PROPAGATE(emitter->sub(sp, sp, adj));
+      if (adj > kMaxUntouched)
+        ASMJIT_PROPAGATE(emitter->str(xzr, ptr(sp)));
     }
   }
 

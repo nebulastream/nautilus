@@ -7,6 +7,7 @@
 #include "nautilus/Symbols.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/data.hpp"
+#include "nautilus/nautilus_function.hpp"
 #include "nautilus/nir/Artifact.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_memcpy.hpp"
@@ -16,8 +17,8 @@
 #include <functional>
 #include <stdexcept>
 
-// payloads are ELF x86-64 only
-#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && defined(__x86_64__)
+// payloads are ELF only
+#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 #include "nautilus/compiler/backends/mlir/PayloadObject.hpp"
 
 namespace nautilus::engine {
@@ -58,6 +59,13 @@ val<int64_t> throwsPastGuard(val<int64_t> x) {
 	val<Guard> guard;
 	guard.set(&Guard::value, x);
 	return invoke(artifactThrow, x) + guard.get(&Guard::value);
+}
+
+auto guardedCallee = NautilusFunction {"guardedCallee", throwsPastGuard};
+
+/// Nothing to clean up here, so the call is a plain call that the MLIR inliner replaces by the callee.
+val<int64_t> callsGuardedCallee(val<int64_t> x) {
+	return guardedCallee(x);
 }
 
 val<int64_t> divides(val<int64_t> a, val<int64_t> b) {
@@ -153,6 +161,27 @@ TEST_CASE("Artifacts: the payload is linked instead of compiled", "[artifact][pa
 	}
 }
 
+// The MLIR inliner moves the landing pad of `guardedCallee` into `callsGuardedCallee`, which has none of its own, and
+// erases the callee, the only function that named the personality routine. The caller must then get the personality
+// of a payload (`nautilus_rt_personality`), not `__gxx_personality_v0`, which a persistable module does not declare:
+// translating a reference to it crashed `saveArtifact`.
+TEST_CASE("Artifacts: a landing pad that only inlining brings into a function", "[artifact][payload]") {
+	NautilusEngine engine(optionsFor("tbc"));
+	auto module = engine.createModule();
+	module.registerFunction("outer", callsGuardedCallee);
+	const auto saved = saveArtifact(module.compile());
+	INFO(saved.ineligibleReason);
+	REQUIRE(saved.hasPayload());
+	NautilusEngine receiver(optionsFor("mlir"));
+	auto loaded = loadModule(receiver, saved.bytes);
+	CHECK(statistic(loaded, "artifact.payload") == "1");
+	auto outer = loaded.getFunction<int64_t(int64_t)>("outer");
+	CHECK(outer(4) == 8);
+	CHECK_THROWS_AS(outer(-1), std::runtime_error);
+	CHECK(liveGuards == 0); // the destructor ran in the inlined landing pad
+}
+
+#if defined(__x86_64__)
 TEST_CASE("Artifacts: a payload is placed like compiled code", "[artifact][payload]") {
 	const auto callee = reinterpret_cast<uint64_t>(&artifactTriple);
 	if (callee < (uint64_t {1} << 32)) {
@@ -171,6 +200,7 @@ TEST_CASE("Artifacts: a payload is placed like compiled code", "[artifact][paylo
 	const auto code = reinterpret_cast<uint64_t>(executable.getInvocableFunctionPtr("loop"));
 	CHECK((code < callee ? callee - code : code - callee) < (uint64_t {1} << 31));
 }
+#endif
 
 TEST_CASE("Artifacts: other backends compile the image", "[artifact][payload]") {
 	const auto bytes = sampleArtifact();
@@ -206,7 +236,7 @@ TEST_CASE("Artifacts: a payload that does not fit is rejected and the image comp
 	     [](nir::Artifact& a) { a.descriptor.erase(static_cast<uint16_t>(nir::DescriptorKey::StructuralHash)); }},
 	    {"another backend", "backend", [&](nir::Artifact& a) { first(a).backend = "other"; }},
 	    {"another LLVM", "llvmVersion", [&](nir::Artifact& a) { first(a).llvmVersion = "21.0.0"; }},
-	    {"another target", "target", [&](nir::Artifact& a) { first(a).triple = "aarch64-unknown-linux-gnu"; }},
+	    {"another target", "target", [&](nir::Artifact& a) { first(a).triple = "riscv64-unknown-linux-gnu"; }},
 	    {"another data layout", "target", [&](nir::Artifact& a) { first(a).dataLayout = "E"; }},
 	    {"another cpu", "cpu", [&](nir::Artifact& a) { first(a).cpu = "i486"; }},
 	    {"a feature the host lacks", "cpuFeature", [&](nir::Artifact& a) { first(a).features += ",+no-such-feature"; }},
@@ -341,6 +371,28 @@ TEST_CASE("Artifacts: an unknown CPU name fails", "[artifact][payload]") {
 	auto module = compileSample(generic);
 	checkSample(module);
 }
+
+#if defined(__aarch64__)
+// Linux does not report every extension of a CPU (07 §2.1): what the code uses beyond the baseline is listed in the
+// payload whether the host detection knows its name or not, so that a CPU without it rejects the payload.
+TEST_CASE("Artifacts: the payload lists every extension of its CPU", "[artifact][payload]") {
+	const auto featuresFor = [](const std::string& cpu) {
+		return "," + inspectModule(sampleArtifact(cpu)).payloads.at(0).features + ",";
+	};
+	const auto neoverse = featuresFor("neoverse-v2");
+	CAPTURE(neoverse);
+	for (const auto* feature : {"neon", "lse", "sve2", "rcpc", "fp16fml", "v8.2a"}) {
+		CAPTURE(feature);
+		CHECK(neoverse.find("+" + std::string(feature) + ",") != std::string::npos);
+	}
+	CHECK(neoverse.find("fuse") == std::string::npos); // tuning, which every CPU can run
+	const auto generic = featuresFor("generic");
+	CAPTURE(generic);
+	CHECK(generic.find("+neon,") != std::string::npos);
+	CHECK(generic.find("lse") == std::string::npos);
+	CHECK(generic.find("fuse") == std::string::npos);
+}
+#endif
 
 TEST_CASE("Artifacts: any bytes in place of the object are read safely", "[artifact][payload]") {
 	const auto object = nir::readArtifact(sampleArtifact()).artifact->payloads.at(0).object;

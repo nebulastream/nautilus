@@ -12,44 +12,60 @@
 namespace nautilus::tracing {
 
 namespace detail {
-void allocateValRefSlow(ValueRef ref) {
-	if (activeTracer != nullptr) {
+namespace {
+/// Out of line and called last, so that the common case of `acquireValRef` saves no registers.
+__attribute__((noinline)) void acquireSlow(ValueRef ref) noexcept {
+	if (auto* alive = aliveFast) {
+		alive->increment(ref);
+	} else if (activeTracer != nullptr && !pausedFast) {
 		activeTracer->allocateValRef(ref);
 	}
 }
-void freeValRefSlow(ValueRef ref) {
-	if (activeTracer != nullptr) {
-		activeTracer->freeValRef(ref);
+} // namespace
+
+void acquireValRef(ValueRef ref) noexcept {
+	if (auto* alive = aliveFast; alive == nullptr || !alive->tryIncrement(ref)) [[unlikely]] {
+		acquireSlow(ref);
 	}
+}
+
+void releaseValRef(ValueRef ref) noexcept {
+	if (auto* alive = aliveFast) {
+		if (alive->tryDecrement(ref)) {
+			return;
+		}
+	}
+	if (activeTracer != nullptr && !pausedFast) {
+		activeTracer->freeValRef(ref); // a value of an enclosing region
+	}
+}
+
+void recordAssignment(TypedValueRef target, TypedValueRef source, Type resultType) {
+	activeTracer->traceAssignment(target, source, resultType);
+}
+TypedValueRef recordCopy(TypedValueRef ref) {
+	return activeTracer->traceCopy(ref);
+}
+namespace {
+CountedRef counted(ValueRef ref) {
+	if (ref != 0) {
+		acquireValRef(ref);
+	}
+	return {ref};
+}
+} // namespace
+CountedRef recordHeldCopy(TypedValueRef ref) {
+	return counted(activeTracer->traceCopy(ref).ref);
+}
+CountedRef recordHeldConstant(Type type, const ConstantLiteral& value) {
+	return counted(activeTracer->traceConstant(type, value).ref);
+}
+CountedRef recordShortCircuit(TypedValueRef left) {
+	return counted(activeTracer->traceShortCircuit(left).ref);
 }
 } // namespace detail
 
-// `engine.foldStaticConstants` of the function being traced on this thread.
-static thread_local bool foldStaticConstants = true;
-
-bool foldsStaticConstants() {
-	return foldStaticConstants;
-}
-
-void setFoldStaticConstants(bool fold) {
-	foldStaticConstants = fold;
-}
-
-// --- Guarded wrappers: may be called from val<T> constructors/destructors
-//     that run outside a tracing context (e.g. copies, assignments, ref-counting).
-
-void traceAssignment(const TypedValueRef& target, const TypedValueRef& source, Type resultType) {
-	if (detail::activeTracer) {
-		detail::activeTracer->traceAssignment(target, source, resultType);
-	}
-}
-
-TypedValueRef traceCopy(const TypedValueRef& ref) {
-	if (detail::activeTracer) {
-		return detail::activeTracer->traceCopy(ref);
-	}
-	return {};
-}
+// --- Guarded wrappers: may be called where no tracer is active.
 
 TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
                           std::span<const uint32_t> immediates, uint8_t flags) {
@@ -108,7 +124,7 @@ void popStaticVal() {
 // --- Unguarded wrappers: only called from within SHOULD_TRACE() blocks,
 //     where detail::activeTracer is guaranteed non-null.
 
-void traceReturnOperation(Type type, const TypedValueRef& ref) {
+void traceReturnOperation(Type type, TypedValueRef ref) {
 	detail::activeTracer->traceReturnOperation(type, ref);
 }
 
@@ -120,20 +136,27 @@ TypedValueRef& traceConstant(Type type, const ConstantLiteral& value) {
 	return detail::activeTracer->traceConstant(type, value);
 }
 
-bool traceBool(const TypedValueRef& value, double probability) {
+TypedValueRef constantOperand(Type type, uint64_t bits) {
+	return detail::activeTracer->constantOperand(type, bits);
+}
+
+bool traceBool(TypedValueRef value, double probability) {
 	return detail::activeTracer->traceBool(value, probability);
 }
 
-TypedValueRef& traceBinaryOp(Op op, Type resultType, const TypedValueRef& left, const TypedValueRef& right) {
+TypedValueRef& traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right, double probability) {
+	return detail::activeTracer->traceShortCircuitEnd(op, marker, right, probability);
+}
+
+TypedValueRef& traceBinaryOp(Op op, Type resultType, TypedValueRef left, TypedValueRef right) {
 	return detail::activeTracer->traceBinaryOp(op, resultType, left, right);
 }
 
-TypedValueRef& traceUnaryOp(Op op, Type resultType, const TypedValueRef& input) {
+TypedValueRef& traceUnaryOp(Op op, Type resultType, TypedValueRef input) {
 	return detail::activeTracer->traceUnaryOp(op, resultType, input);
 }
 
-TypedValueRef& traceTernaryOp(Op op, Type resultType, const TypedValueRef& first, const TypedValueRef& second,
-                              const TypedValueRef& third) {
+TypedValueRef& traceTernaryOp(Op op, Type resultType, TypedValueRef first, TypedValueRef second, TypedValueRef third) {
 	return detail::activeTracer->traceTernaryOp(op, resultType, first, second, third);
 }
 
@@ -178,22 +201,23 @@ TypedValueRef& traceIndirectCallWithExceptionHandling(const TypedValueRef& fnPtr
 	                                                                    captureFunc);
 }
 
-TypedValueRef& traceNautilusCall(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper,
+TypedValueRef& traceNautilusCall(const NautilusFunctionDefinition* definition, const std::function<void()>& fwrapper,
                                  Type resultType, const std::vector<tracing::TypedValueRef>& arguments,
                                  FunctionAttributes fnAttrs) {
 	return detail::activeTracer->traceNautilusCall(definition, fwrapper, resultType, arguments, fnAttrs);
 }
 
 TypedValueRef& traceNautilusCallWithExceptionHandling(const NautilusFunctionDefinition* definition,
-                                                      std::function<void()> fwrapper, Type resultType,
+                                                      const std::function<void()>& fwrapper, Type resultType,
                                                       const std::vector<tracing::TypedValueRef>& arguments,
                                                       FunctionAttributes fnAttrs) {
 	return detail::activeTracer->traceNautilusCallWithExceptionHandling(definition, fwrapper, resultType, arguments,
 	                                                                    fnAttrs);
 }
 
-TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper) {
-	return detail::activeTracer->traceNautilusFunctionPtr(definition, std::move(fwrapper));
+TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
+                                        const std::function<void()>& fwrapper) {
+	return detail::activeTracer->traceNautilusFunctionPtr(definition, fwrapper);
 }
 
 TypedValueRef& traceAlloca(size_t size, size_t align) {

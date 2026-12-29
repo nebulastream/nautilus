@@ -213,6 +213,24 @@ jobs:
         shell: bash
         run: |
           tools/ci/run-tests.sh build/plugins/profiling/test
+      - name: test specialization plugin
+        if: ${{ !matrix.targets }}
+        shell: bash
+        run: |
+          tools/ci/run-tests.sh build/plugins/specialization/test
+      # Linux only: the tests name the native functions of their modules by the build id of the ELF object
+      # (engine.pointers.buildId). macOS has none, so no module of theirs is stored there, and 9 of the 31 fail.
+      # The cache on disk on macOS is out of scope for 0.4 (docs/cache-plugin.md).
+      - name: test cache plugin
+        if: ${{ !matrix.targets && runner.os == 'Linux' && contains(matrix.flags, 'ENABLE_CACHE_PLUGIN=ON') }}
+        shell: bash
+        run: |
+          tools/ci/run-tests.sh build/plugins/cache/test
+      - name: check plugin sources and option defaults
+        if: ${{ !matrix.targets }}
+        shell: bash
+        run: |
+          ctest --test-dir build -R '^(plugins-no-signed-types|option-defaults)$' --no-tests=error --output-on-failure
       - name: test inlining plugin
         if: ${{ !matrix.targets && (startsWith(matrix.cc, 'clang-19') || startsWith(matrix.cc, 'clang-20') || startsWith(matrix.cc, 'clang-21')) }}
         shell: bash
@@ -274,6 +292,39 @@ jobs:
       - name: Check formatting
         shell: bash
         run: ./format.sh
+  # .clang-tidy on the lines the pull request changes; what is there does not have to be clean first
+  clang-tidy:
+    runs-on: ubuntu-24.04
+    if: ${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == '0.4') }}
+    name: clang-tidy on changed lines (clang-21)
+    env:
+      CC: clang-21
+      CXX: clang++-21
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Force apt to use IPv4
+        run: echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
+      - name: get cmake
+        uses: lukka/get-cmake@latest
+      - name: Install clang + LLVM
+        uses: ./.github/actions/install-llvm
+        with:
+          llvm-version: 21
+          extra-packages: clang-tidy-21
+      # only the compile commands are needed; without the MLIR backend there is nothing to download
+      - name: cmake
+        shell: bash
+        run: |
+          cmake -DCMAKE_BUILD_TYPE=Release -DENABLE_MLIR_BACKEND=OFF -DENABLE_CACHE_PLUGIN=ON -G Ninja -S . -B build
+      - name: clang-tidy
+        shell: bash
+        env:
+          CLANG_TIDY: clang-tidy-21
+        run: |
+          tools/ci/clang-tidy-changed.sh build "origin/${{ github.base_ref }}"
   example-demos:
     runs-on: ubuntu-24.04
     if: ${{ github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == '0.4') && (github.base_ref == 'main' || github.base_ref == 'nautilus-0.4' || contains(github.event.pull_request.labels.*.name, '0.4'))) }}

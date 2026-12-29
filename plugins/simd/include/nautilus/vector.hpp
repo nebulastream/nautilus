@@ -26,8 +26,12 @@ void SetSimdWidth(size_t widthInBytes);
 void ResetSimdWidth();
 
 /// Fixed-size aligned SIMD storage: the lanes of a vector in memory.
+///
+/// A `val<vec<T>>` has room for the widest vector, and the fallbacks access its first lanes as a vector_data of fewer.
+/// These are different types, so without may_alias the compiler could assume that such a store does not change the val:
+/// GCC dropped that of Set().
 template <typename T, size_t N>
-struct alignas(sizeof(T) * N) vector_data {
+struct [[gnu::may_alias]] alignas(sizeof(T) * N) vector_data {
 	static_assert(std::is_arithmetic_v<T>, "T must be an arithmetic type");
 	static_assert((N & (N - 1)) == 0, "N must be a power of 2");
 	static_assert(N >= 2, "N must be at least 2");
@@ -143,6 +147,12 @@ public:
 	/// non-zero — pass a mask produced by a comparison (operator<, ==, ...).
 	/// This is the core primitive for stream compaction / filtering.
 	val<int32_t> CompressStore(val<T*> dst, const val& mask) const;
+
+	/// Padded compress-store: as CompressStore, but it may write all Lanes() elements at dst; the ones past the
+	/// returned count are unspecified, so dst must have room for Lanes() elements. Stream compaction into a buffer
+	/// with that much slack (selecting row ids in place, where the write position never passes the read position)
+	/// can use it where a masked store is slow or missing: the packed lanes are stored as one vector.
+	val<int32_t> CompressStorePadded(val<T*> dst, const val& mask) const;
 
 	/// Two-source shuffle: lane i of the result is lane idx[i] of the concatenation (a, b), i.e.
 	/// a[idx[i]] for idx[i] < Lanes(), else b[idx[i] - Lanes()]. `idx` is a host table of at least

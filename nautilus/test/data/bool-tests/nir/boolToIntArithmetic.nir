@@ -6,8 +6,7 @@ func export pressa @execute : (i32 sext, i32 sext) -> i32 sext {
   %3 = var 1:i32
   %4 = var 0:i32
   %5 = select %2, %3, %4
-  %6 = var 10:i32
-  %7 = mul %5, %6
-  %8 = add %7, %1
-  [9] ret %8
+  %6 = mul %5, 10:i32
+  %7 = add %6, %1
+  [8] ret %7
 }

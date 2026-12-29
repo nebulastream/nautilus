@@ -29,9 +29,8 @@ static NautilusIrValue offset(NautilusIrBuilderRef b, NautilusIrValue base, Naut
 
 static NautilusIrBuilderRef add_magnitude(NautilusIrModuleRef module) {
 	const NautilusType params[] = {NAUTILUS_TYPE_I64};
-	NautilusIrBuilderRef b =
-	    nautilus_ir_add_function(module, nautilus_string_ref("magnitude"), NAUTILUS_TYPE_I64, params, 1,
-	                             NAUTILUS_LINKAGE_INTERNAL, NAUTILUS_IR_ATTR_NO_UNWIND);
+	NautilusIrBuilderRef b = nautilus_ir_add_function(module, nautilus_string_ref("magnitude"), NAUTILUS_TYPE_I64,
+	                                                  params, 1, NAUTILUS_LINKAGE_INTERNAL, NAUTILUS_IR_ATTR_NO_UNWIND);
 	const NautilusIrBlock negative = nautilus_ir_append_block(b, NULL, 0);
 	const NautilusIrBlock done = nautilus_ir_append_block(b, params, 1);
 	const NautilusIrValue a = param(b, 0), zero = i64(b, 0);
@@ -89,11 +88,11 @@ static const int64_t weights[] = {3, -1, 4, 1};
 
 static void build_weighted(NautilusIrModuleRef module) {
 	NautilusIrBuilderRef b = binary_function(module, "weighted", NAUTILUS_LINKAGE_EXPORTED);
-	const NautilusIrBlock outer = nautilus_ir_append_block(b, pair, 2);  /* i, sum */
-	const NautilusIrBlock end = nautilus_ir_append_block(b, NULL, 0);    /* of the outer loop */
-	const NautilusIrBlock enter = nautilus_ir_append_block(b, NULL, 0);  /* the inner one */
+	const NautilusIrBlock outer = nautilus_ir_append_block(b, pair, 2);   /* i, sum */
+	const NautilusIrBlock end = nautilus_ir_append_block(b, NULL, 0);     /* of the outer loop */
+	const NautilusIrBlock enter = nautilus_ir_append_block(b, NULL, 0);   /* the inner one */
 	const NautilusIrBlock inner = nautilus_ir_append_block(b, triple, 2); /* j, sum */
-	const NautilusIrBlock next = nautilus_ir_append_block(b, triple, 1); /* sum */
+	const NautilusIrBlock next = nautilus_ir_append_block(b, triple, 1);  /* sum */
 	const NautilusIrBlock body = nautilus_ir_append_block(b, NULL, 0);
 	const NautilusIrBlock add = nautilus_ir_append_block(b, NULL, 0);
 	const NautilusIrValue zero = i64(b, 0), four = i64(b, 4);
@@ -157,7 +156,8 @@ static void build_convert(NautilusIrModuleRef module) {
 	const NautilusIrValue shift[] = {a, i64(b, 60)};
 	const NautilusIrValue high = nautilus_ir_build_op(b, NAUTILUS_IR_OP_SHR, NAUTILUS_IR_FLAG_UNSIGNED, shift, 2);
 	const NautilusIrValue select[] = {nautilus_ir_build_compare(b, NAUTILUS_IR_CMP_GE, wide, rounded), high, rounded};
-	nautilus_ir_build_ret(b, op(b, NAUTILUS_IR_OP_ADD, wide, nautilus_ir_build_op(b, NAUTILUS_IR_OP_SELECT, 0, select, 3)));
+	nautilus_ir_build_ret(
+	    b, op(b, NAUTILUS_IR_OP_ADD, wide, nautilus_ir_build_op(b, NAUTILUS_IR_OP_SELECT, 0, select, 3)));
 }
 static int64_t reference_convert(int64_t a, int64_t b) {
 	const int64_t wide = (uint8_t) a, rounded = (int64_t) ((double) b * 0.5);

@@ -16,75 +16,65 @@ func export pressa @execute : (i32 sext) -> i64 {
   %7 = var 1:i8
   [8] store %6, %7
   %9 = var 10:i32
-  %10 = var 4:i64
-  %11 = add %6, %10
-  [12] store %11, %9
-  %13 = var 100:i64
-  %14 = var 8:i64
-  %15 = add %6, %14
-  [16] store %15, %13
-  %17 = var 8:i64
-  %18 = add %6, %17
-  %19 = load %18 : i64
-  %20 = add %1, %19
-  [21] assign %1, %20
-  %22 = var 1:i32
-  %23 = add %2, %22
-  [24] assign %2, %23
-  [25] br ^b1
+  %10 = add %6, 4:i64
+  [11] store %10, %9
+  %12 = var 100:i64
+  %13 = add %6, 8:i64
+  [14] store %13, %12
+  %15 = add %6, 8:i64
+  %16 = load %15 : i64
+  %17 = add %1, %16
+  [18] assign %1, %17
+  %19 = add %2, 1:i32
+  [20] assign %2, %19
+  [21] br ^b1
 ^b3:
-  %26 = var 0:i32
-  [27] br ^b4
+  %22 = var 0:i32
+  [23] br ^b4
 ^b4:
-  %28 = cmp.lt.s %26, %0
-  [29] condbr %28, ^b5, ^b6 prob 2147483647
+  %24 = cmp.lt.s %22, %0
+  [25] condbr %24, ^b5, ^b6 prob 2147483647
 ^b5:
-  %30 = alloca 1
-  %31 = var 200:i64
-  [32] store %30, %31
-  %33 = var 2:i8
-  %34 = var 8:i64
-  %35 = add %30, %34
-  [36] store %35, %33
-  %37 = var 20:i16
-  %38 = var 10:i64
-  %39 = add %30, %38
-  [40] store %39, %37
-  %41 = var %30
-  %42 = load %41 : i64
-  %43 = add %1, %42
-  [44] assign %1, %43
-  %45 = var 1:i32
-  %46 = add %26, %45
-  [47] assign %26, %46
-  [48] br ^b4
+  %26 = alloca 1
+  %27 = var 200:i64
+  [28] store %26, %27
+  %29 = var 2:i8
+  %30 = add %26, 8:i64
+  [31] store %30, %29
+  %32 = var 20:i16
+  %33 = add %26, 10:i64
+  [34] store %33, %32
+  %35 = var %26
+  %36 = load %35 : i64
+  %37 = add %1, %36
+  [38] assign %1, %37
+  %39 = add %22, 1:i32
+  [40] assign %22, %39
+  [41] br ^b4
 ^b6:
-  %49 = var 0:i32
-  [50] br ^b7
+  %42 = var 0:i32
+  [43] br ^b7
 ^b7:
-  %51 = cmp.lt.s %49, %0
-  [52] condbr %51, ^b8, ^b9 prob 2147483647
+  %44 = cmp.lt.s %42, %0
+  [45] condbr %44, ^b8, ^b9 prob 2147483647
 ^b8:
-  %53 = alloca 2
-  %54 = var 30:i32
-  [55] store %53, %54
-  %56 = var 3:i32
-  %57 = var 4:i64
-  %58 = add %53, %57
-  [59] store %58, %56
-  %60 = var %53
-  %61 = var 4:i64
-  %62 = add %53, %61
-  %63 = load %60 : i32
-  %64 = load %62 : i32
-  %65 = add %63, %64
-  %66 = cast.sext %65 : i64
-  %67 = add %1, %66
-  [68] assign %1, %67
-  %69 = var 1:i32
-  %70 = add %49, %69
-  [71] assign %49, %70
-  [72] br ^b7
+  %46 = alloca 2
+  %47 = var 30:i32
+  [48] store %46, %47
+  %49 = var 3:i32
+  %50 = add %46, 4:i64
+  [51] store %50, %49
+  %52 = var %46
+  %53 = add %46, 4:i64
+  %54 = load %52 : i32
+  %55 = load %53 : i32
+  %56 = add %54, %55
+  %57 = cast.sext %56 : i64
+  %58 = add %1, %57
+  [59] assign %1, %58
+  %60 = add %42, 1:i32
+  [61] assign %42, %60
+  [62] br ^b7
 ^b9:
-  [73] ret %1
+  [63] ret %1
 }

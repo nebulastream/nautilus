@@ -1,11 +1,21 @@
-nautilus_add_test(nautilus-cache-tests C_API BUILD_ID LIBRARIES nautilus-cache
+nautilus_add_test(nautilus-cache-tests C_API LIBRARIES nautilus-cache
         INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../src
         SOURCES CacheTest.cpp StorageTest.cpp WriterTest.cpp)
+
+# native code is stored on Linux only: elsewhere the binary would have no test, which ctest reports as a failure
+if (TARGET nautilus-inlining AND ENABLE_MLIR_BACKEND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # plugins that make the code depend on a native function itself; a binary of its own for the same reason as below
+    nautilus_add_test(nautilus-cache-plugin-tests INLINE LIBRARIES nautilus-cache nautilus-inlining
+            SOURCES PluginCacheTest.cpp)
+    # the test registers a handler of the MLIR backend, which is written against MLIR
+    find_package(MLIR REQUIRED CONFIG)
+    target_include_directories(nautilus-cache-plugin-tests SYSTEM PRIVATE ${MLIR_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
+endif ()
 
 if (TARGET nautilus-gpu)
     # static initializers register the operations and the pass of a plugin: only this file may link the GPU plugin, so
     # that the other tests run without it
-    nautilus_add_test(nautilus-cache-gpu-tests BUILD_ID LIBRARIES nautilus-cache nautilus-gpu
+    nautilus_add_test(nautilus-cache-gpu-tests LIBRARIES nautilus-cache nautilus-gpu
             SOURCES GpuCacheTest.cpp)
 endif ()
 

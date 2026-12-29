@@ -23,18 +23,23 @@ Rules that matter most when writing traced code: use `val<T>` for run-time value
 - [Constant data](docs/constant-data.md)
 - [Exceptions](docs/exception_handling.md)
 - [Diagnostics](docs/diagnostics.md): the `NAUT-T` codes and what to do
+- [Tracing](docs/tracing.md): how a function becomes a trace
 
 ## Running it
 
 - [Engine](docs/engine.md): backends, tiers, modules, saving and loading, runtime bindings
 - [Cache plugin](docs/cache-plugin.md): reuse between compiles and processes
 - [C API](docs/c-api.md)
+- [Rust API](docs/rust-api.md)
+- [Graphs of the IR](docs/graphs.md): `dump.graph`
 - [Profiling](docs/profiling.md)
 
 ## Plugins
 
 - [Standard library](docs/std-plugin.md)
 - [SIMD](docs/simd.md)
+- [Loop vectorization](docs/vectorization.md): `simd.vectorize`
+- [Specialization](docs/specialization.md): profiles and assumptions
 - [Builtins](docs/builtin.md): 128-bit integers, overflow checks, prefetch
 - [GPU](docs/gpu.md)
 

@@ -337,6 +337,9 @@ TEST_CASE("C API: NULL handles are rejected", "[c-api]") {
 	CHECK(nautilus_function_finish(nullptr) == NAUTILUS_ERROR_INVALID_ARGUMENT);
 	CHECK(nautilus_module_print(nullptr, nullptr) == NAUTILUS_ERROR_INVALID_ARGUMENT);
 	CHECK(nautilus_options_set_bool(nullptr, str("debug"), true) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	CHECK(nautilus_options_set_int(nullptr, str("ir.maxPipelineIterations"), 1) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	CHECK(nautilus_options_set_double(nullptr, str("custom.ratio"), 0.5) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	CHECK(nautilus_options_set_string(nullptr, str("engine.backend"), str("tbc")) == NAUTILUS_ERROR_INVALID_ARGUMENT);
 	nautilus_module_dispose(nullptr);
 	nautilus_options_dispose(nullptr);
 	nautilus_engine_dispose(nullptr);

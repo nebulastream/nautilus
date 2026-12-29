@@ -18,8 +18,18 @@
   This is `1 + (c ? x : y)` with a native `?:` between two `val`s: use `select`, or copy into a `val` first.
 - Promotions to tier 1 run on a few threads of the engine instead of one per module, and can be started by hand
   (`engine.tiered.promotion=manual`, `CompiledModule::promote()`).
+- A function is promoted to tier 1 alone, once it was called 32 times through its handles, instead of its whole module
+  right after `compile()` (`engine.tiered.promotion=hot`, the new default; `engine.tiered.hotThreshold`). A module whose
+  functions are not called stays on tier 0, and `waitForPromotion()` right after `compile()` has nothing to wait for.
+  `engine.tiered.promotion=eager` or `promote()` promote the module as before.
 - An installed Nautilus with the `mlir` backend looks for MLIR and warns if it is missing.
 - `engine.compilation=false` works in the documented spelling, not only as `engine.Compilation`.
+- Compiled code touches every page of a large stack frame, so that one that does not fit ends at the guard page of the
+  stack and not in other memory. Stack objects of more than 1 GiB in one function are refused (`asmjit` on AArch64: 16 MiB).
+
+- A `val<T>` is smaller, 8 bytes for a `val<int32_t>` and 16 for a pointer (24 before), and has no virtual functions:
+  `val_base` is gone. `nautilus/any_val.hpp` has `val_view` and `any_val` for vals of several types behind one, with `isa`,
+  `cast` and `dyn_cast` ([migration](docs/migration-0.3-to-0.4.md#vals-behind-val_base)).
 
 ### Added
 
@@ -29,11 +39,15 @@
   `bool` and enum values, `select` of two types or with literals, comparisons and differences with raw pointers, and
   conversions of the arguments of `invoke`, `NautilusFunction` and `val<R(*)(Args...)>`.
 - A new intermediate representation, NIR, and a compiler pipeline on it. Tracing, conversion and all backends use it.
+- Specialized variants: a hot function is also compiled for the integer arguments that steered it, and a handle runs
+  that code after it checked the arguments (`engine.tiered.specialize`, `engine.tiered.maxVariants`,
+  `CompiledModule::functionStatus`, `promote(name)`). With the specialization plugin, also for the sign of an argument.
 - Explicit control flow: `If`, `While`, `For` (`nautilus/control_flow.hpp`).
 - Named modules that import functions of other modules, and inlining across modules.
 - Saving, inspecting and loading compiled modules (`nautilus/ModuleImage.hpp`), portable pointers and runtime bindings.
-- Artifacts with native code (`saveArtifact`), on Linux x86-64.
-- The cache plugin (`ENABLE_CACHE_PLUGIN`): compiled modules are reused in memory and between processes.
+- Artifacts with native code (`saveArtifact`), on Linux x86-64 and AArch64.
+- The cache plugin (`ENABLE_CACHE_PLUGIN`): compiled modules are reused in memory and between processes. With
+  `engine.cache.relink` modules that differ only in addresses share native code without a cache directory.
 - Declared effects of callees (`invoke<no_throw, pure, …>`), and `engine.checkDeclarations` to test them.
 - Constant data objects (`constData`).
 - Tracing diagnostics with stable codes (`engine.diagnostics`), and `CompiledModule::explain()`.

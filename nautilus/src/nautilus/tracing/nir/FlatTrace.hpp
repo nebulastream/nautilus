@@ -47,10 +47,20 @@ public:
 			}
 			slot = (slot + 1) & mask_;
 		}
+		freeKey_ = key;
+		freeSlot_ = slot;
 		return nir::NONE;
 	}
 	/// @p key must have a tag.
 	void set(const Snapshot& key, uint32_t op);
+	/// Whether `find` did not have @p key last and its free slot can take it: then `setFree` puts it there.
+	[[nodiscard]] bool isFree(const Snapshot& key) const {
+		return freeKey_ == key && size_ < limit_ && table_[freeSlot_].epoch != epoch_;
+	}
+	void setFree(const Snapshot& key, uint32_t op) {
+		table_[freeSlot_] = {key, op, epoch_};
+		++size_;
+	}
 	/// Removes @p key (backward-shift deletion, which keeps the probe sequences of linear probing intact).
 	void erase(const Snapshot& key);
 	/// Empties the map in constant time (the entries of an earlier epoch count as free); a table that grew beyond
@@ -68,16 +78,20 @@ private:
 		uint32_t epoch; // a slot is in use if this is the map's current epoch
 	};
 	static size_t hashOf(const Snapshot& key) {
-		// the tag is a node of the trie (an aligned address), the static hash is already mixed
-		const uint64_t h = (reinterpret_cast<uintptr_t>(key.getTag()) >> 4) * 0x9E3779B97F4A7C15ull ^
-		                   key.getStaticValueHash() * 0xC2B2AE3D27D4EB4Full;
-		return static_cast<size_t>(h ^ (h >> 29));
+		const uint64_t h = key.getHash(); // mixed, best in its upper half
+		return static_cast<size_t>(h ^ (h >> 32));
 	}
+	void setSlow(const Snapshot& key, uint32_t op);
 	void grow();
+	/// The key `find` did not have last and the free slot its probe ended at, where `set` puts it: an operation is
+	/// looked up right before it is recorded.
+	mutable Snapshot freeKey_;
+	mutable size_t freeSlot_ = 0;
 	/// Zero-filled, which is a free slot (epoch 0): obtained from `calloc`, so that a table no function fills costs a
 	/// page map instead of a constructor per entry.
 	Entry* table_ = nullptr;
 	size_t capacity_ = 0, mask_ = 0, size_ = 0;
+	size_t limit_ = 0; // of the size: at most 5/8 full
 	uint32_t epoch_ = 1;
 };
 
@@ -87,6 +101,9 @@ enum RecordFlags : uint8_t {
 	RecGroup = 1,
 	/// A `br` that the cursor passes through: the ones a merge or a region boundary adds.
 	RecJump = 2,
+	/// A `var` or `assign` that a merge adds for a constant that differs between the paths (`OperandConstants`). It is
+	/// of no traced operation, so the cursor steps over it.
+	RecConstant = 4,
 };
 
 /// What a replay needs to know about a record without decoding it.
@@ -101,11 +118,20 @@ struct RecordMeta {
 	uint32_t operands = 0;
 };
 
+/// The operands of a binary operation that are constants, `NONE` for one that is a value. A constant has no record that
+/// a path could write its own value to, so the merge has to know them.
+struct OperandConstants {
+	nir::Ref a = nir::NONE, b = nir::NONE;
+};
+
 struct FlatBlock {
 	/// Record ids in execution order; strictly increasing, which is what lets a split find a position by search.
 	RecordList ops;
 	RecordList preds;
 	FlatRegion region = NO_FLAT_REGION;
+	/// For the entry block of a region or construct that was recorded to its end: the block after it. A replay finds
+	/// the scope it re-enters by the block its recorded path enters, and goes on at its exit.
+	uint32_t scopeExit = nir::NONE;
 	bool merge = false;
 };
 
@@ -123,8 +149,8 @@ public:
 
 	// ---- the records ----------------------------------------------------------------------------------------
 
-	std::vector<nir::Inst> recs;
-	std::vector<RecordMeta> meta;
+	RecordTable<nir::Inst> recs;
+	RecordTable<RecordMeta> meta;
 	/// Where the current region changed: the id of the first record made in it, and the region. The regions of the
 	/// records follow from it (`regionOfRecord`), which costs nothing per record; a block can hold the code of several
 	/// regions after a seam collapses, so the region of a block alone cannot name the region of its instructions (D14).
@@ -150,11 +176,23 @@ public:
 	/// Declares the records from `first` on one traced operation that handed `result` to the `val`, and registers
 	/// its snapshot. `snapshot` is null for an operation without one (the jumps a merge adds).
 	void markOperation(uint32_t first, const Snapshot* snapshot, TypedValueRef result);
+	/// `append` and `markOperation` for an operation that is the one record @p inst, which defines its result unless
+	/// @p type is void. @p operands is the hash of its operands, 0 if it is not known. A leaf function: every traced
+	/// operation gets here.
+	uint32_t recordOperation(const nir::Inst& inst, const Snapshot& snapshot, Type type, uint32_t operands);
+	/// The same if a table has no room, a checkpoint is open or `find` was not asked for @p snapshot last.
+	uint32_t recordOperationSlow(const nir::Inst& inst, const Snapshot& snapshot, Type type, uint32_t operands);
 
 	// ---- blocks and the replay cursor -----------------------------------------------------------------------
 
 	uint32_t createBlock();
-	void setCurrentBlock(uint32_t index);
+	void setCurrentBlock(uint32_t index) {
+		if (index >= blocks.size()) [[unlikely]] {
+			blockOutOfBounds(index);
+		}
+		cursor_ = 0;
+		currentBlock_ = index;
+	}
 	[[nodiscard]] uint32_t currentBlock() const {
 		return currentBlock_;
 	}
@@ -171,6 +209,7 @@ public:
 			if (cursor_ == 0 && isWanted(currentBlock_)) {
 				return true;
 			}
+			passConstants();
 			if (cursor_ >= ops.size() || !isJump(ops[cursor_])) {
 				return false;
 			}
@@ -179,15 +218,21 @@ public:
 	}
 	/// Whether the cursor is at an operation that `consumeOperation` can step over: not at the branch or return that
 	/// ends the block. Passes through jumps.
-	[[nodiscard]] bool atOperation();
-	/// Whether the cursor is at a `condbr`. Passes through jumps.
+	[[nodiscard]] bool atOperation() {
+		return operationAhead() != nir::NONE;
+	}
+	/// The first record of that operation, `NONE` if the cursor is not at one.
+	[[nodiscard]] uint32_t operationAhead();
+	/// Whether the cursor is at the `condbr` of a branch that native control flow made (not at the one of a `&&` or
+	/// `||`, which no pass decides). Passes through jumps.
 	[[nodiscard]] bool atBranch();
 	/// The result of the operation under the cursor, then steps over it.
 	TypedValueRef consumeOperation();
 
 	/// A tagged snapshot that exists means the same operation was reached again: the tail of the other path merges
 	/// with the current block and the recording returns false. True if the snapshot is new.
-	bool checkTag(const Snapshot& snapshot);
+	/// @p constants are those of the operation on this path.
+	bool checkTag(const Snapshot& snapshot, const OperandConstants& constants = {});
 	/// The snapshot of the last operation that was reached again.
 	[[nodiscard]] const Snapshot& lastMerge() const {
 		return lastMerge_;
@@ -196,8 +241,21 @@ public:
 	/// Appends a `br` to `target` (a jump a replay passes through) to the current block.
 	uint32_t addJump(uint32_t target, const Snapshot* snapshot);
 
-	/// Splits the block of record `op` there and joins the tail with the current block's path.
-	uint32_t processControlFlowMerge(uint32_t op);
+	/// Splits the block of record `op` there and joins the tail with the current block's path. An operand that is
+	/// another constant on this path than on the recorded one becomes a variable that both write before they join.
+	uint32_t processControlFlowMerge(uint32_t op, const OperandConstants& constants = {});
+
+	// ---- `&&` and `||` whose right operand is skipped (NirTracer::traceShortCircuitEnd) -------------------------
+
+	/// Puts what was recorded behind the record @p marker under a branch on it: the records that follow @p marker in
+	/// its block move to a new block, which the block of @p marker enters if @p marker is true (@p isAnd) or false, and
+	/// otherwise it goes to a second new block. Returns that one, where the two paths join; the path that was recorded
+	/// has to be led there by the caller. The current block stays the one that is recorded into.
+	uint32_t splitShortCircuit(uint32_t marker, bool isAnd, uint32_t probability);
+	/// Whether the block of @p marker was split behind it.
+	[[nodiscard]] bool isShortCircuit(uint32_t marker) const;
+	/// A replay that stepped over the marker of such a branch enters the block of the right operand.
+	void enterShortCircuit();
 
 	// ---- checkpoints (optimistic recording of explicit constructs, 01 §5.2) ------------------------------------
 
@@ -261,7 +319,11 @@ public:
 		bool falseExplored = false;
 		/// Its true side led back to it.
 		bool loops = false;
+		/// The branch of a `&&` (`SHORT_CIRCUIT_AND`) or `||` (`SHORT_CIRCUIT_OR`) that skips the right operand. Both
+		/// of its sides are recorded by the pass that made it, so no pass decides it and `PathExplorer` never sees it.
+		uint8_t shortCircuit = 0;
 	};
+	static constexpr uint8_t SHORT_CIRCUIT_AND = 1, SHORT_CIRCUIT_OR = 2;
 	std::vector<CondInfo> conds;
 
 	/// Calls `f(uint32_t& block)` for every block id a terminator record holds (`br`: the target; `condbr`: both).
@@ -287,15 +349,89 @@ private:
 	Snapshot lastMerge_;
 	std::vector<uint32_t> predLog_; // blocks whose predecessor list got an entry while a checkpoint was open
 	std::vector<Snapshot> tagLog_;  // the keys that got into the tag map while a checkpoint was open
-	/// A new record of a block that is not the current one never happens, so the position of the cursor in the current
-	/// block is all a replay needs.
-	void passJumps();
-	/// The same, but the end of an unfinished block is not an error: null.
-	[[nodiscard]] const nir::Inst* recordAhead();
+	void passConstants() {
+		const auto& ops = blocks[currentBlock_].ops;
+		while (cursor_ < ops.size() && (meta[ops[cursor_]].flags & RecConstant) != 0) {
+			++cursor_;
+		}
+	}
+	/// The record the cursor is at after it passed the jumps and the constants, `NONE` at the end of an unfinished
+	/// block.
+	[[nodiscard]] uint32_t recordAhead();
+	[[noreturn]] __attribute__((noinline)) static void blockOutOfBounds(uint32_t index);
 	uint32_t appendTo(uint32_t block, const nir::Inst& inst, uint8_t flags);
+	/// `appendTo` if a table has no room for the record. Called last there, so that the common case is a leaf function.
+	__attribute__((noinline)) uint32_t appendGrowing(uint32_t block, const nir::Inst& inst, uint8_t flags);
+	/// Sets the capacity of the tables of the records, which are of one size.
+	void setRecordCapacity(size_t capacity) {
+		auto grownRecs = recs.copyWithCapacity(capacity);
+		meta = meta.copyWithCapacity(capacity);
+		recs = std::move(grownRecs); // neither changes if there is no memory
+	}
 	[[nodiscard]] bool isJump(uint32_t id) const {
 		return (meta[id].flags & RecJump) != 0;
 	}
 };
+
+// ---- what every recorded operation runs, inline in the tracer ----------------------------------------------------
+
+inline void TagMap::set(const Snapshot& key, uint32_t op) {
+	if (!isFree(key)) [[unlikely]] {
+		return setSlow(key, op);
+	}
+	setFree(key, op);
+}
+
+inline uint32_t FlatTrace::appendTo(uint32_t block, const nir::Inst& inst, uint8_t flags) {
+	auto& ops = blocks[block].ops;
+	if (recs.size() == recs.capacity() || ops.size() == ops.capacity()) [[unlikely]] {
+		return appendGrowing(block, inst, flags);
+	}
+	const auto id = static_cast<uint32_t>(recs.size());
+	recs.push_back(inst);
+	meta.push_back(RecordMeta {0, Type::v, flags, block});
+	ops.push_back(id);
+	return id;
+}
+
+inline uint32_t FlatTrace::append(const nir::Inst& inst, uint8_t flags) {
+	const auto id = appendTo(currentBlock_, inst, flags);
+	// the cursor of a recording is on the last record, where the branch of a traced condition reads its targets
+	cursor_ = static_cast<uint32_t>(blocks[currentBlock_].ops.size() - 1);
+	return id;
+}
+
+inline void FlatTrace::markOperation(uint32_t first, const Snapshot* snapshot, TypedValueRef result) {
+	auto& record = meta[first];
+	record.flags |= RecGroup;
+	record.result = result.ref;
+	record.type = result.type;
+	// a snapshot without a tag is the one of an operation recorded optimistically: it has no entry
+	if (snapshot != nullptr && snapshot->getTag() != nullptr) {
+		if (openCheckpoints_ > 0) [[unlikely]] {
+			tagLog_.push_back(*snapshot);
+		}
+		tags.set(*snapshot, first);
+	}
+}
+
+inline uint32_t FlatTrace::recordOperation(const nir::Inst& inst, const Snapshot& snapshot, Type type,
+                                           uint32_t operands) {
+	auto& ops = blocks[currentBlock_].ops;
+	const bool tagged = snapshot.getTag() != nullptr;
+	if (recs.size() == recs.capacity() || ops.size() == ops.capacity() || openCheckpoints_ > 0 ||
+	    (tagged && !tags.isFree(snapshot))) [[unlikely]] {
+		return recordOperationSlow(inst, snapshot, type, operands);
+	}
+	const auto id = static_cast<uint32_t>(recs.size());
+	recs.push_back(inst);
+	meta.push_back(RecordMeta {type == Type::v ? 0 : id, type, RecGroup, currentBlock_, operands});
+	cursor_ = static_cast<uint32_t>(ops.size());
+	ops.push_back_unchecked(id);
+	if (tagged) {
+		tags.setFree(snapshot, id);
+	}
+	return id;
+}
 
 } // namespace nautilus::tracing::nirtrace

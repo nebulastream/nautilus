@@ -2,15 +2,17 @@
 
 #include "nautilus/tracing/tag/Tag.hpp"
 #include <cinttypes>
+#include <functional>
 
 namespace nautilus::tracing {
 
 struct Snapshot {
 public:
-	Snapshot(Tag* tag, uint64_t staticValueHash) : staticValueHash(staticValueHash), tag(tag) {
+	Snapshot(const Tag* tag, uint64_t staticValueHash)
+	    : hash(tag->hash ^ (staticValueHash * 0xC2B2AE3D27D4EB4Full)), tag(tag) {
 	}
 
-	Snapshot() : staticValueHash(), tag() {
+	Snapshot() : hash(), tag() {
 	}
 
 	Snapshot(const Snapshot& snapshot) = default;
@@ -18,15 +20,18 @@ public:
 	Snapshot& operator=(const Snapshot& snapshot) = default;
 
 	bool operator==(const Snapshot& rhs) const {
-		return staticValueHash == rhs.staticValueHash && tag == rhs.tag;
+		// with the same stack, the hash is the same only if the one of the static values is
+		return hash == rhs.hash &&
+		       (tag == rhs.tag || (tag != nullptr && rhs.tag != nullptr && tag->isSameStack(*rhs.tag)));
 	}
 
 	bool operator!=(const Snapshot& rhs) const {
 		return !(rhs == *this);
 	}
 
-	[[nodiscard]] uint64_t getStaticValueHash() const {
-		return staticValueHash;
+	/// Of the stack and of the static values.
+	[[nodiscard]] uint64_t getHash() const {
+		return hash;
 	}
 
 	[[nodiscard]] const Tag* getTag() const {
@@ -34,9 +39,8 @@ public:
 	}
 
 private:
-	friend std::hash<Snapshot>;
-	uint64_t staticValueHash;
-	Tag* tag;
+	uint64_t hash;
+	const Tag* tag;
 };
 } // namespace nautilus::tracing
 

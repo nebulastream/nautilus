@@ -1,1 +1,2 @@
-add_source_files(nautilus FlatTrace.cpp NirTracer.cpp ModuleRecorder.cpp TypeMapping.cpp)
+add_source_files(nautilus FlatTrace.cpp NirTracer.cpp NirTracerCalls.cpp NirTracerDiagnostics.cpp NirTracerEmission.cpp
+        NirTracerScopes.cpp ModuleRecorder.cpp TypeMapping.cpp)

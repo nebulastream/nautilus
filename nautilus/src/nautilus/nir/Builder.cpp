@@ -59,7 +59,7 @@ Ref Builder::emit(Op op, TypeId type, uint8_t flags, uint32_t a, uint32_t b, uin
 	return emit(Inst {static_cast<uint16_t>(op), static_cast<uint8_t>(type), flags, a, b, c});
 }
 
-Ref Builder::emit(const Inst& inst) {
+Ref Builder::emitTracked(const Inst& inst) {
 	assert(blockOpen_ && "emit needs an open block");
 	auto id = instCount();
 	if (id > MAX_VALUE_ID) {
@@ -99,27 +99,42 @@ Ref Builder::appendPreSSABlock(std::span<const Inst> insts) {
 	return first;
 }
 
-Inst* Builder::beginPreSSABlock(size_t capacity) {
-	assert(fn_ != NONE && !blockOpen_ && level() == Level::PreSSA);
-	pendingBlockStart_ = m_.insts.size();
-	m_.insts.resize(pendingBlockStart_ + capacity);
-	return m_.insts.data() + pendingBlockStart_;
+Builder::PreSSAWriter::PreSSAWriter(Builder& b, size_t insts, size_t extraWords) : b_(b) {
+	assert(b.fn_ != NONE && !b.blockOpen_ && b.level() == Level::PreSSA && b.instCount() == 0);
+	auto& m = b.m_;
+	const size_t firstInst = m.insts.size();
+	nextExtra_ = m.extra.size();
+	instLimit_ = insts;
+	extraLimit_ = nextExtra_ + extraWords;
+	m.insts.resize(firstInst + insts);
+	m.extra.resize(extraLimit_);
+	insts_ = m.insts.data() + firstInst;
+	extra_ = m.extra.data();
 }
 
-Ref Builder::endPreSSABlock(size_t count) {
-	const auto first = static_cast<Ref>(pendingBlockStart_ - fn().firstInst);
-	m_.insts.resize(pendingBlockStart_ + count);
-	if (static_cast<uint64_t>(first) + count > static_cast<uint64_t>(MAX_VALUE_ID) + 1) {
+void Builder::PreSSAWriter::endBlock() {
+	const uint32_t count = nextInst_ - blockStart_;
+	assert(nextExtra_ + count <= extraLimit_);
+	BlockRecord block {};
+	block.first = static_cast<uint32_t>(nextExtra_);
+	block.count = count;
+	b_.m_.blocks.push_back(block);
+	b_.fn().blockCount++;
+	auto* const ids = extra_ + nextExtra_;
+	for (uint32_t i = 0; i < count; ++i) {
+		ids[i] = blockStart_ + i;
+	}
+	nextExtra_ += count;
+	blockStart_ = nextInst_;
+}
+
+void Builder::PreSSAWriter::finish() {
+	auto& m = b_.m_;
+	if (nextInst_ > static_cast<size_t>(MAX_VALUE_ID) + 1) {
 		throw std::length_error("function has too many instructions");
 	}
-	BlockRecord b {};
-	b.first = static_cast<uint32_t>(m_.extra.size());
-	b.count = static_cast<uint32_t>(count);
-	m_.blocks.push_back(b);
-	m_.extra.resize(m_.extra.size() + count);
-	std::iota(m_.extra.end() - static_cast<std::ptrdiff_t>(count), m_.extra.end(), first);
-	fn().blockCount++;
-	return first;
+	m.insts.resize(static_cast<size_t>(insts_ - m.insts.data()) + nextInst_);
+	m.extra.resize(nextExtra_);
 }
 
 void Builder::reserve(size_t insts, size_t extraWords) {

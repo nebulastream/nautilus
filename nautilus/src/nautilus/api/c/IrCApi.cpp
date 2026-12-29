@@ -1225,7 +1225,7 @@ size_t nautilus_ir_successors(NautilusIrModuleRef module, NautilusIrValue termin
 		if (i.is(Op::Br)) {
 			successors = {i.block(i.inst.a)};
 		} else if (i.is(Op::CondBr)) {
-			successors = {i.block(i.inst.b), i.block(i.list()[2 + i.list()[1]])};
+			successors = {i.block(i.inst.b), i.block(nir::condBrList(i.list()).falseBlock())};
 		}
 		return copyOut(successors, out, capacity);
 	});

@@ -102,7 +102,8 @@ val<bool> checkedProduct(val<int64_t> a, val<int64_t> b, val<int64_t*> result) {
 | Backend | Lowering |
 |---------|----------|
 | MLIR | `llvm.s{add,sub,mul}.with.overflow` on `i32` / `i64` / `i128` (no division or widening to detect a multiply overflow) |
-| AsmJit, C++, bytecode | the flag is computed with core instructions: from the signs for an addition or subtraction, from the 64-bit product for a 32-bit multiplication; the 64-bit and 128-bit multiplications call the portable runtime helper |
+| AsmJit | the overflow flag of the CPU for additions, subtractions and the 64-bit multiplication (on AArch64 the upper half of the product); the 32-bit multiplication and the 128-bit operations as below |
+| C++, bytecode | the flag is computed with core instructions: from the signs for an addition or subtraction, from the 64-bit product for a 32-bit multiplication; the 64-bit and 128-bit multiplications call the portable runtime helper |
 | interpreter | the portable runtime helper |
 
 The flag is a pure operation and the wrapped result an ordinary one, so a flag that nobody reads costs nothing.

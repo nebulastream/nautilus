@@ -9,40 +9,32 @@ func export pressa @execute : (i32 sext) -> i32 sext {
   %4 = cmp.lt.s %2, %0
   [5] condbr %4, ^b2, ^b9 prob 2147483647
 ^b2:
-  %6 = var 3:i32
-  %7 = rem.s.checked %2, %6 cleanup []
-  %8 = var 0:i32
-  %9 = cmp.eq %7, %8
-  [10] condbr %9, ^b3, ^b4 prob 2147483647
+  %6 = rem.s.checked %2, 3:i32 cleanup []
+  %7 = cmp.eq %6, 0:i32
+  [8] condbr %7, ^b3, ^b4 prob 2147483647
 ^b3:
-  %11 = add %1, %2
-  [12] assign %1, %11
-  %13 = var %2
-  %14 = var 0:i32
-  [15] br ^b7
+  %9 = add %1, %2
+  [10] assign %1, %9
+  %11 = var %2
+  [12] br ^b7
 ^b4:
-  [16] assign %13, %2
-  [17] assign %14, 0:i32
-  [18] br ^b5
+  [13] assign %11, %2
+  [14] br ^b5
 ^b5:
-  %19 = cmp.gt.s %13, %14
-  [20] condbr %19, ^b6, ^b8 prob 2147483647
+  %15 = cmp.gt.s %11, 0:i32
+  [16] condbr %15, ^b6, ^b8 prob 2147483647
 ^b6:
-  %21 = var 1:i32
-  %22 = add %1, %21
-  [23] assign %1, %22
-  %24 = var 2:i32
-  %25 = sub %13, %24
-  [26] assign %13, %25
-  [27] assign %14, 0:i32
-  [28] br ^b7
+  %17 = add %1, 1:i32
+  [18] assign %1, %17
+  %19 = sub %11, 2:i32
+  [20] assign %11, %19
+  [21] br ^b7
 ^b7:
-  [29] br ^b5
+  [22] br ^b5
 ^b8:
-  %30 = var 1:i32
-  %31 = add %2, %30
-  [32] assign %2, %31
-  [33] br ^b1
+  %23 = add %2, 1:i32
+  [24] assign %2, %23
+  [25] br ^b1
 ^b9:
-  [34] ret %1
+  [26] ret %1
 }

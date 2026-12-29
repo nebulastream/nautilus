@@ -91,7 +91,7 @@ criteria in each component document refer to these tests.
   checklist. From the cut-over until M7 the GPU plugin is off and the GPU
   legs build without it ([17 §3](17-gpu.md)).
 - **AArch64:** the ARM runner covers `asmjit`, `tbc` and MLIR.
-- **Native payloads** are Linux x86-64 ELF in 0.4 ([07](07-serialization.md));
+- **Native payloads** are Linux ELF (x86-64 and AArch64) in 0.4 ([07](07-serialization.md));
   other platforms test the NIR-image path.
 
 ## 5. Exit criteria

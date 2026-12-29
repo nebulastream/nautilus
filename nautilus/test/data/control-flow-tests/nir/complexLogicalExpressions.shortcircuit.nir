@@ -3,49 +3,43 @@ nir 1.0
 func export pressa @execute : (i32 sext) -> i32 sext {
 ^b0(%0: i32):
   %1 = var 0:i32
-  %2 = var 5:i32
-  %3 = cmp.gt.s %0, %2
-  [4] condbr %3, ^b1, ^b8 prob 2147483647
+  %2 = cmp.gt.s %0, 5:i32
+  [3] condbr %2, ^b1, ^b8 prob 2147483647
 ^b1:
-  %5 = var 10:i32
-  %6 = cmp.lt.s %0, %5
-  [7] condbr %6, ^b2, ^b3 prob 2147483647
+  %4 = cmp.lt.s %0, 10:i32
+  [5] condbr %4, ^b2, ^b3 prob 2147483647
 ^b2:
-  %8 = var 1:i32
-  [9] br ^b11
+  %6 = var 1:i32
+  [7] br ^b11
 ^b3:
-  %10 = var 15:i32
-  %11 = cmp.gt.s %0, %10
-  [12] condbr %11, ^b4, ^b7 prob 2147483647
+  %8 = cmp.gt.s %0, 15:i32
+  [9] condbr %8, ^b4, ^b7 prob 2147483647
 ^b4:
-  %13 = var 20:i32
-  %14 = cmp.lt.s %0, %13
-  [15] condbr %14, ^b5, ^b6 prob 2147483647
+  %10 = cmp.lt.s %0, 20:i32
+  [11] condbr %10, ^b5, ^b6 prob 2147483647
 ^b5:
-  [16] assign %8, 1:i32
-  [17] br ^b12
+  [12] assign %6, 1:i32
+  [13] br ^b12
 ^b6:
-  [18] ret %1
+  [14] ret %1
 ^b7:
-  [19] ret %1
+  [15] ret %1
 ^b8:
-  %20 = var 15:i32
-  %21 = cmp.gt.s %0, %20
-  [22] condbr %21, ^b9, ^b14 prob 2147483647
+  %16 = cmp.gt.s %0, 15:i32
+  [17] condbr %16, ^b9, ^b14 prob 2147483647
 ^b9:
-  %23 = var 20:i32
-  %24 = cmp.lt.s %0, %23
-  [25] condbr %24, ^b10, ^b13 prob 2147483647
+  %18 = cmp.lt.s %0, 20:i32
+  [19] condbr %18, ^b10, ^b13 prob 2147483647
 ^b10:
-  [26] assign %8, 1:i32
-  [27] br ^b11
+  [20] assign %6, 1:i32
+  [21] br ^b11
 ^b11:
-  [28] br ^b12
+  [22] br ^b12
 ^b12:
-  [29] assign %1, %8
-  [30] ret %1
+  [23] assign %1, %6
+  [24] ret %1
 ^b13:
-  [31] ret %1
+  [25] ret %1
 ^b14:
-  [32] ret %1
+  [26] ret %1
 }

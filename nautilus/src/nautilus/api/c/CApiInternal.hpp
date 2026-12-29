@@ -224,6 +224,8 @@ NautilusBytes own(std::span<const uint8_t> bytes);
 /// The callbacks of the caller as the engine calls them; empty for NULL.
 SymbolNamer namerOf(NautilusSymbolNamer namer, void* user);
 SymbolResolver resolverOf(NautilusSymbolResolver resolver, void* user);
+/// The same with a @p user that lives as long as the last copy of the result.
+SymbolResolver resolverOf(NautilusSymbolResolver resolver, std::shared_ptr<void> user);
 
 /// Whether @p type is one of the core, which every function of the API takes.
 inline bool isType(NautilusType type) noexcept {

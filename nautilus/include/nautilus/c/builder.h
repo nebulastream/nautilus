@@ -31,17 +31,17 @@
  * Which values may be used where
  * ------------------------------
  * A value belongs to the construct it was made in and to those nested in it: a value made in the arm of an `if` or in
- * the body of a loop cannot be used after it. Carry it out through a variable that was made outside. A value made in the
- * condition part of a loop can be used in the loop's body and step.
+ * the body of a loop cannot be used after it. Carry it out through a variable that was made outside. A value made in
+ * the condition part of a loop can be used in the loop's body and step.
  *
  * Types of plugins
  * ----------------
  * A value can have a type that a plugin registered, such as a vector or a 128-bit integer: nautilus_ir_extension_type()
  * of nautilus/c/ir.h finds the type by its name. Such values can be variables, the values of
  * nautilus_build_select(), and what loads and stores access, at an address with the alignment of the type
- * (nautilus_ir_type_size()). Everything else is done by the operations of the plugin (nautilus_build_extension()), and by
- * its intrinsics (nautilus_build_call_intrinsic()) where they may throw. The parameters and results of functions have types
- * of the core.
+ * (nautilus_ir_type_size()). Everything else is done by the operations of the plugin (nautilus_build_extension()), and
+ * by its intrinsics (nautilus_build_call_intrinsic()) where they may throw. The parameters and results of functions
+ * have types of the core.
  */
 #ifndef NAUTILUS_C_BUILDER_H
 #define NAUTILUS_C_BUILDER_H
@@ -85,8 +85,9 @@ NAUTILUS_C_API NautilusFunctionRef nautilus_module_add_function(NautilusModuleRe
                                                                 NautilusType result, const NautilusType* params,
                                                                 size_t param_count, NautilusLinkage linkage);
 
-/* Gives the module a name. The functions a named module exports can be called from modules that are compiled later by the
- * same engine (nautilus_build_call_imported()). An engine has at most one executable of a named module at a time. */
+/* Gives the module a name. The functions a named module exports can be called from modules that are compiled later by
+ * the same engine (nautilus_build_call_imported()). An engine has at most one executable of a named module at a time.
+ */
 NAUTILUS_C_API NautilusStatus nautilus_module_set_name(NautilusModuleRef module, NautilusStringRef name);
 
 /* Closes the function and returns the first error of its builder calls. Every construct must be closed, and every path
@@ -123,8 +124,8 @@ NAUTILUS_C_API NautilusValue nautilus_build_bytes(NautilusFunctionRef function, 
 NAUTILUS_C_API NautilusValue nautilus_build_pointer(NautilusFunctionRef function, const void* address);
 /* The address that the resolver of the engine finds for `name` when the module is compiled or loaded. */
 NAUTILUS_C_API NautilusValue nautilus_build_symbol(NautilusFunctionRef function, NautilusStringRef name);
-/* The address of a read-only copy of `size` bytes that belongs to the module, and is saved with it. `align` is a power of
- * two of at most 4096. */
+/* The address of a read-only copy of `size` bytes that belongs to the module, and is saved with it. `align` is a power
+ * of two of at most 4096. */
 NAUTILUS_C_API NautilusValue nautilus_build_data(NautilusFunctionRef function, const void* bytes, size_t size,
                                                  uint32_t align);
 /* The address of the runtime binding `name`: memory that every compile and load of the module is given anew
@@ -132,8 +133,8 @@ NAUTILUS_C_API NautilusValue nautilus_build_data(NautilusFunctionRef function, c
 NAUTILUS_C_API NautilusValue nautilus_build_binding(NautilusFunctionRef function, NautilusStringRef name, uint32_t size,
                                                     uint32_t align);
 
-/* The address of a function of the same module, as a PTR: what nautilus_build_call_indirect() calls, or what a plugin takes
- * for a kernel. */
+/* The address of a function of the same module, as a PTR: what nautilus_build_call_indirect() calls, or what a plugin
+ * takes for a kernel. */
 NAUTILUS_C_API NautilusValue nautilus_build_function_address(NautilusFunctionRef function, NautilusFunctionRef callee);
 
 /* A variable that starts as a copy of `initial`. An operation that uses it reads the value it holds at that point. */
@@ -211,8 +212,8 @@ NAUTILUS_C_API NautilusValue nautilus_build_call(NautilusFunctionRef function, N
                                                  const NautilusValue* args, size_t arg_count);
 
 /* Calls a native function with the C calling convention. Its signature is `result` and the types of the arguments. It
- * must return normally: unwinding out of it (a C++ exception, a Rust panic, longjmp) is undefined behavior. It can report
- * an error with nautilus_raise(), see nautilus_build_check_raised(). */
+ * must return normally: unwinding out of it (a C++ exception, a Rust panic, longjmp) is undefined behavior. It can
+ * report an error with nautilus_raise(), see nautilus_build_check_raised(). */
 NAUTILUS_C_API NautilusValue nautilus_build_call_native(NautilusFunctionRef function, NautilusFunctionPointer target,
                                                         NautilusType result, const NautilusValue* args,
                                                         size_t arg_count);
@@ -279,16 +280,17 @@ NAUTILUS_C_API NautilusValue nautilus_build_call_imported(NautilusFunctionRef fu
                                                           size_t arg_count);
 
 /* Calls an intrinsic that Nautilus or a plugin of the process registered, such as "core.memcpy" or "std.sqrt_f64": a
- * function that a backend may replace by better code. A name may state the version it was written for ("core.memcpy@1").
- * The arguments must have the types of the intrinsic, which can be types of plugins. */
+ * function that a backend may replace by better code. A name may state the version it was written for
+ * ("core.memcpy@1"). The arguments must have the types of the intrinsic, which can be types of plugins. */
 NAUTILUS_C_API NautilusValue nautilus_build_call_intrinsic(NautilusFunctionRef function, NautilusStringRef name,
                                                            const NautilusValue* args, size_t arg_count);
 
-/* Whether nautilus_build_call_intrinsic() finds `name`: the plugin that registers it may not be part of this library. */
+/* Whether nautilus_build_call_intrinsic() finds `name`: the plugin that registers it may not be part of this library.
+ */
 NAUTILUS_C_API bool nautilus_has_intrinsic(NautilusStringRef name);
 
-/* An operation that a plugin of the process registered, such as "simd.add_f32x8". The operands must have the types of the
- * operation. `result` is the type of its result, or VOID. */
+/* An operation that a plugin of the process registered, such as "simd.add_f32x8". The operands must have the types of
+ * the operation. `result` is the type of its result, or VOID. */
 NAUTILUS_C_API NautilusValue nautilus_build_extension(NautilusFunctionRef function, NautilusStringRef name,
                                                       NautilusType result, const NautilusValue* operands,
                                                       size_t operand_count);

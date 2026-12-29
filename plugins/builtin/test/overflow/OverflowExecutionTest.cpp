@@ -4,6 +4,7 @@
 #include <cstring>
 #include <limits>
 #include <nautilus/Engine.hpp>
+#include <nautilus/ModuleImage.hpp>
 #include <nautilus/builtin/overflow/overflow.hpp>
 #include <nautilus/builtin/plugin.hpp>
 
@@ -115,9 +116,29 @@ TEST_CASE("overflow: every backend", "[overflow]") {
 	nautilus::testing::forEachStage(exercise, {.evaluator = false});
 }
 
+// payloads are ELF only
+#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+// `mlir` has no lowering of its own for the operations of the plugin: a compile legalizes them into calls of their
+// fallbacks, which a payload cannot refer to. `saveArtifact` threw for such a module instead of saying so.
+TEST_CASE("overflow: an artifact has no payload and says why", "[overflow][artifact]") {
+	nautilus::engine::Options options;
+	options.setOption("engine.backend", std::string("mlir"));
+	nautilus::engine::NautilusEngine engine(options);
+	auto module = engine.createModule();
+	module.registerFunction("count", countOverflows);
+	const auto saved = nautilus::saveArtifact(module.compile());
+	CHECK(saved.ineligibleReason == "extension.legalized");
+	auto loaded = nautilus::loadModule(engine, saved.bytes);
+	int64_t xs[] = {1, INT64_MAX};
+	int64_t slot = 0;
+	CHECK(loaded.getFunction<int64_t(int64_t*, int64_t, int64_t, int64_t*)>("count")(xs, 2, 2, &slot) == 1);
+}
+#endif
+
 TEST_CASE("overflow: through the fallbacks, and with every operation kept", "[overflow]") {
 	nautilus::testing::forEachStage(exercise, {.interpreter = false, .evaluator = false, .tweak = [](auto& options) {
 		                                           options.setOption("mlir.enableIntrinsics", false);
+		                                           options.setOption("asmjit.enableIntrinsics", false);
 		                                           options.setOption("ir.expandExtensions", false);
 		                                           options.setOption("ir.extensionTraits", false);
 	                                           }});

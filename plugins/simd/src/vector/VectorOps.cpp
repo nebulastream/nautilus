@@ -127,7 +127,8 @@ std::string check(VOp op, const Module& m, const Inst& inst) {
 		           : "the operand must be an integer vector or a mask";
 	case VOp::Cmp: {
 		const auto a = shape(inst.a);
-		if ((inst.flags & 7) > 5 || ((inst.flags & 8) != 0 && (nir::isFloat(a.elem) || (inst.flags & 7) < 2))) {
+		if (nir::cmpPredicate(inst.flags) > nir::CMP_GE ||
+		    (nir::cmpIsUnsigned(inst.flags) && (nir::isFloat(a.elem) || nir::cmpPredicate(inst.flags) < nir::CMP_LT))) {
 			return "invalid predicate";
 		}
 		return isVector(a) && shape(inst.b) == a && result && *result == Shape {TypeId::Bool, a.lanes}
@@ -164,29 +165,29 @@ std::string check(VOp op, const Module& m, const Inst& inst) {
 		const bool ints = nir::isInteger(from) && nir::isInteger(to);
 		const auto fromSize = nir::sizeOf(from), toSize = nir::sizeOf(to);
 		bool ok = false;
-		switch (inst.flags & 15) {
-		case 0: // sext
-		case 1: // zext
+		switch (nir::castKind(inst.flags)) {
+		case nir::CastKind::Sext:
+		case nir::CastKind::Zext:
 			ok = ints && toSize > fromSize;
 			break;
-		case 2: // trunc
+		case nir::CastKind::Trunc:
 			ok = ints && toSize < fromSize;
 			break;
-		case 3: // sitofp
-		case 4: // uitofp
+		case nir::CastKind::SiToFp:
+		case nir::CastKind::UiToFp:
 			ok = nir::isInteger(from) && nir::isFloat(to);
 			break;
-		case 5: // fptosi
-		case 6: // fptoui
+		case nir::CastKind::FpToSi:
+		case nir::CastKind::FpToUi:
 			ok = nir::isFloat(from) && nir::isInteger(to);
 			break;
-		case 7: // fpext
+		case nir::CastKind::FpExt:
 			ok = from == TypeId::F32 && to == TypeId::F64;
 			break;
-		case 8: // fptrunc
+		case nir::CastKind::FpTrunc:
 			ok = from == TypeId::F64 && to == TypeId::F32;
 			break;
-		case 9: // bitcast
+		case nir::CastKind::Bitcast:
 			ok = nir::isInteger(from) != nir::isInteger(to) && toSize == fromSize;
 			break;
 		default:
@@ -402,7 +403,7 @@ bool mayHaveLoops(const Module& in) {
 			}
 			if (static_cast<nir::Op>(last.op) == nir::Op::CondBr) {
 				const uint32_t* list = in.extra.data() + last.c;
-				if (last.b <= b || list[2 + list[1]] <= b) {
+				if (last.b <= b || nir::condBrList(list).falseBlock() <= b) {
 					return true;
 				}
 			}

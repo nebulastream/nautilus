@@ -4,6 +4,7 @@
 #include <catch2/generators/catch_generators_range.hpp>
 #include <csignal>
 #include <cstring>
+#include <limits>
 #include <thread>
 
 /// Compiling and running modules of the C API.
@@ -210,6 +211,38 @@ TEST_CASE("C API: engines reject what they cannot do", "[c-api]") {
 	CHECK(executable != nullptr);
 }
 
+// An option of every type arrives at the engine: the number of promotion threads is an int that the engine checks.
+TEST_CASE("C API: options of every type", "[c-api]") {
+	const auto withThreads = [](int32_t threads) {
+		Options options(nautilus_options_create());
+		REQUIRE(nautilus_options_set_int(options.get(), str("engine.tiered.promotionThreads"), threads) == NAUTILUS_OK);
+		return options;
+	};
+	CHECK(Engine(nautilus_engine_create(withThreads(1).get())) != nullptr);
+	CHECK(nautilus_engine_create(withThreads(0).get()) == nullptr);
+	CHECK(lastError().find("promotionThreads must be at least 1, not 0") != std::string::npos);
+	CHECK(nautilus_engine_create(withThreads(std::numeric_limits<int32_t>::min()).get()) == nullptr);
+	CHECK(lastError().find("not -2147483648") != std::string::npos);
+
+	const Options options(nautilus_options_create());
+	CHECK(nautilus_options_set_double(options.get(), str("custom.ratio"), 0.25) == NAUTILUS_OK);
+	CHECK(nautilus_options_set_double(options.get(), str("custom.ratio"), std::numeric_limits<double>::quiet_NaN()) ==
+	      NAUTILUS_OK);
+	CHECK(nautilus_options_set_int(options.get(), str("custom.count"), std::numeric_limits<int32_t>::max()) ==
+	      NAUTILUS_OK);
+	// a later value of another type replaces the earlier one
+	CHECK(nautilus_options_set_int(options.get(), str("engine.tiered.promotionThreads"), 0) == NAUTILUS_OK);
+	CHECK(nautilus_options_set_int(options.get(), str("engine.tiered.promotionThreads"), 2) == NAUTILUS_OK);
+	// an option needs a name
+	CHECK(nautilus_options_set_int(options.get(), str(""), 1) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	CHECK(nautilus_options_set_double(options.get(), str(""), 1.0) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	CHECK(nautilus_options_set_bool(options.get(), str(""), true) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	CHECK(nautilus_options_set_string(options.get(), str(""), str("x")) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	const Engine engine(nautilus_engine_create(options.get()));
+	INFO(lastError());
+	CHECK(engine != nullptr);
+}
+
 TEST_CASE("C API: a module compiles again, on other engines and on several threads", "[c-api]") {
 	const Module module(nautilus_module_create());
 	addAddition(module, "add", 3);
@@ -401,6 +434,31 @@ TEST_CASE("C API: the tiers of an executable", "[c-api]") {
 		REQUIRE(nautilus_executable_explain(executable.get(), &text) == NAUTILUS_OK);
 		CHECK(std::string(text.data).find("tbc") != std::string::npos);
 		nautilus_string_dispose(text);
+	}
+	SECTION("two tiers, promoted when the function is hot") {
+		const auto options = withOption("engine.tier0.backend", "tbc");
+		REQUIRE(nautilus_options_set_string(options.get(), str("engine.tier1.backend"), str("cpp")) == NAUTILUS_OK);
+		REQUIRE(nautilus_options_set_int(options.get(), str("engine.tiered.hotThreshold"), 3) == NAUTILUS_OK);
+		const Engine engine(nautilus_engine_create(options.get()));
+		const Executable executable(nautilus_engine_compile(engine.get(), module.get(), nullptr));
+		INFO(lastError());
+		REQUIRE(executable != nullptr);
+		const auto increment = nautilus_executable_find(executable.get(), str("increment"));
+		// nothing is queued before the function was called often enough
+		CHECK(nautilus_executable_wait_for_promotion(executable.get(), INT64_MAX));
+		CHECK(nautilus_executable_tier(executable.get()) == 0);
+		for (int64_t i = 0; i < 3; ++i) {
+			const auto argument = nautilus_scalar_i64(i);
+			NautilusScalar result;
+			REQUIRE(nautilus_callable_call(increment, &argument, 1, &result) == NAUTILUS_OK);
+			CHECK(result.as.i64 == i + 1);
+		}
+		CHECK(nautilus_executable_wait_for_promotion(executable.get(), INT64_MAX));
+		CHECK(nautilus_executable_tier(executable.get()) == 1);
+		const auto argument = nautilus_scalar_i64(41);
+		NautilusScalar result;
+		REQUIRE(nautilus_callable_call(increment, &argument, 1, &result) == NAUTILUS_OK);
+		CHECK(result.as.i64 == 42);
 	}
 #endif
 }

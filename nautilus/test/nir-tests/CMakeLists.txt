@@ -5,7 +5,6 @@ nautilus_add_test(nautilus-nir-tests
         RecordTest.cpp
         ConstPoolTest.cpp
         BuilderTest.cpp
-        RewriterTest.cpp
         VerifierModuleTest.cpp
         VerifierFunctionTest.cpp
         VerifierFlowTest.cpp
@@ -44,3 +43,13 @@ endforeach ()
 add_test(NAME nir-hash-two-processes
         COMMAND ${CMAKE_COMMAND} -DOPT=$<TARGET_FILE:nautilus-nir-opt> -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/../data/nir-conformance/text/calls.nir
         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_hash.cmake)
+
+# the tools on wrong input, and their other options
+set(NIR_TOOLS_RUN "")
+if (TARGET nautilus-nir-run AND ENABLE_TBC_BACKEND)
+    set(NIR_TOOLS_RUN -DRUN=$<TARGET_FILE:nautilus-nir-run>)
+endif ()
+add_test(NAME nir-tools
+        COMMAND ${CMAKE_COMMAND} -DOPT=$<TARGET_FILE:nautilus-nir-opt> ${NIR_TOOLS_RUN}
+        -DDATA=${CMAKE_CURRENT_SOURCE_DIR}/../data -DWORK=${CMAKE_CURRENT_BINARY_DIR}/nir-tools
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_tools.cmake)

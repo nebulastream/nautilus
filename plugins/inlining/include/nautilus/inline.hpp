@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -10,7 +11,7 @@
 // e.g. NAUTILUS_INLINE int foo(int bar) {...}
 // this marker is used by an LLVM pass to detect those functions and extract LLVM IR code for them.
 //
-// Version counter: bump the `_v0001` suffix whenever any of the following
+// Version counter: bump the `_v0002` suffix whenever any of the following
 // change, so ccache / build caches re-run the pass over existing TUs:
 //   - the ABI of `registerBitcodePleaseIgnoreThisThanks` /
 //     `registerSymbolPleaseIgnoreThisThanks`
@@ -21,7 +22,7 @@
 // The pass uses `starts_with("nautilus_inline")` so multiple versions can
 // coexist in one build, but bumping is what forces a recompile.
 #if defined(__clang__)
-#define NAUTILUS_INLINE __attribute__((annotate("nautilus_inline_v0001")))
+#define NAUTILUS_INLINE __attribute__((annotate("nautilus_inline_v0002")))
 #else
 // GCC and other compilers don't support the annotate attribute, so we make it a no-op
 // The inlining pass only works with Clang anyway
@@ -64,10 +65,19 @@ public:
 	// ctors that may still be running `addSymbol`.
 	std::unordered_map<std::string, void*> getSymbolTable() const;
 
+	// The name under which `ptr` is registered: the same one in every process that registers the same symbols.
+	// std::nullopt if it is not registered.
+	std::optional<std::string> getSymbolName(void* ptr) const;
+
+	// Changes whenever bitcode or a symbol is registered.
+	uint64_t generation() const;
+
 private:
 	mutable std::mutex mutex_;
 	std::unordered_map<void*, std::string> bitcodeRegistry_; // mapping: function runtime address -> LLVM IR bitstring
 	std::unordered_map<std::string, void*> symbolRegistry_;  // mapping: symbol name -> runtime address
+	std::unordered_map<void*, std::string> symbolNames_;     // mapping: runtime address -> its smallest symbol name
+	uint64_t generation_ = 0;
 
 	// those functions should normally not be used in nautilus, and are used by the llvm pass only
 	int addBitcode(void* fn, std::string bitcode);

@@ -142,18 +142,114 @@ produce and consume the artifacts of [07-serialization.md](07-serialization.md).
   [07 §2](07-serialization.md)). For the other backends, recompiling from
   NIR is about as cheap as loading, so they use L0 in-process and L1 (which
   stores their NIR image) to skip tracing.
-- **Payloads that used the `inlining` hooks** join L2 only with the spliced
-  bitcode's hash in the key; payloads that are not persistable
-  ([07 §2](07-serialization.md)) are never stored, and their modules use L0
-  only.
+- **Payloads that used the `inlining` hooks** join L2 with the spliced
+  bitcode's hash in the key ("Shapes" below); payloads that are not
+  persistable ([07 §2](07-serialization.md)) are never stored, and their
+  modules use L0 only.
 - **Collisions:** a 128-bit hash, plus a full image comparison on hit
   (images are small and flat).
+- **Shapes.** The L2 key is not that of the module but of its *shape*:
+  the module with every `pointers` entry *i* that is a callee, a thunk, a
+  destructor or a traced address replaced by a mode-1 entry named
+  `nautilus.cache.local.<i>`, whatever mode it had. This is sound because
+  a persistable payload imports every `pointers` entry as the symbol
+  `__nautilus_ptr_<i>` ([07 §2.1](07-serialization.md)) and no pass folds
+  on the value of a `ptr.const`: the code does not depend on the address.
+  The payload is compiled from the module as traced, and a hit links it
+  with the `pointers` table of the requesting module, so each module runs
+  with its own addresses. Entries are numbered in the order of first use,
+  so which uses share an address is part of the shape. Modules that
+  differ only in addresses (an operator handler, a captured object, the
+  functions they call) share one entry, in one process and across
+  processes and builds.
+  - **Where the code depends on the function itself,** the backend says
+    so (`NirBackend::payloadDependence`). A function that the `inlining`
+    plugin inlines has the name `nautilus.cache.code.<i>.inline:<hash>`,
+    with the hash of its bitcode ([07 §2](07-serialization.md)), so that
+    only modules that inline the same code share. A function whose calls
+    a handler of the backend expands by its address has no such identity:
+    its entry stays as it is, named by build ID or by the application, and
+    a raw address there leaves the module without a shape.
+  - **Not covered:** a `RawProcessValue` constant (an integer computed
+    from an address is in the code), entries of extension payloads, and a
+    module that itself uses a `nautilus.cache.` name. A module with raw
+    addresses is never stored at L1, where the key would have to vouch
+    for them; the statistic `cache.rawAddresses` marks it.
+- **In memory** (`engine.cache.relink`). The artifacts of L2 are kept in the
+  memory of the engine too, in front of the directory or without one, so
+  that modules of one shape share the code within a process. Bounds:
+  `engine.cache.memoryEntries` and `engine.cache.memoryBytes`, LRU,
+  separate from those of L0 and L1. A hit costs the shape, its image and
+  hash, and the link. It is off by default, because every module pays for
+  the shape before its first code, and an engine whose modules never differ
+  only in addresses would keep code that nobody asks for.
+  A module that waited for another thread to generate the code of its shape
+  counts as a hit of L2, not as a miss, with a directory too.
+  - **One object per shape.** What is kept is the artifact without its
+    image, and the image beside it for the comparison. The modules that
+    are linked from it share the artifact, as what a save writes again
+    ([07 §2](07-serialization.md)); the machine code is linked for each.
+  - **L0 keeps such a module from its second request on.** An L0 entry
+    keeps the code of its module alive to spare a compile. A module whose
+    code was linked from the artifact of its shape, or was just kept as
+    that artifact, is made again in 0.2 ms, and one with addresses of its
+    own is never asked for again: 1024 entries of them held 120 MB (117 kB
+    each, x86-64). The first compile of such a module therefore only
+    records its key, with a weak reference: an equal module shares the code
+    while something runs it. The second request makes it an entry, whether
+    it found the reference or linked the code again. The records have
+    bounds of their own, of the size of those of L0, and their eviction is
+    not counted. A module that was compiled while there was no code for its
+    shape, at tier 0 before the first promotion say, is an entry at once.
+  - **Of this build.** An artifact is kept once the checks of the
+    descriptor ([07 §2.2](07-serialization.md)) have passed: what this
+    engine generated, or what it read from the directory and may run.
+    An entry that is found in memory marks its file as used every
+    10 minutes, as a key of L1 does.
+  - **Names for this process.** A function whose calls a handler expands
+    by its address, and that has no name, leaves a module without a shape
+    ("Shapes" above). In memory it is named
+    `nautilus.cache.address.<address>`: within one process the address is
+    the function, and with it the handler. A shape with such a name is
+    kept in memory only and is neither read from nor written to the
+    directory, where the address would mean another function. Entries of
+    extension payloads stay excluded: what lies at such an address is read
+    when the code is generated, and may change while the address stays.
+  - **An image that stays in the process is not verified** when it is read
+    back for the shape: it is the module that the backend compiles in any
+    case. With a directory it is verified, as its readers will.
+  - **Tiering.** A lookup finds the code that a promotion kept, and the
+    module starts at tier 1 ([11 §4.6](11-tiered-compilation.md)). Before
+    there is code, each module of the shape starts at tier 0, and the
+    single flight of the promotions generates the code once. Linking the
+    code of a module of 700 instructions takes less than its tier-0
+    compile with `asmjit` (0.5 ms against 0.7 ms with the trace, x86-64);
+    for a small module it takes longer (0.3 ms against 0.05 ms).
+  - **Other backends.** `asmjit` and `tbc` generate code in about the time
+    that the shape and the link take: 0.7 ms and 0.4 ms for tracing and
+    compiling a module of 700 instructions, against 0.1 ms for the shape
+    and 0.2 ms for the link (x86-64; `mlir` compiles it in 50 ms). A
+    relocatable form of their code would save a fraction of a millisecond
+    per module at best, and with tiering a module of a known shape skips
+    tier 0 in any case. `cpp` takes 20 ms and more, nearly all of it the
+    system compiler, and is for debugging.
+- **Other builds** (`engine.cache.acrossBuilds`). A payload is bound to
+  the build that made it ([07 §2.2](07-serialization.md)) because nothing
+  else is known to mean the same in two builds. With shapes, the key of an
+  L2 entry no longer names the build: what is left are the lowerings and
+  the runtime of Nautilus, and what the application registers by address.
+  With the option, the L2 key covers a hash of the source of Nautilus and
+  its plugins, taken when the cache plugin is built, in place of the build
+  check, and the application promises the rest. An application that is
+  built again finds the code of every module whose trace and inlined
+  functions did not change.
 
 ### L0: in-process (new)
 
 - **Same construction as L2** ([13 §7](13-nir-spec.md)), over the module
   with its pointers in whatever mode they were resolved. L0 and L2 keys
-  therefore differ for modules with `ProcessLocal` pointers. Serves
+  therefore differ for modules with `ProcessLocal` pointers (L2 has their
+  shape, "Shapes" above). Serves
   repeated compiles inside one process (operators recompiled per query)
   with no filesystem involved.
 - **The L0 key also hashes the binding environment,** because in-process

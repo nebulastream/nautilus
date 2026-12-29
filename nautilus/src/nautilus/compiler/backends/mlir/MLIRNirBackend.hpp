@@ -5,6 +5,9 @@
 
 namespace nautilus::compiler::mlir {
 
+/// What the backend does with extensions, for their legalization (04 §3.3).
+passes::ExtensionTarget mlirExtensionTarget();
+
 /// The `mlir` backend on NIR (M4.5): lowers the SSA module to MLIR (`cf`, `arith`, `func`, `llvm`), runs the MLIR and
 /// LLVM pipelines and links the result with ORC.
 class MLIRNirBackend : public nirbackend::NirBackend {
@@ -22,6 +25,8 @@ public:
 	[[nodiscard]] nirbackend::PayloadResult compilePayload(const std::shared_ptr<const nir::Module>& module,
 	                                                       const nirbackend::CompileContext& context) const override;
 	[[nodiscard]] std::string payloadTarget(const engine::Options& options) const override;
+	[[nodiscard]] std::vector<std::string> payloadDependence(const std::vector<void*>& addresses,
+	                                                         const engine::Options& options) const override;
 	[[nodiscard]] nirbackend::LoadedPayload loadPayload(const std::shared_ptr<const nir::Module>& module,
 	                                                    const nir::NativePayload& payload,
 	                                                    const nirbackend::CompileContext& context) const override;

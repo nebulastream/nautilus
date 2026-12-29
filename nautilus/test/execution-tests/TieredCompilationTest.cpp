@@ -24,6 +24,9 @@ val<int32_t> tieredMultiply(val<int32_t> a, val<int32_t> b) {
 	return a * b;
 }
 
+// These tests are about a module that is promoted at once and as a whole, so they ask for the policy `eager`. The
+// default, `hot`, promotes function by function: FunctionTieringTest.cpp.
+
 /// Returns a pair of backend names suitable for tiered compilation (tier0, tier1).
 /// Returns empty strings if not enough backends available.
 std::pair<std::string, std::string> getTieredBackends() {
@@ -43,6 +46,7 @@ TEST_CASE("Tiered Compilation - Tier 0 Executes Correctly") {
 	}
 
 	TieredCompilationConfig config;
+	config.policy = PromotionPolicy::eager;
 	config.tier0.backend = tier0Backend;
 	config.tier1.backend = tier1Backend;
 
@@ -80,6 +84,7 @@ TEST_CASE("Tiered Compilation - Background Promotion Completes") {
 	}
 
 	TieredCompilationConfig config;
+	config.policy = PromotionPolicy::eager;
 	config.tier0.backend = tier0Backend;
 	config.tier1.backend = tier1Backend;
 
@@ -113,6 +118,7 @@ TEST_CASE("Tiered Compilation - Results Correct After Promotion") {
 	}
 
 	TieredCompilationConfig config;
+	config.policy = PromotionPolicy::eager;
 	config.tier0.backend = tier0Backend;
 	config.tier1.backend = tier1Backend;
 
@@ -150,6 +156,7 @@ TEST_CASE("Tiered Compilation - MLIR Tier 1 Generates Machine Code On The Promot
 	for (const int setting : {-1, 0, 1}) {
 		DYNAMIC_SECTION("mlir.eager_compilation " << (setting < 0 ? "unset" : setting == 1 ? "true" : "false")) {
 			TieredCompilationConfig config;
+			config.policy = PromotionPolicy::eager;
 			config.tier0.backend = "tbc";
 			config.tier1.backend = "mlir";
 			Options options;
@@ -199,6 +206,7 @@ TEST_CASE("Tiered Compilation - Custom Backend Per Tier") {
 	for (auto& [t0, t1] : combos) {
 		DYNAMIC_SECTION("tier0=" + t0 + " tier1=" + t1) {
 			TieredCompilationConfig config;
+			config.policy = PromotionPolicy::eager;
 			config.tier0.backend = t0;
 			config.tier1.backend = t1;
 
@@ -257,6 +265,7 @@ TEST_CASE("Tiered Compilation - Multiple Functions In Module") {
 	}
 
 	TieredCompilationConfig config;
+	config.policy = PromotionPolicy::eager;
 	config.tier0.backend = tier0Backend;
 	config.tier1.backend = tier1Backend;
 
@@ -298,6 +307,7 @@ TEST_CASE("Tiered Compilation - Single Tier Mode") {
 	// Single-tier mode: the compiler should compile directly with the
 	// high-performance tier-1 backend and perform no background promotion.
 	TieredCompilationConfig config;
+	config.policy = PromotionPolicy::eager;
 	config.tier0.backend = tier0Backend;
 	config.tier1.backend = tier1Backend;
 	config.backgroundPromotion = false;
@@ -361,6 +371,7 @@ TEST_CASE("Tiered Compilation - Interpreter Tier 0") {
 	// of the original callables) until the background tier-1 promotion swaps
 	// in its executable.
 	TieredCompilationConfig config;
+	config.policy = PromotionPolicy::eager;
 	config.tier0.backend = INTERPRETER_BACKEND;
 	config.tier1.backend = tier1Backend;
 
@@ -513,6 +524,61 @@ TEST_CASE("Tiered Compilation - NAUTILUS_OPTIONS Layers Typed Options Over The E
 TEST_CASE("Tiered Compilation - NAUTILUS_OPTIONS Rejects An Entry Without A Value") {
 	const NautilusOptionsGuard guard("engine.backend");
 	REQUIRE_THROWS(NautilusEngine(Options()));
+}
+
+TEST_CASE("Tiered Compilation - NAUTILUS_OPTIONS Rejects An Entry Without A Key") {
+	for (const char* text : {"=x", " = x", "dump.all=true;=1"}) {
+		CAPTURE(text);
+		const NautilusOptionsGuard guard(text);
+		REQUIRE_THROWS_WITH(NautilusEngine(Options()), Catch::Matchers::ContainsSubstring("is not key=value"));
+	}
+}
+
+TEST_CASE("Tiered Compilation - NAUTILUS_OPTIONS Ignores The Spaces Around Keys And Values") {
+	const NautilusOptionsGuard guard(" dump.all = true ; ir.maxPipelineIterations =7;\tcustom.name = a b ");
+	auto engine = NautilusEngine(Options());
+	const auto module = engine.createModule();
+	const auto& applied = module.getOptions();
+	REQUIRE(applied.getOptionOrDefault("dump.all", false) == true);
+	REQUIRE(applied.getOptionOrDefault("ir.maxPipelineIterations", 0) == 7);
+	REQUIRE(applied.getOptionOrDefault<std::string>("custom.name", "") == "a b");
+}
+
+// An option of docs/options.md has a type. A value of another one used to be stored as what it looked like, a double or
+// a string, and the option then silently kept its default.
+TEST_CASE("Tiered Compilation - NAUTILUS_OPTIONS Reads A Registered Option As Its Type") {
+	for (const char* text :
+	     {"dump.all=TRUE", "dump.all=1", "dump.all=", "ir.maxPipelineIterations=+7", "ir.maxPipelineIterations=0x10",
+	      "ir.maxPipelineIterations=7.5", "ir.maxPipelineIterations=", "ir.maxPipelineIterations=seven",
+	      "ir.maxPipelineIterations=2147483648", "ir.maxPipelineIterations=-2147483649",
+	      "ir.maxPipelineIterations=99999999999999999999", "engine.diagnostics=loud"}) {
+		CAPTURE(text);
+		const NautilusOptionsGuard guard(text);
+		REQUIRE_THROWS_WITH(NautilusEngine(Options()), Catch::Matchers::ContainsSubstring("does not accept"));
+	}
+	const NautilusOptionsGuard guard("ir.maxPipelineIterations=2147483647;engine.diagnostics=json;dump.all=false");
+	auto engine = NautilusEngine(Options());
+	const auto module = engine.createModule();
+	const auto& applied = module.getOptions();
+	REQUIRE(applied.getOptionOrDefault("ir.maxPipelineIterations", 0) == 2147483647);
+	REQUIRE(applied.getOptionOrDefault<std::string>("engine.diagnostics", "") == "json");
+	REQUIRE(applied.getOptionOrDefault("dump.all", true) == false);
+}
+
+// An option that the registry does not know belongs to the application: its type is what the text looks like.
+TEST_CASE("Tiered Compilation - NAUTILUS_OPTIONS Guesses The Type Of An Unregistered Option") {
+	const NautilusOptionsGuard guard(
+	    "custom.empty=;custom.pair=b=c;custom.wide=4294967296;custom.twice=1;custom.twice=2;"
+	    "custom.flag=TRUE;custom.exp=1e3");
+	auto engine = NautilusEngine(Options());
+	const auto module = engine.createModule();
+	const auto& applied = module.getOptions();
+	REQUIRE(applied.getOptionOrDefault<std::string>("custom.empty", "unset") == "");
+	REQUIRE(applied.getOptionOrDefault<std::string>("custom.pair", "") == "b=c"); // the first `=` separates
+	REQUIRE(applied.getOptionOrDefault("custom.wide", 0.0) == 4294967296.0);      // too wide for an int
+	REQUIRE(applied.getOptionOrDefault("custom.twice", 0) == 2);                  // the last entry wins
+	REQUIRE(applied.getOptionOrDefault<std::string>("custom.flag", "") == "TRUE");
+	REQUIRE(applied.getOptionOrDefault("custom.exp", 0.0) == 1000.0);
 }
 
 #if defined(ENABLE_TRACING) && defined(ENABLE_MLIR_BACKEND) && defined(ENABLE_ASMJIT_BACKEND)

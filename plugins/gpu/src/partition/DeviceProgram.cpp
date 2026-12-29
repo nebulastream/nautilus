@@ -329,9 +329,8 @@ MutableFunction DeviceCode::lower(uint32_t f, nir::Module& tables) const {
 				continue;
 			}
 			if (is(mi, Op::Call)) {
-				const auto argc = mi.list[0];
-				mi.list[1 + argc] = nir::NO_UNWIND;
-				mi.list[2 + argc] = NONE;
+				nir::callList(mi.list).unwind() = nir::NO_UNWIND;
+				nir::callList(mi.list).thunk() = NONE;
 				if (const auto it = sharedOffsets_.find({f, mi.uid}); it != sharedOffsets_.end()) {
 					mi.list[3] = tables.consts.intern(TypeId::I32, nir::Provenance::Literal, it->second);
 				}

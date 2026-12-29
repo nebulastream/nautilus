@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <list>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -21,16 +22,20 @@ namespace nir = ::nautilus::nir;
 /// What the functions of a module share while they are recorded: by a tracing session, or by a `ModuleRecorder`.
 struct NirTracer::SessionState {
 	nir::Module module;
+	/// The functions met while tracing, which are traced after the ones the session was started with.
 	std::list<compiler::CompilableFunction> functionsToTrace;
-	/// Definition identity -> the name that definition is traced under (the names of the others are made unique).
-	std::unordered_map<const void*, std::string> registeredFunctions;
+	/// Definition identity -> the index of its function (`indexOf` the name it is traced under, which is made unique).
+	std::unordered_map<const void*, uint32_t> registeredFunctions;
 	std::unordered_set<std::string> usedFunctionNames;
 	/// Function name -> index in the module; assigned when a name is first seen, in the order the functions are traced.
 	std::unordered_map<std::string, uint32_t> functionIndex;
-	std::unordered_set<std::string> traced;
-	std::vector<uint32_t> internalCalleeOf; // function index -> callee record, or NONE
-	std::vector<uint32_t> internalAttrs;    // function index -> the guarantees every call of it states
-	std::vector<uint8_t> internalAttrsSeen;
+	struct FunctionState {
+		uint32_t callee = nir::NONE; ///< its callee record, or NONE
+		uint32_t attrs = 0;          ///< the guarantees every call of it states
+		bool attrsSeen = false;
+		bool traced = false; ///< its body was recorded
+	};
+	std::vector<FunctionState> functionStates; // by function index
 	std::unordered_map<std::string, uint32_t> bindingIndex;
 	/// (module name id, function name id) -> index in the module's `imports`
 	std::unordered_map<uint64_t, uint32_t> importIndex;
@@ -47,7 +52,8 @@ struct NirTracer::SessionState {
 	};
 	static constexpr size_t CALLEE_CACHE_SIZE = 64;
 	static constexpr size_t CALLEE_CACHE_MAX_ARGUMENTS = 16;
-	std::array<CalleeCacheEntry, CALLEE_CACHE_SIZE> calleeCache {};
+	/// Null until the first external call: many functions make none, and the entries have to be filled.
+	std::unique_ptr<std::array<CalleeCacheEntry, CALLEE_CACHE_SIZE>> calleeCache;
 	bool processLocal = false;
 	/// The namer of the engine (07 §3), null when there is none and `buildId` is off: every pointer entry stays mode 0.
 	const SymbolNamer* namer = nullptr;
@@ -70,20 +76,15 @@ struct NirTracer::SessionState {
 	uint32_t indexOf(const std::string& name) {
 		auto [it, inserted] = functionIndex.try_emplace(name, static_cast<uint32_t>(functionIndex.size()));
 		if (inserted) {
-			internalCalleeOf.push_back(nir::NONE);
-			internalAttrs.push_back(0);
-			internalAttrsSeen.push_back(0);
+			functionStates.emplace_back();
 		}
 		return it->second;
 	}
 
 	void noteCallAttributes(uint32_t function, uint32_t bits) {
-		if (!internalAttrsSeen[function]) {
-			internalAttrsSeen[function] = 1;
-			internalAttrs[function] = bits;
-		} else {
-			internalAttrs[function] &= bits;
-		}
+		auto& state = functionStates[function];
+		state.attrs = state.attrsSeen ? state.attrs & bits : bits;
+		state.attrsSeen = true;
 	}
 
 	/// Writes the finished trace of function `index` into the module as a pre-SSA function.

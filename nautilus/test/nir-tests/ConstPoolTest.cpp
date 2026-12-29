@@ -1,5 +1,8 @@
 #include "nautilus/nir/ConstPool.hpp"
+#include <array>
 #include <catch2/catch_all.hpp>
+#include <cstring>
+#include <vector>
 
 using namespace nautilus::nir;
 
@@ -39,6 +42,37 @@ TEST_CASE("wide constants live in constBytes and are interned by content", "[nir
 	REQUIRE(pool.record(b).byteOffset == 16);
 	REQUIRE(pool.bytes().size() == 32);
 	REQUIRE(pool.wideBytes(pool.record(b), 16)[15] == std::byte {99});
+}
+
+TEST_CASE("constants are found again after the table has grown", "[nir][constpool]") {
+	ConstPool pool;
+	constexpr uint64_t count = 1000;
+	std::vector<Ref> narrow, wide;
+	const auto bytesOf = [](uint64_t i) {
+		std::array<std::byte, 16> bytes {};
+		std::memcpy(bytes.data(), &i, sizeof(i));
+		return bytes;
+	};
+	for (uint64_t i = 0; i < count; ++i) {
+		narrow.push_back(pool.intern(TypeId::I64, Provenance::Literal, i));
+		if (i % 3 == 0) {
+			wide.push_back(pool.internBytes(TypeId::FirstExtension, Provenance::Literal, bytesOf(i)));
+		}
+	}
+	const auto size = pool.size();
+	REQUIRE(size == narrow.size() + wide.size());
+	const auto check = [&](ConstPool& p) {
+		for (uint64_t i = 0; i < count; ++i) {
+			REQUIRE(p.intern(TypeId::I64, Provenance::Literal, i) == narrow[i]);
+			if (i % 3 == 0) {
+				REQUIRE(p.internBytes(TypeId::FirstExtension, Provenance::Literal, bytesOf(i)) == wide[i / 3]);
+			}
+		}
+		REQUIRE(p.size() == size);
+	};
+	check(pool);
+	ConstPool copy = pool;
+	check(copy);
 }
 
 TEST_CASE("provenance order and attribute implication", "[nir][records]") {

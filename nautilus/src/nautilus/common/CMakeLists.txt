@@ -1,5 +1,4 @@
  add_source_files(nautilus
-         TypedValueRefHolder.cpp
          File.cpp
          ChunkPool.cpp
          CurrentException.cpp

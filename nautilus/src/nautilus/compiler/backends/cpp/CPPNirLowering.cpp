@@ -123,7 +123,8 @@ std::string toAbi(nir::TypeWord word, const std::string& value) {
 /// The assembler label of a function symbol, as the string-literal expression of an `__asm__`. On Mach-O the label is
 /// not given the underscore that C names get, so the generated source adds the platform's prefix (NAUTILUS_PREFIX). A
 /// name with characters outside of [A-Za-z0-9_.$] (a signature such as `add(one)!`) must be quoted for the assembler,
-/// which accepts any other character in a quoted symbol.
+/// which accepts any other character in a quoted symbol. Clang takes the label as the name of the symbol and quotes it
+/// itself where it writes assembly, so the quotes would become part of the name (NAUTILUS_QUOTE).
 std::string symbolLabel(const std::string& name) {
 	bool plain = !name.empty();
 	for (const unsigned char c : name) {
@@ -132,7 +133,8 @@ std::string symbolLabel(const std::string& name) {
 		}
 		plain = plain && (std::isalnum(c) != 0 || c == '_' || c == '.' || c == '$');
 	}
-	return plain ? "NAUTILUS_PREFIX \"" + name + "\"" : "\"\\\"\" NAUTILUS_PREFIX \"" + name + "\" \"\\\"\"";
+	return plain ? "NAUTILUS_PREFIX \"" + name + "\""
+	             : "NAUTILUS_QUOTE NAUTILUS_PREFIX \"" + name + "\" NAUTILUS_QUOTE";
 }
 
 std::string hex(uint64_t value) {
@@ -162,6 +164,7 @@ public:
 		std::ostringstream out;
 		out << GENERATED_SOURCE_PREAMBLE;
 		out << "#if defined(__APPLE__)\n#define NAUTILUS_PREFIX \"_\"\n#else\n#define NAUTILUS_PREFIX \"\"\n#endif\n";
+		out << "#if defined(__clang__)\n#define NAUTILUS_QUOTE \"\"\n#else\n#define NAUTILUS_QUOTE \"\\\"\"\n#endif\n";
 		if (needsCapture) {
 			// The generated library cannot link against nautilus, so the helpers of the exception frame are baked in
 			// as raw addresses resolved in the host process.
@@ -401,6 +404,11 @@ private:
 		auto assign = [&](const std::string& expression) {
 			out << result << " = " << expression << ";\n";
 		};
+		// an extension operation; the switch below names every core operation, so that a new one does not compile
+		// until it is lowered here
+		if (!nir::isCoreOp(inst.op)) {
+			throw NotImplementedException("cpp: extension operations are lowered with the extension opcode");
+		}
 		switch (op) {
 		case N::Add:
 		case N::Sub:
@@ -446,7 +454,7 @@ private:
 			const auto amount = "(uint32_t)(" + val(inst.b) + " & " + std::to_string(bitWidth(type) - 1) + ")";
 			if (op == N::Shl) {
 				assign("(" + valueType(type) + ")((" + wideType(type) + ")" + val(inst.a) + " << " + amount + ")");
-			} else if ((inst.flags & 1) != 0) {
+			} else if (nir::hasUnsignedBit(inst.flags)) {
 				assign("(" + valueType(type) + ")((" + wideType(type) + ")" + val(inst.a) + " >> " + amount + ")");
 			} else {
 				assign("(" + valueType(type) + ")(" + asSigned(inst.a) + " >> " + amount + ")");
@@ -493,7 +501,7 @@ private:
 			const auto parts = callParts(sig, list);
 			const auto expression =
 			    "((" + parts.pointerType + ")(uintptr_t)" + val(inst.a) + ")(" + parts.arguments + ")";
-			emitCall(out, id, inst, expression, sig.result, list[1 + list[0]]);
+			emitCall(out, id, inst, expression, sig.result, nir::callList(list).unwind());
 			return;
 		}
 		case N::FuncAddr:
@@ -526,8 +534,8 @@ private:
 		case N::CondBr: {
 			const uint32_t* list = m_.extra.data() + inst.c;
 			const uint32_t trueArgc = list[1];
-			const uint32_t falseBlock = list[2 + trueArgc];
-			const uint32_t falseArgc = list[3 + trueArgc];
+			const uint32_t falseBlock = nir::condBrList(list).falseBlock();
+			const uint32_t falseArgc = nir::condBrList(list).falseArgc();
 			out << "if (" << val(inst.a) << ") {\n";
 			edge(out, inst.b, std::span<const uint32_t>(list + 2, trueArgc));
 			out << "goto " << label(inst.b) << ";\n} else {\n";
@@ -548,22 +556,25 @@ private:
 			usesExit_ = true;
 			out << "goto exceptional_exit;\n";
 			return;
-		default:
-			throw NotImplementedException("cpp: extension operations are lowered with the extension opcode");
+		case N::BlockArg:
+		case N::Assign:
+		case N::Var:
+			throw NotImplementedException("cpp: the operation " + std::string(nir::coreOpInfo(inst.op)->name) +
+			                              " is not lowered as an instruction");
 		}
 	}
 
 	void lowerCompare(std::ostringstream& out, uint32_t id, const nir::Inst& inst) {
 		static const char* const symbols[] = {"==", "!=", "<", "<=", ">", ">="};
-		const unsigned predicate = inst.flags & 7;
-		if (predicate > 5) {
+		const unsigned predicate = nir::cmpPredicate(inst.flags);
+		if (predicate > nir::CMP_GE) {
 			throw RuntimeException("cpp: an invalid compare predicate");
 		}
 		const auto type = typeOfRef(inst.a);
-		const bool ordered = predicate >= 2;
+		const bool ordered = predicate >= nir::CMP_LT;
 		std::string left = val(inst.a), right = val(inst.b);
 		// signed order needs the signed view; a pointer orders as unsigned (13 §5.4)
-		if (ordered && nir::isInteger(type) && (inst.flags & 8) == 0) {
+		if (ordered && nir::isInteger(type) && !nir::cmpIsUnsigned(inst.flags)) {
 			left = asSigned(inst.a);
 			right = asSigned(inst.b);
 		}
@@ -583,8 +594,8 @@ private:
 			}
 			return;
 		}
-		const bool isUnsigned = (inst.flags & 1) != 0;
-		const bool checked = (inst.flags & 2) != 0;
+		const bool isUnsigned = nir::hasUnsignedBit(inst.flags);
+		const bool checked = nir::isChecked(inst.flags);
 		const auto a = val(inst.a), b = val(inst.b);
 		if (checked) {
 			// the divisor is zero, or the signed minimum is divided by -1: throw through the capture, then continue at
@@ -614,44 +625,44 @@ private:
 	}
 
 	void lowerCast(std::ostringstream& out, uint32_t id, const nir::Inst& inst) {
-		const auto kind = inst.flags & 15;
+		const auto kind = nir::castKind(inst.flags);
 		const auto from = typeOfRef(inst.a);
 		const auto to = static_cast<TypeId>(inst.type);
 		const auto source = val(inst.a);
 		const auto target = valueType(to);
 		const auto result = var(id);
 		switch (kind) {
-		case 0: // sext
+		case nir::CastKind::Sext:
 			if (from == TypeId::Bool) {
 				out << result << " = (" << target << ")(" << source << " ? -1 : 0);\n";
 			} else {
 				out << result << " = (" << target << ")(int64_t)" << asSigned(inst.a) << ";\n";
 			}
 			return;
-		case 1: // zext
+		case nir::CastKind::Zext:
 			out << result << " = (" << target << ")(uint64_t)" << source << ";\n";
 			return;
-		case 2: // trunc
-		case 7: // fpext
-		case 8: // fptrunc
+		case nir::CastKind::Trunc:
+		case nir::CastKind::FpExt:
+		case nir::CastKind::FpTrunc:
 			out << result << " = (" << target << ")" << source << ";\n";
 			return;
-		case 3: // sitofp
+		case nir::CastKind::SiToFp:
 			out << result << " = (" << target << ")" << asSigned(inst.a) << ";\n";
 			return;
-		case 4: // uitofp
+		case nir::CastKind::UiToFp:
 			out << result << " = (" << target << ")" << source << ";\n";
 			return;
-		case 5: // fptosi
-		case 6: // fptoui: saturating (D11)
-			out << result << " = (" << target << ")" << saturatingHelper(kind == 5, to, from) << "(" << source
-			    << ");\n";
+		case nir::CastKind::FpToSi:
+		case nir::CastKind::FpToUi: // fptoui: saturating (D11)
+			out << result << " = (" << target << ")" << saturatingHelper(kind == nir::CastKind::FpToSi, to, from) << "("
+			    << source << ");\n";
 			return;
-		case 9: // bitcast
+		case nir::CastKind::Bitcast:
 			out << result << " = __builtin_bit_cast(" << target << ", " << source << ");\n";
 			return;
-		case 10: // ptrtoint
-		case 11: // inttoptr
+		case nir::CastKind::PtrToInt:
+		case nir::CastKind::IntToPtr:
 			out << result << " = (" << target << ")" << source << ";\n";
 			return;
 		default:
@@ -664,7 +675,7 @@ private:
 		const auto& sig = m_.signatures[callee.signature];
 		const uint32_t* list = m_.extra.data() + inst.c;
 		const auto parts = callParts(sig, list);
-		const uint32_t unwind = list[1 + list[0]];
+		const uint32_t unwind = nir::callList(list).unwind();
 		std::string expression;
 		switch (static_cast<CalleeKind>(callee.kind)) {
 		case CalleeKind::Internal:

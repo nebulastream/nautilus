@@ -3,9 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <dlfcn.h>
 #include <llvm/BinaryFormat/ELF.h>
 #include <llvm/Support/DynamicLibrary.h>
+#include <new>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -18,6 +21,14 @@ namespace ELF = llvm::ELF;
 struct Bad {
 	std::string message;
 };
+
+#if defined(__aarch64__)
+constexpr uint16_t MACHINE = ELF::EM_AARCH64;
+constexpr const char* MACHINE_NAME = "AArch64";
+#else
+constexpr uint16_t MACHINE = ELF::EM_X86_64;
+constexpr const char* MACHINE_NAME = "x86-64";
+#endif
 
 /// `count` records of type `T` at `offset`, copied: nothing in the file is aligned for sure.
 template <class T>
@@ -47,6 +58,25 @@ std::string_view stringAt(std::span<const uint8_t> table, uint64_t offset) {
 
 bool acceptedRelocation(uint32_t type, bool executable) {
 	switch (type) {
+#if defined(__aarch64__)
+	case ELF::R_AARCH64_NONE:
+	case ELF::R_AARCH64_PREL32:
+	case ELF::R_AARCH64_PREL64:
+	case ELF::R_AARCH64_CALL26:
+	case ELF::R_AARCH64_JUMP26:
+	case ELF::R_AARCH64_ADR_PREL_PG_HI21:
+	case ELF::R_AARCH64_ADD_ABS_LO12_NC:
+	case ELF::R_AARCH64_LDST8_ABS_LO12_NC:
+	case ELF::R_AARCH64_LDST16_ABS_LO12_NC:
+	case ELF::R_AARCH64_LDST32_ABS_LO12_NC:
+	case ELF::R_AARCH64_LDST64_ABS_LO12_NC:
+	case ELF::R_AARCH64_LDST128_ABS_LO12_NC:
+	case ELF::R_AARCH64_ADR_GOT_PAGE:
+	case ELF::R_AARCH64_LD64_GOT_LO12_NC:
+		return true;
+	case ELF::R_AARCH64_ABS64:
+		return !executable;
+#else
 	case ELF::R_X86_64_NONE:
 	case ELF::R_X86_64_PC32:
 	case ELF::R_X86_64_PLT32:
@@ -56,6 +86,7 @@ bool acceptedRelocation(uint32_t type, bool executable) {
 		return true;
 	case ELF::R_X86_64_64:
 		return !executable;
+#endif
 	default:
 		return false;
 	}
@@ -72,7 +103,9 @@ void checkSection(const ELF::Elf64_Shdr& section, std::string_view name) {
 	case ELF::SHT_GROUP:
 	case ELF::SHT_NOTE:
 	case ELF::SHT_LLVM_ADDRSIG:
+#if !defined(__aarch64__)
 	case ELF::SHT_X86_64_UNWIND:
+#endif
 		break;
 	default:
 		throw Bad {"section " + std::string(name) + " has the type " + std::to_string(section.sh_type)};
@@ -99,8 +132,18 @@ void* addressOf(R (*function)(A...)) {
 	return reinterpret_cast<void*>(function);
 }
 
-/// The names LLVM may make up, with the addresses of those that every build links anyway. The others are looked up in
-/// the process.
+template <class... A>
+void* newAddress(void* (*function)(std::size_t, A...)) {
+	return addressOf(function);
+}
+
+template <class... A>
+void* deleteAddress(void (*function)(void*, A...) noexcept) {
+	return reinterpret_cast<void*>(function);
+}
+
+/// The names LLVM may make up or knows the meaning of, with the addresses of those that every build links anyway. The
+/// others are looked up in the process.
 const std::unordered_map<std::string, void*>& systemSymbols() {
 	static const std::unordered_map<std::string, void*> symbols = [] {
 		std::unordered_map<std::string, void*> table = {
@@ -112,6 +155,25 @@ const std::unordered_map<std::string, void*>& systemSymbols() {
 		    {"fmod", addressOf<double, double, double>(&::fmod)},
 		    {"fmodf", addressOf<float, float, float>(&::fmodf)},
 		};
+		// what spliced C++ code allocates with; the functions that this program is linked to, which it may have
+		// replaced
+		if constexpr (std::is_same_v<std::size_t, unsigned long>) {
+			using Align = std::align_val_t;
+			table.emplace("_Znwm", newAddress<>(&::operator new));
+			table.emplace("_Znam", newAddress<>(&::operator new[]));
+			table.emplace("_ZnwmSt11align_val_t", newAddress<Align>(&::operator new));
+			table.emplace("_ZnamSt11align_val_t", newAddress<Align>(&::operator new[]));
+			table.emplace("_ZdlPv", deleteAddress<>(&::operator delete));
+			table.emplace("_ZdaPv", deleteAddress<>(&::operator delete[]));
+			table.emplace("_ZdlPvSt11align_val_t", deleteAddress<Align>(&::operator delete));
+			table.emplace("_ZdaPvSt11align_val_t", deleteAddress<Align>(&::operator delete[]));
+#if defined(__cpp_sized_deallocation)
+			table.emplace("_ZdlPvm", deleteAddress<std::size_t>(&::operator delete));
+			table.emplace("_ZdaPvm", deleteAddress<std::size_t>(&::operator delete[]));
+			table.emplace("_ZdlPvmSt11align_val_t", deleteAddress<std::size_t, Align>(&::operator delete));
+			table.emplace("_ZdaPvmSt11align_val_t", deleteAddress<std::size_t, Align>(&::operator delete[]));
+#endif
+		}
 		// libm: what the LLVM intrinsics of the math operations and the library-call optimizer end up in
 		for (const char* function :
 		     {"sin",   "cos",    "tan",   "asin",     "acos",      "atan",         "atan2",       "sinh",
@@ -144,8 +206,8 @@ PayloadObjectInfo inspectPayloadObject(std::span<const uint8_t> object) {
 		const auto header = records<ELF::Elf64_Ehdr>(object, 0, 1, "ELF header").front();
 		if (std::memcmp(header.e_ident, ELF::ElfMagic, 4) != 0 || header.e_ident[ELF::EI_CLASS] != ELF::ELFCLASS64 ||
 		    header.e_ident[ELF::EI_DATA] != ELF::ELFDATA2LSB || header.e_type != ELF::ET_REL ||
-		    header.e_machine != ELF::EM_X86_64 || header.e_shentsize != sizeof(ELF::Elf64_Shdr)) {
-			throw Bad {"not a relocatable x86-64 ELF object"};
+		    header.e_machine != MACHINE || header.e_shentsize != sizeof(ELF::Elf64_Shdr)) {
+			throw Bad {std::string("not a relocatable ELF object for ") + MACHINE_NAME};
 		}
 		const auto sections = records<ELF::Elf64_Shdr>(object, header.e_shoff, header.e_shnum, "section table");
 		const auto contents = [&](uint64_t index) -> std::span<const uint8_t> {
@@ -223,7 +285,15 @@ void* systemSymbolAddress(const std::string& name) {
 	if (it == symbols.end()) {
 		return nullptr;
 	}
-	return it->second != nullptr ? it->second : llvm::sys::DynamicLibrary::SearchForAddressOfSymbol(name);
+	if (it->second != nullptr) {
+		return it->second;
+	}
+	if (void* address = llvm::sys::DynamicLibrary::SearchForAddressOfSymbol(name)) {
+		return address;
+	}
+	// LLVM searches only the libraries that it was told to load, which a process that has not compiled anything yet
+	// may not have done for itself
+	return ::dlsym(RTLD_DEFAULT, name.c_str());
 }
 
 } // namespace nautilus::compiler::mlir

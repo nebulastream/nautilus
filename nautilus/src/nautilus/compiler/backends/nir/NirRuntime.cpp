@@ -23,11 +23,10 @@ std::unordered_set<std::string> functionsNeedingCapture(const nir::Module& modul
 		for (const auto& inst : module.functionInsts(f)) {
 			const auto op = static_cast<nir::Op>(inst.op);
 			if (op == nir::Op::Div || op == nir::Op::Rem) {
-				direct[f] = direct[f] || (inst.flags & 2) != 0;
+				direct[f] = direct[f] || nir::isChecked(inst.flags);
 			} else if (op == nir::Op::Call || op == nir::Op::CallIndirect) {
 				const uint32_t* list = module.extra.data() + inst.c;
-				const uint32_t argc = list[0];
-				direct[f] = direct[f] || list[1 + argc] != nir::NO_UNWIND;
+				direct[f] = direct[f] || nir::callList(list).unwind() != nir::NO_UNWIND;
 				if (op == nir::Op::Call &&
 				    module.callees[inst.a].kind == static_cast<uint8_t>(nir::CalleeKind::Internal)) {
 					callees[f].push_back(module.callees[inst.a].target);

@@ -1,6 +1,6 @@
 /**
  * @file runtime.h
- * @brief The functions that compiled code calls by name (docs/plans/nautilus-0.4/19-aot.md §4.5).
+ * @brief The functions that compiled code calls by name (docs/plans/nautilus-0.4/21-aot.md §4.5).
  *
  * They are the library `nautilus-rt`, which depends on the C++ runtime and on nothing else of Nautilus: `nautilus`
  * links it, and so does a program that links code compiled ahead of time and no engine. The header is C, since the

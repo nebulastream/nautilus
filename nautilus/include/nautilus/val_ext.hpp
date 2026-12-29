@@ -57,15 +57,17 @@ public:
 	/// A value of a trace.
 	explicit ExtensionValue(const tracing::TypedValueRef& ref) : state(ref) {
 	}
-	ExtensionValue(const ExtensionValue& other) : state(tracing::traceCopy(other.state)), value(other.value) {
+	ExtensionValue(const ExtensionValue& other)
+	    : state(tracing::holdCopy(other.state), other.state.type), value(other.value) {
 	}
 	/// Copies, as the other val types do: the source can be assigned again, which must not change this value.
-	ExtensionValue(ExtensionValue&& other) : state(tracing::traceCopy(other.state)), value(other.value) {
+	ExtensionValue(ExtensionValue&& other)
+	    : state(tracing::holdCopy(other.state), other.state.type), value(other.value) {
 	}
 	/// Takes over @p temporary, the result of an operation, without recording a copy. The two share a reference, so
 	/// nothing may be assigned to @p temporary after this: it has to be about to go out of scope.
 	ExtensionValue(Adopt, ExtensionValue&& temporary)
-	    : state(static_cast<const tracing::TypedValueRef&>(temporary.state)), value(temporary.value) {
+	    : state(static_cast<tracing::TypedValueRef>(temporary.state)), value(temporary.value) {
 	}
 #else
 	explicit ExtensionValue(const Data& data) : value(data) {
@@ -79,7 +81,7 @@ public:
 	ExtensionValue& operator=(const ExtensionValue& other) {
 #ifdef ENABLE_TRACING
 		if (tracing::inTracer()) {
-			tracing::traceAssignment(state, other.state, static_cast<const tracing::TypedValueRef&>(state).type);
+			tracing::traceAssignment(state, other.state, state.type);
 		}
 #endif
 		value = other.value;
@@ -132,7 +134,7 @@ P rawArgument(const val<T>& operand) {
 #ifdef ENABLE_TRACING
 template <class P, class Data>
 val<P> addressArgument(const ExtensionValue<Data>& operand) {
-	return val<P>(static_cast<const tracing::TypedValueRef&>(operand.address().state));
+	return val<P>(static_cast<tracing::TypedValueRef>(operand.address().state));
 }
 template <class P, class T>
 const val<T>& addressArgument(const val<T>& operand) {

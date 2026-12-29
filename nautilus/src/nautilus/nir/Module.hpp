@@ -116,7 +116,8 @@ public:
 	uint32_t addExtra(std::span<const uint32_t> words);
 
 	/// Recomputes the interning tables from the sections, for modules assembled by writing the arrays directly (the
-	/// parser, the image loader). Of equal records the first one wins.
+	/// parser, the image loader). Of equal records the first one wins. The work waits for the next `intern…`: most
+	/// modules are finished when they get here and never intern again.
 	void rebuildIndexes();
 
 	/// A copy of the module's tables without the sections of function bodies (`insts`, `extra`, `blocks`, `functions`,
@@ -125,6 +126,8 @@ public:
 	/// Every section that is not a body is copied: a new section belongs in this function (the module-tables test
 	/// compares it with a full copy).
 	Module copyTables() const;
+	/// The same tables, moved out of this module, which keeps nothing but the function bodies.
+	Module takeTables();
 
 	/// Takes the interning tables of `from`, whose tables this module has a copy of (`copyTables`), instead of making
 	/// them again entry by entry. False, and nothing is taken, if `from` does not have one entry in them per record:
@@ -139,6 +142,27 @@ public:
 	std::span<const AllocaRecord> functionAllocas(uint32_t f) const;
 
 private:
+	/// Whether a table of `size` records is searched instead of its index. A module of a few names, signatures and
+	/// callees never makes an index, whose nodes would cost more than everything else these tables do.
+	bool searches(size_t size) {
+		if (!indexesStale_) {
+			return false;
+		}
+		if (size <= MAX_SEARCHED) {
+			return true;
+		}
+		buildIndexes();
+		return false;
+	}
+	static constexpr size_t MAX_SEARCHED = 8;
+	void ensureIndexes() {
+		if (indexesStale_) [[unlikely]] {
+			buildIndexes();
+		}
+	}
+	void buildIndexes();
+	/// The interning tables are empty and have to be made from the sections before they are used.
+	bool indexesStale_ = true;
 	std::unordered_map<std::string, uint32_t> nameIndex_;
 	std::map<std::vector<uint32_t>, uint32_t> signatureIndex_;
 	std::map<std::array<uint32_t, 4>, uint32_t> calleeIndex_;

@@ -6,11 +6,15 @@ nautilus_add_test(nautilus-tracing-unit-tests SOURCES
         NirTracerFrontendTest.cpp
         NirTracerPointersTest.cpp
         NirTracerTest.cpp
+        PathExplorerTest.cpp
+        TagRecorderTest.cpp
         TracingReportTest.cpp
-        TrieTest.cpp
 )
 # "Operations have source locations" looks for lines of its own file.
 set_source_files_properties(TracingReportTest.cpp PROPERTIES COMPILE_OPTIONS -g1)
+
+# These tests compare the tags of one call in the source, which an optimizer may duplicate.
+set_source_files_properties(TagRecorderTest.cpp PROPERTIES COMPILE_OPTIONS -O0)
 
 # The allocation counter of the direct NIR tracer. Its own executable, because it replaces the global operator new,
 # which the address and thread sanitizers define themselves: it is not built under them.

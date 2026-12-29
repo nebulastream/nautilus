@@ -41,6 +41,8 @@ enum class ImportClass : uint8_t {
 	SystemSymbol = 5,
 	Intrinsic = 6,
 	IntrinsicThunk = 7,
+	/// A symbol that a plugin of the backend registered by name, such as what inlined bitcode refers to.
+	RegisteredSymbol = 8,
 };
 
 struct PayloadImport {

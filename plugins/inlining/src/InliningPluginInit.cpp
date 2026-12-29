@@ -14,6 +14,7 @@
 #ifdef NAUTILUS_INLINING_MLIR_ENABLED
 #include "LLVMInliningUtils.hpp"
 #include "nautilus/compiler/backends/mlir/LLVMBackendHooks.hpp"
+#include "nautilus/compiler/backends/mlir/PayloadObject.hpp"
 #include <llvm/IR/Module.h>
 #endif
 
@@ -34,24 +35,19 @@ struct InliningPluginRegistrar {
 			nautilus::compiler::mlir::inlineFunctions(module);
 		};
 
-		// Hook 2: contribute the inline registry's (name -> address) pairs
-		// to the JIT's ORC symbol map. The symbol names are hex-formatted
-		// runtime addresses, matching the names used by the rewritten
-		// inlinable functions. NOTE: this iterates a snapshot of the table
-		// at hook-call time; symbols registered later (e.g. via a late
-		// dlopen) will not appear until the next JIT compile.
-		hooks.jitSymbolContributor = [](const nautilus::compiler::mlir::SymbolContributor& contribute) {
-			for (const auto& [key, value] : InlineFunctionRegistry::instance().getSymbolTable()) {
-				auto hexStr = nautilus::compiler::mlir::ptrToHex(value);
-				contribute(hexStr, value);
-			}
+		// Hook 2: the addresses of what the spliced functions refer to. The
+		// symbol names are hex-formatted runtime addresses, or those of the
+		// library functions that `inlineFunctions` gave their own name.
+		hooks.jitSymbolAddress = [](const std::string& name) {
+			void* address = nautilus::compiler::mlir::hexToPtr(name);
+			return address != nullptr ? address : nautilus::compiler::mlir::systemSymbolAddress(name);
 		};
 
 		// Hook 3: when lowering an external proxy call whose target has
 		// registered bitcode, emit the hex-formatted pointer address as the
 		// MLIR function name so the JIT-time inliner can pick it up. The
 		// name must match the format produced by `ptrToHex` elsewhere in
-		// the plugin so that `hexToPtr` round-trips and `jitSymbolContributor`
+		// the plugin so that `hexToPtr` round-trips and `jitSymbolAddress`
 		// resolves the same symbol — using `ptrToHex` here keeps those
 		// formats in lock-step.
 		hooks.callNameOverride = [](void* functionPtr) -> std::optional<std::string> {
@@ -59,6 +55,19 @@ struct InliningPluginRegistrar {
 				return std::nullopt;
 			}
 			return nautilus::compiler::mlir::ptrToHex(functionPtr);
+		};
+
+		// Hooks 4-6: what a cache needs to store code with inlined functions and to load it in another process.
+		// The bitcode that is spliced in is part of the key of the code, and what that bitcode refers to is found
+		// by the name it was registered with instead of by its address.
+		hooks.codeIdentity = [](void* functionPtr) {
+			return nautilus::compiler::mlir::inlineIdentity(functionPtr);
+		};
+		hooks.symbolName = [](void* address) {
+			return InlineFunctionRegistry::instance().getSymbolName(address);
+		};
+		hooks.symbolAddress = [](const std::string& name) {
+			return InlineFunctionRegistry::instance().getSymbolAddress(name);
 		};
 	}
 };

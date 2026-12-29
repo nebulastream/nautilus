@@ -19,6 +19,8 @@
 #include "nautilus/nir/ExtensionIds.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cstring>
+#include <llvm/ADT/StringSet.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/ExecutionEngine/Orc/CompileUtils.h>
 #include <llvm/IR/Constants.h>
@@ -30,6 +32,8 @@
 #include <llvm/MC/MCSubtargetInfo.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/xxhash.h>
+#include <llvm/TargetParser/AArch64TargetParser.h>
 #include <llvm/TargetParser/Host.h>
 #include <map>
 #include <mlir/Target/LLVMIR/Export.h>
@@ -43,30 +47,69 @@ constexpr const char* BACKEND = "mlir";
 constexpr auto CODEGEN_LEVEL = llvm::CodeGenOptLevel::Aggressive;
 
 constexpr bool platformHasPayloads() {
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 	return true;
 #else
 	return false;
 #endif
 }
 
-/// The instruction-set features the host has, as LLVM names them. Host detection knows every feature that makes code
-/// fault on a CPU without it; what a target machine enables beyond them is tuning.
-const llvm::StringMap<bool>& hostFeatures() {
+#if defined(__aarch64__)
+/// Whether code that uses the feature `name` faults on a CPU without it. The other features of a target machine are
+/// tuning. Linux reports only some of the extensions of an AArch64 CPU, and LLVM derives the others from its name, so
+/// what counts here is LLVM's list of extensions, and the versions of the architecture (`v8.2a`), which stand for
+/// several.
+bool isInstructionSetFeature(llvm::StringRef name) {
+	static const llvm::StringSet<> extensions = [] {
+		llvm::StringSet<> names;
+		for (const auto& extension : llvm::AArch64::Extensions) {
+			names.insert(extension.PosTargetFeature.ltrim('+'));
+		}
+		return names;
+	}();
+	return extensions.contains(name) || name.starts_with("v8") || name.starts_with("v9");
+}
+#else
+/// Whether code that uses the feature `name` faults on a CPU without it. Host detection knows every such feature; what
+/// a target machine enables beyond them is tuning.
+bool isInstructionSetFeature(llvm::StringRef name) {
 	static const llvm::StringMap<bool> features = llvm::sys::getHostCPUFeatures();
-	return features;
+	return features.contains(name);
+}
+#endif
+
+/// The instruction-set features `machine` compiles for.
+std::set<std::string> enabledFeatures(const llvm::TargetMachine& machine) {
+	std::set<std::string> enabled;
+	for (const auto& feature : machine.getMCSubtargetInfo()->getEnabledProcessorFeatures()) {
+		if (isInstructionSetFeature(feature.Key)) {
+			enabled.insert(feature.Key);
+		}
+	}
+	return enabled;
+}
+
+/// Whether the host has the instruction-set feature `name`, as LLVM names it.
+bool hostHasFeature(const std::string& name) {
+#if defined(__aarch64__)
+	// what LLVM compiles for on this host, and the baseline that it assumes of every CPU
+	static const std::set<std::string> features = [] {
+		auto& state = MLIRThreadState::current();
+		auto all = enabledFeatures(state.targetMachineFor("host", CODEGEN_LEVEL, /*relocatable=*/true));
+		all.merge(enabledFeatures(state.targetMachineFor("generic", CODEGEN_LEVEL, /*relocatable=*/true)));
+		return all;
+	}();
+	return features.contains(name);
+#else
+	static const llvm::StringMap<bool> features = llvm::sys::getHostCPUFeatures();
+	return features.lookup(name);
+#endif
 }
 
 /// The instruction-set features `machine` compiles for, sorted: `+avx2,+fma,...`.
 std::string featuresOf(const llvm::TargetMachine& machine) {
-	std::set<std::string> enabled;
-	for (const auto& feature : machine.getMCSubtargetInfo()->getEnabledProcessorFeatures()) {
-		if (hostFeatures().contains(feature.Key)) {
-			enabled.insert(feature.Key);
-		}
-	}
 	std::string text;
-	for (const auto& name : enabled) {
+	for (const auto& name : enabledFeatures(machine)) {
 		text += (text.empty() ? "+" : ",+") + name;
 	}
 	return text;
@@ -80,8 +123,7 @@ std::string missingFeature(const std::string& features) {
 		const auto entry = features.substr(begin, end - begin);
 		begin = end + 1;
 		if (entry.starts_with('+')) {
-			const auto known = hostFeatures().find(entry.substr(1));
-			if (known == hostFeatures().end() || !known->second) {
+			if (!hostHasFeature(entry.substr(1))) {
 				return entry.substr(1);
 			}
 		} else if (!entry.starts_with('-')) {
@@ -165,9 +207,8 @@ void* resolveImport(const nir::Module& module, const nir::PayloadImport& import,
 	switch (import.cls) {
 	case nir::ImportClass::Pointer:
 		inBounds(module.pointers.size());
-		if (module.pointers[import.index].mode == static_cast<uint8_t>(nir::PointerMode::ProcessLocal)) {
-			throw RuntimeException("import " + import.symbol + " is a raw address");
-		}
+		// A raw address (mode 0) is that of the module the payload is linked with, which is of this process: the code
+		// was compiled without it, perhaps for another module of the same shape (08 §2, "Raw addresses").
 		return nirbackend::resolvePointer(module, import.index, host);
 	case nir::ImportClass::Binding:
 		inBounds(module.bindings.size());
@@ -193,8 +234,136 @@ void* resolveImport(const nir::Module& module, const nir::PayloadImport& import,
 	case nir::ImportClass::Stub:
 		// the stub of a `funcaddr` exists for an imported callee only, and a payload has no imports (13 §5.7)
 		return nullptr;
+	case nir::ImportClass::RegisteredSymbol: {
+		const auto& hook = getLLVMBackendHooks().symbolAddress;
+		if (!hook || !import.symbol.starts_with(PAYLOAD_REGISTERED_PREFIX)) {
+			throw RuntimeException("import " + import.symbol + " needs a plugin that this process lacks");
+		}
+		return hook(import.symbol.substr(std::strlen(PAYLOAD_REGISTERED_PREFIX)));
+	}
 	}
 	return nullptr;
+}
+
+/// Whether the options and the plugins of this process make `preOptModuleTransform` change the module.
+bool transformsModule(const engine::Options& options) {
+	const auto& hooks = getLLVMBackendHooks();
+	return options.getOptionOrDefault("mlir.inline_invoke_calls", false) &&
+	       (hooks.preOptModuleTransform || hooks.jitSymbolAddress || hooks.callNameOverride);
+}
+
+/// Whether the plugin behind the transform can say what it put into a module (LLVMBackendHooks.hpp).
+bool transformIsPersistable() {
+	const auto& hooks = getLLVMBackendHooks();
+	return hooks.preOptModuleTransform && hooks.callNameOverride && hooks.codeIdentity && hooks.symbolName &&
+	       hooks.symbolAddress;
+}
+
+/// XXH3-128 of what the transform splices into the code of `module` in this process: the identities of its native
+/// callees that have one. Nothing if it splices nothing.
+std::optional<std::vector<uint8_t>> splicedCode(const nir::Module& module, const nirbackend::HostEnvironment& host) {
+	const auto& identity = getLLVMBackendHooks().codeIdentity;
+	std::vector<std::string> identities;
+	for (uint32_t i = 0; i < module.pointers.size(); ++i) {
+		if (module.pointers[i].kind != static_cast<uint8_t>(nir::PointerKind::Callee)) {
+			continue;
+		}
+		void* address = nullptr;
+		try {
+			address = nirbackend::resolvePointer(module, i, host);
+		} catch (...) {
+			continue; // the loader reports it
+		}
+		if (auto text = address != nullptr ? identity(address) : std::nullopt) {
+			identities.push_back(std::to_string(i) + ":" + *text + "\n");
+		}
+	}
+	if (identities.empty()) {
+		return std::nullopt;
+	}
+	std::string all;
+	for (const auto& text : identities) {
+		all += text;
+	}
+	const auto hash = llvm::xxh3_128bits(llvm::ArrayRef(reinterpret_cast<const uint8_t*>(all.data()), all.size()));
+	std::vector<uint8_t> bytes(16);
+	std::memcpy(bytes.data(), &hash.low64, 8);
+	std::memcpy(bytes.data() + 8, &hash.high64, 8);
+	return bytes;
+}
+
+/// The address that a symbol of the transform stands for: the transform names what it adds by its address in this
+/// process, as `0x…`.
+void* addressOfName(llvm::StringRef name) {
+	uintptr_t address = 0;
+	if (!name.starts_with("0x") || name.getAsInteger(0, address)) {
+		return nullptr;
+	}
+	return reinterpret_cast<void*>(address);
+}
+
+/// Gives the native callees of `module` the names by which the transform recognizes them. Returns the import symbol of
+/// every name it gave.
+std::map<std::string, std::string> nameCalleesForTransform(llvm::Module& llvmModule, const nir::Module& module,
+                                                           const std::vector<nir::PayloadImport>& imports,
+                                                           const nirbackend::HostEnvironment& host) {
+	std::map<std::string, std::string> renamed;
+	const auto& hook = getLLVMBackendHooks().callNameOverride;
+	for (const auto& import : imports) {
+		auto* function = import.cls == nir::ImportClass::Pointer ? llvmModule.getFunction(import.symbol) : nullptr;
+		if (function == nullptr || !function->isDeclaration()) {
+			continue;
+		}
+		void* address = nullptr;
+		try {
+			address = nirbackend::resolvePointer(module, import.index, host);
+		} catch (...) {
+			continue; // the loader reports it
+		}
+		const auto name = address != nullptr ? hook(address) : std::nullopt;
+		// one function called with two signatures has two declarations and one name: the first one is transformed
+		if (name && llvmModule.getNamedValue(*name) == nullptr) {
+			function->setName(*name);
+			renamed.emplace(*name, import.symbol);
+		}
+	}
+	return renamed;
+}
+
+/// After the transform: every address that is left as a name becomes an import. Returns why the module cannot be a
+/// payload, if it cannot.
+std::string importTransformedNames(llvm::Module& llvmModule, const std::map<std::string, std::string>& renamed,
+                                   std::vector<nir::PayloadImport>& imports) {
+	std::vector<llvm::GlobalValue*> declarations;
+	for (auto& global : llvmModule.global_values()) {
+		// a constant whose value the optimizer knew is one too
+		if (global.isDeclarationForLinker()) {
+			declarations.push_back(&global);
+		}
+	}
+	for (auto* global : declarations) {
+		const auto name = global->getName().str();
+		if (const auto it = renamed.find(name); it != renamed.end()) {
+			global->setName(it->second); // not inlined, or not everywhere: an entry of the pointer table as before
+			continue;
+		}
+		void* address = addressOfName(name);
+		if (address == nullptr || global->use_empty()) {
+			continue;
+		}
+		// what the inlined code refers to: in another process it is found by the name it was registered with
+		const auto registered = getLLVMBackendHooks().symbolName(address);
+		if (!registered) {
+			return "inlining: an address without a registered name";
+		}
+		const auto symbol = PAYLOAD_REGISTERED_PREFIX + *registered;
+		if (llvmModule.getNamedValue(symbol) != nullptr) {
+			return "inlining: " + *registered + " is registered for two addresses";
+		}
+		global->setName(symbol);
+		imports.push_back({symbol, nir::ImportClass::RegisteredSymbol, 0});
+	}
+	return {};
 }
 
 } // namespace
@@ -212,12 +381,17 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 	if (!module->imports.empty()) {
 		return {nullptr, "imports"};
 	}
-	if (options.getOptionOrDefault("mlir.inline_invoke_calls", false)) {
-		const auto& hooks = getLLVMBackendHooks();
-		if (hooks.preOptModuleTransform || hooks.jitSymbolContributor || hooks.callNameOverride) {
-			// the hooks put bitcode that this process registered, and its addresses, into the module (07 §2)
-			return {nullptr, "inlining"};
-		}
+	// An extension operation or type that the backend does not lower by itself is legalized before a compile: it
+	// becomes its expansion or a call of its native fallback, an intrinsic that the image does not list. A payload
+	// refers to the tables of the image by index (07 §2.1), so such a module has none, and the image is compiled.
+	if (passes::usesExtensions(*module) && !passes::supportsExtensions(*module, mlirExtensionTarget())) {
+		return {nullptr, "extension.legalized"};
+	}
+	// The hooks put bitcode that this process registered, and its addresses, into the module (07 §2.1). That can be
+	// stored if the plugin says what the bitcode is (the cache has it in its key) and names the addresses.
+	const bool transforms = transformsModule(options);
+	if (transforms && !transformIsPersistable()) {
+		return {nullptr, "inlining"};
 	}
 	const auto cancelled = [&] {
 		return compileContext.cancellation != nullptr && compileContext.cancellation->cancelled();
@@ -226,6 +400,13 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 		return {nullptr, "cancelled"};
 	}
 	const auto start = std::chrono::steady_clock::now();
+	auto phaseStart = start;
+	const auto endPhase = [&](const char* name) {
+		if (statistics != nullptr) {
+			statistics->recordTimingMs(name, phaseStart);
+		}
+		phaseStart = std::chrono::steady_clock::now();
+	};
 	auto& state = MLIRThreadState::current();
 	auto& context = state.context(options.getOptionOrDefault("mlir.enableMultithreading", false));
 	auto& machine = state.targetMachineFor(options.getOptionOrDefault<std::string>("engine.mlir.targetCpu", "host"),
@@ -237,6 +418,7 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 	}
 	auto lowered =
 	    lowerNirToMLIR(context, *module, compileContext.host, options, &intrinsics, nullptr, NirLinkage::Persistable);
+	endPhase("artifact.payloadLowering.ms");
 	if (cancelled()) {
 		return {nullptr, "cancelled"};
 	}
@@ -257,13 +439,35 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 		return {nullptr, "embeddedAddress"};
 	}
 	markAddressBarriers(*llvmModule);
+	endPhase("artifact.payloadMlir.ms");
 	if (cancelled()) {
 		return {nullptr, "cancelled"};
 	}
+	std::map<std::string, std::string> renamed;
+	if (transforms) {
+		renamed = nameCalleesForTransform(*llvmModule, *module, lowered.imports, compileContext.host);
+	}
+	// runs the transform before its passes
 	if (auto err = LLVMIROptimizer::getLLVMOptimizerPipeline(options, compileContext.dumpHandler,
 	                                                         &machine)(llvmModule.get())) {
 		throw RuntimeException("Could not optimize the LLVM module: " + llvm::toString(std::move(err)));
 	}
+	if (transforms) {
+		if (auto reason = importTransformedNames(*llvmModule, renamed, lowered.imports); !reason.empty()) {
+			return {nullptr, std::move(reason)};
+		}
+		// Not checked for embedded addresses again: an integer that the spliced code uses as a pointer is a constant
+		// of its source (a sentinel, what a sanitizer compares with), the same wherever this bitcode is, and the
+		// bitcode is part of the payload's identity. The transform itself refers to addresses by name only.
+		// Spliced bitcode brings the requests of its translation unit to the static linker (autolinked libraries).
+		// They mean nothing for code that is linked into a process, and the object would have sections for them.
+		for (const char* name : {"llvm.linker.options", "llvm.dependent-libraries"}) {
+			if (auto* metadata = llvmModule->getNamedMetadata(name)) {
+				metadata->eraseFromParent();
+			}
+		}
+	}
+	endPhase("artifact.payloadOptimize.ms");
 	if (cancelled()) {
 		return {nullptr, "cancelled"};
 	}
@@ -271,6 +475,7 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 	if (!object) {
 		throw RuntimeException("Could not generate the object of a payload: " + llvm::toString(object.takeError()));
 	}
+	endPhase("artifact.payloadCodegen.ms");
 
 	auto payload = std::make_shared<nir::NativePayload>();
 	const auto* begin = reinterpret_cast<const uint8_t*>((*object)->getBufferStart());
@@ -293,6 +498,9 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 		}
 	}
 	payload->backend = BACKEND;
+	if (transforms) {
+		payload->inlinedBitcode = splicedCode(*module, compileContext.host);
+	}
 	payload->tier = 1;
 	payload->llvmVersion = LLVM_VERSION_STRING;
 	payload->triple = machine.getTargetTriple().str();
@@ -306,15 +514,43 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 	return {std::move(payload), {}};
 }
 
+std::vector<std::string> MLIRNirBackend::payloadDependence(const std::vector<void*>& addresses,
+                                                           const engine::Options& options) const {
+	std::vector<std::string> result(addresses.size());
+	const bool handlers = options.getOptionOrDefault("mlir.enableIntrinsics", true);
+	const bool transforms = transformsModule(options);
+	const auto& identity = getLLVMBackendHooks().codeIdentity;
+	for (size_t i = 0; i < addresses.size(); ++i) {
+		if (handlers && MLIRIntrinsicPluginRegistry::instance().handles(addresses[i])) {
+			result[i] = "*"; // the handler expands calls of the function, and has no name
+		} else if (transforms && !identity) {
+			result[i] = "*";
+		} else if (transforms) {
+			if (auto text = identity(addresses[i])) {
+				result[i] = "inline:" + *text;
+			}
+		}
+	}
+	return result;
+}
+
 std::string MLIRNirBackend::payloadTarget(const engine::Options& options) const {
 	if (!platformHasPayloads()) {
 		return {};
 	}
-	const auto& machine = MLIRThreadState::current().targetMachineFor(
-	    options.getOptionOrDefault<std::string>("engine.mlir.targetCpu", "host"), CODEGEN_LEVEL, /*relocatable=*/true);
-	return std::string(LLVM_VERSION_STRING) + "\n" + machine.getTargetTriple().str() + "\n" +
-	       machine.createDataLayout().getStringRepresentation() + "\n" + machine.getTargetCPU().str() + "\n" +
-	       featuresOf(machine);
+	// A cache asks for every module that it looks up, and the text of a CPU never changes. Per thread, as the machines.
+	const auto cpu = options.getOptionOrDefault<std::string>("engine.mlir.targetCpu", "host");
+	static thread_local std::map<std::string, std::string> texts;
+	auto text = texts.find(cpu);
+	if (text == texts.end()) {
+		const auto& machine = MLIRThreadState::current().targetMachineFor(cpu, CODEGEN_LEVEL, /*relocatable=*/true);
+		text = texts
+		           .emplace(cpu, std::string(LLVM_VERSION_STRING) + "\n" + machine.getTargetTriple().str() + "\n" +
+		                             machine.createDataLayout().getStringRepresentation() + "\n" +
+		                             machine.getTargetCPU().str() + "\n" + featuresOf(machine))
+		           .first;
+	}
+	return text->second;
 }
 
 nirbackend::LoadedPayload MLIRNirBackend::loadPayload(const std::shared_ptr<const nir::Module>& module,
@@ -346,7 +582,15 @@ nirbackend::LoadedPayload MLIRNirBackend::loadPayload(const std::shared_ptr<cons
 		return {nullptr, "cpuFeature: " + missing};
 	}
 	if (payload.inlinedBitcode) {
-		return {nullptr, "inlining"}; // no payload with spliced bitcode is made in 0.4
+		// The code has functions of the application in it: only for the same functions in this process, and what they
+		// refer to is found through the plugin that spliced them.
+		if (!transformsModule(compileContext.options) || !transformIsPersistable() ||
+		    splicedCode(*module, compileContext.host) != payload.inlinedBitcode) {
+			return {nullptr, "inlining"};
+		}
+	} else if (transformsModule(compileContext.options) && transformIsPersistable() &&
+	           splicedCode(*module, compileContext.host)) {
+		return {nullptr, "inlining"}; // this process would inline what the payload calls
 	}
 	const auto info = inspectPayloadObject(payload.object);
 	if (!info.error.empty()) {

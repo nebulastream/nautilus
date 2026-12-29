@@ -1,7 +1,7 @@
 #include "nautilus/compiler/backends/mlir/ExceptionPersonality.hpp"
 
-// Native payloads exist for ELF x86-64 only (07 §2.1), so nothing asks for these addresses elsewhere.
-#if defined(__linux__) && defined(__x86_64__) && __has_include(<unwind.h>)
+// Native payloads exist for ELF only (07 §2.1), so nothing asks for these addresses elsewhere.
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) && __has_include(<unwind.h>)
 #include <type_traits>
 #include <unwind.h>
 

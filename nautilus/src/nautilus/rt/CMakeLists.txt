@@ -1,4 +1,4 @@
-# nautilus-rt: what compiled code calls by name, and the exceptions it throws (docs/plans/nautilus-0.4/19-aot.md §4.5).
+# nautilus-rt: what compiled code calls by name, and the exceptions it throws (docs/plans/nautilus-0.4/21-aot.md §4.5).
 # It must link without `nautilus`: code compiled ahead of time runs with this library alone. `nautilus` links it, so
 # that a process has one definition of the helpers and of the exception types.
 add_library(nautilus-rt STATIC

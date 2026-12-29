@@ -1,37 +1,42 @@
-
 #pragma once
 
-#include "Trie.hpp"
-#include <memory>
-#include <ostream>
-#include <vector>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <span>
 
 namespace nautilus::tracing {
 
-/**
- * @brief The tag address references a function on the callstack.
- */
+/// A return address on the call stack.
 using TagAddress = uint64_t;
-using Tag = TrieNode<TagAddress>;
 
-/**
- * @brief The tag identifies a specific executed operation in the interpreter.
- * It is represented by a list of all stack frame addresses between the operation and the execution root.
- */
-class TagVector {
-public:
-	/**
-	 * @brief Constructor to create a new tag.
-	 * @param addresses
-	 */
-	TagVector(const std::vector<TagAddress>& addresses);
+/// The call stack of a traced operation, from the innermost return address to the one in the root of its recorder.
+/// Two operations of a recorder have the same stack if `isSameStack` holds for their tags: a recorder may make several
+/// tags for a stack, since most stacks are met once and the tag map compares them anyway.
+struct Tag {
+	/// Of the addresses and the recorder.
+	uint64_t hash;
+	uint32_t depth;
+	/// The recorder that made it: scopes with the same stack below their roots do not share operations.
+	uint32_t recorder;
+	/// The tag that followed this one the last time: a loop repeats its operations in the same order.
+	Tag* next;
 
-	friend std::ostream& operator<<(std::ostream& os, const TagVector& tag);
+	[[nodiscard]] std::span<const TagAddress> addresses() const {
+		return {stack(), depth};
+	}
 
-	const std::vector<TagAddress>& getAddresses();
+	[[nodiscard]] bool isSameStack(const Tag& other) const {
+		return hash == other.hash && depth == other.depth && recorder == other.recorder &&
+		       std::equal(stack(), stack() + depth, other.stack());
+	}
 
 private:
-	std::vector<TagAddress> addresses;
+	friend class TagRecorder;
+	/// `depth` addresses and then a zero, behind the tag.
+	[[nodiscard]] const TagAddress* stack() const {
+		return reinterpret_cast<const TagAddress*>(this + 1);
+	}
 };
 
 } // namespace nautilus::tracing

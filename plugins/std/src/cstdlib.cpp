@@ -41,4 +41,51 @@ val<long long> atoll(const val<const char*>& str) noexcept {
 	return invoke<>(+[](const char* str) noexcept { return std::atoll(str); }, str);
 }
 
+// The end pointer of the C functions is a `char**` although the string is const; the wrappers take a `const char**`.
+val<long> strtol(const val<const char*>& str, const val<const char**>& str_end, const val<int>& base) noexcept {
+	return invoke<>(
+	    +[](const char* str, const char** end, int base) noexcept {
+		    return std::strtol(str, const_cast<char**>(end), base);
+	    },
+	    str, str_end, base);
+}
+
+val<long long> strtoll(const val<const char*>& str, const val<const char**>& str_end, const val<int>& base) noexcept {
+	return invoke<>(
+	    +[](const char* str, const char** end, int base) noexcept {
+		    return std::strtoll(str, const_cast<char**>(end), base);
+	    },
+	    str, str_end, base);
+}
+
+val<unsigned long> strtoul(const val<const char*>& str, const val<const char**>& str_end,
+                           const val<int>& base) noexcept {
+	return invoke<>(
+	    +[](const char* str, const char** end, int base) noexcept {
+		    return std::strtoul(str, const_cast<char**>(end), base);
+	    },
+	    str, str_end, base);
+}
+
+val<unsigned long long> strtoull(const val<const char*>& str, const val<const char**>& str_end,
+                                 const val<int>& base) noexcept {
+	return invoke<>(
+	    +[](const char* str, const char** end, int base) noexcept {
+		    return std::strtoull(str, const_cast<char**>(end), base);
+	    },
+	    str, str_end, base);
+}
+
+val<float> strtof(const val<const char*>& str, const val<const char**>& str_end) noexcept {
+	return invoke<>(
+	    +[](const char* str, const char** end) noexcept { return std::strtof(str, const_cast<char**>(end)); }, str,
+	    str_end);
+}
+
+val<double> strtod(const val<const char*>& str, const val<const char**>& str_end) noexcept {
+	return invoke<>(
+	    +[](const char* str, const char** end) noexcept { return std::strtod(str, const_cast<char**>(end)); }, str,
+	    str_end);
+}
+
 } // namespace nautilus

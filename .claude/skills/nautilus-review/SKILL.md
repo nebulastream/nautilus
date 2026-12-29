@@ -228,13 +228,15 @@ Overloaded operators in C++ **always evaluate both operands** — this is a lang
 val<bool> result = select(a, b, val<bool>(false));   // a && b, with short-circuit on b's trace
 ```
 
-Or build the structure with two `if`s. See `include/nautilus/val_bool.hpp` lines around 538–577 for the overload set.
+Or set the option `tracing.shortCircuit`, with which compiled code skips the right operand of every `&&` and `||` of two
+`val`s without a pass of the tracer (`docs/val-type.md`, "Short-circuit evaluation"); interpreted functions still
+evaluate both. Or build the structure with two `if`s. See `include/nautilus/val_bool.hpp` lines around 538–577 for the overload set.
 
 ### D. Constants, types, and folding
 
 #### D1. Wrapping a literal in `val<T>` only to pass it as an operand
 
-`val<int32_t>(0) + x` records the `0` as a constant of its own. That's fine — the conversion (`src/nautilus/conversion/`) folds the operation if the other operand is also constant. But avoid wrapping `static_val` constants where the framework already handles the propagation natively — the unrolled trace already has the constant inline.
+`val<int32_t>(1) + x` records a variable for the `1`, as for any `val`; in `1 + x` the literal is a part of the operation. The generated code is the same, since the conversion (`src/nautilus/conversion/`) replaces the variable by its constant, but the trace is longer. Also avoid wrapping `static_val` constants where the framework already handles the propagation natively — the unrolled trace already has the constant inline.
 
 #### D2. Implicit cross-width conversions in arithmetic
 

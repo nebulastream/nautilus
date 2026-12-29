@@ -107,7 +107,9 @@ first compile. An executable stays valid after its module and its engine are dis
 
 A raw pointer keeps the tier the function had when it was asked for; calls by name and by handle move to the optimized
 tier once it is ready. `nautilus_executable_tier` and `nautilus_executable_promotion` tell where that stands,
-`nautilus_executable_promote` asks for it, and `nautilus_executable_wait_for_promotion` waits for it.
+`nautilus_executable_promote` asks for it, and `nautilus_executable_wait_for_promotion` waits for it. By default a
+function moves when it was called often enough ([engine.md](engine.md#policy)), so `nautilus_executable_tier` stays 0
+while one function of the executable is not hot: do not wait for it in a loop, call `nautilus_executable_promote`.
 `nautilus_executable_explain` gives a report as text.
 
 ## Native functions
@@ -169,7 +171,9 @@ A module can refer to things outside of it in ways that survive a restart of the
 | memory that changes with every compile or load | `nautilus_build_binding` | `nautilus_options_set_binding` |
 
 `nautilus_engine_set_namer` and `nautilus_engine_set_resolver` install the callbacks before the engine compiles for the
-first time. `nautilus_options_set_resolver` replaces the resolver for one compile or load.
+first time. `nautilus_options_set_resolver` replaces the resolver for one compile or load. What the callback is given as
+`user` must outlive the engine, because a second tier may still be compiled when the executable is disposed of already;
+`nautilus_options_set_owned_resolver` takes it over instead, and releases it when nothing needs it any more.
 
 <!-- example-context
 #include <nautilus/c/engine.h>

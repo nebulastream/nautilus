@@ -41,10 +41,10 @@ bool hoistable(const MInst& mi, const nir::Module& m, bool useExtensionTraits) {
 	case Op::Div:
 	case Op::Rem:
 		// a float division never throws, and an integer one whose check was dropped cannot (13 §5.10)
-		return (inst.flags & 2) == 0;
+		return !nir::isChecked(inst.flags);
 	case Op::Call: {
 		const auto& callee = m.callees[inst.a];
-		return nir::attrsImply(callee.attrs, nir::GUARANTEE_MASK) && mi.list[1 + mi.list[0]] == nir::NO_UNWIND;
+		return nir::attrsImply(callee.attrs, nir::GUARANTEE_MASK) && nir::callList(mi.list).unwind() == nir::NO_UNWIND;
 	}
 	default:
 		return (info->flags & nir::OpPure) != 0;

@@ -25,8 +25,8 @@ control). A plugin that needs an operation of its own does not add one here: see
       `nautilus/test/nir-tests/Verifier*Test.cpp`.
 - [ ] Printer and parser: `Printer.cpp` (`instruction`), `Parser.cpp` (`op`); `Graph.cpp` if it is a new kind of
       terminator or may unwind.
-- [ ] If it has an `extra` list or a table operand: `Operands.hpp` (`forEachRef`), `Rewriter.cpp` (`rewriteList`),
-      `Canonicalize.cpp` (`list`, `field`), `Builder.cpp` (use counts), `VerifierFunction.cpp` (`listLength`).
+- [ ] If it has an `extra` list or a table operand: `Operands.hpp` (`forEachRef`),
+      `Canonicalize.cpp` (`list`, `field`), `VerifierFunction.cpp` (`listLength`), `passes/MutableFunction.cpp`.
 
 **Frontend**
 - [ ] The `val<T>` operator or function that records it, the hook in `tracing/TracingInterface.hpp`, and `NirTracer`

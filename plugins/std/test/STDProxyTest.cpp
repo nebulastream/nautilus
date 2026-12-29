@@ -2,8 +2,6 @@
 #include "ProgramTest.hpp"
 #include "nautilus/std/cmath.h"
 #include "nautilus/std/cstdlib.h"
-#include <cstdlib>
-#include <cstring>
 
 namespace nautilus::engine {
 
@@ -19,33 +17,6 @@ val<T> sinTest(val<T> x) {
 
 auto getInt(val<const char*> str) {
 	return atoi(str);
-}
-
-/// The sum of the `count` elements of an array from `calloc`, or -1 if there is no array.
-val<int64_t> callocSum(val<size_t> count) {
-	val<void*> memory = calloc(count, val<size_t>(sizeof(int64_t)));
-	if (memory == nullptr) {
-		return val<int64_t>(-1);
-	}
-	auto values = static_cast<val<int64_t*>>(memory);
-	val<int64_t> sum = 0;
-	for (val<size_t> i = 0; i < count; i = i + 1) {
-		sum = sum + values[i];
-	}
-	free(memory);
-	return sum;
-}
-
-PROGRAM_TEST("cstdlib/calloc", callocSum) {
-	// leave blocks of the sizes that the calls below ask for in the allocator, with every bit set
-	for (size_t count : {size_t(100), size_t(64)}) {
-		void* dirty = std::malloc(count * sizeof(int64_t));
-		std::memset(dirty, 0xFF, count * sizeof(int64_t));
-		std::free(dirty);
-	}
-	// 100 is no alignment, 64 is one: `calloc` has to take neither as such
-	REQUIRE(f(size_t(100)) == 0);
-	REQUIRE(f(size_t(64)) == 0);
 }
 
 PROGRAM_TEST("cstdlib/atoi", getInt) {

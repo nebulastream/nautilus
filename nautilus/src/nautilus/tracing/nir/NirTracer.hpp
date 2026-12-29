@@ -20,7 +20,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -57,18 +56,18 @@ class NirTracer final : public TracingInterface {
 public:
 	TypedValueRef& registerFunctionArgument(Type type, size_t index) override;
 	TypedValueRef& traceConstant(Type type, const ConstantLiteral& value) override;
+	TypedValueRef constantOperand(Type type, uint64_t bits) override;
 	TypedValueRef& traceAlloca(size_t size, size_t align) override;
-	TypedValueRef& traceCopy(const TypedValueRef& ref) override;
+	TypedValueRef& traceCopy(TypedValueRef ref) override;
 	void noteExplicitCopy() override {
 		nextCopyExplicit_ = true;
 	}
-	TypedValueRef& traceBinaryOp(Op op, Type resultType, const TypedValueRef& left,
-	                             const TypedValueRef& right) override;
-	TypedValueRef& traceUnaryOp(Op op, Type resultType, const TypedValueRef& input) override;
-	TypedValueRef& traceTernaryOp(Op op, Type resultType, const TypedValueRef& first, const TypedValueRef& second,
-	                              const TypedValueRef& third) override;
-	void traceReturnOperation(Type type, const TypedValueRef& ref) override;
-	void traceAssignment(const TypedValueRef& target, const TypedValueRef& source, Type resultType) override;
+	TypedValueRef& traceBinaryOp(Op op, Type resultType, TypedValueRef left, TypedValueRef right) override;
+	TypedValueRef& traceUnaryOp(Op op, Type resultType, TypedValueRef input) override;
+	TypedValueRef& traceTernaryOp(Op op, Type resultType, TypedValueRef first, TypedValueRef second,
+	                              TypedValueRef third) override;
+	void traceReturnOperation(Type type, TypedValueRef ref) override;
+	void traceAssignment(TypedValueRef target, TypedValueRef source, Type resultType) override;
 	TypedValueRef& traceCall(void* fptn, Type resultType, const std::vector<TypedValueRef>& arguments,
 	                         FunctionAttributes fnAttrs) override;
 	TypedValueRef& traceCallWithExceptionHandling(void* fptn, Type resultType,
@@ -83,16 +82,18 @@ public:
 	                                                      const std::vector<TypedValueRef>& arguments,
 	                                                      FunctionAttributes fnAttrs,
 	                                                      void* captureFunc = nullptr) override;
-	TypedValueRef& traceNautilusCall(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper,
-	                                 Type resultType, const std::vector<TypedValueRef>& arguments,
-	                                 FunctionAttributes fnAttrs) override;
+	TypedValueRef& traceNautilusCall(const NautilusFunctionDefinition* definition,
+	                                 const std::function<void()>& fwrapper, Type resultType,
+	                                 const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs) override;
 	TypedValueRef& traceNautilusCallWithExceptionHandling(const NautilusFunctionDefinition* definition,
-	                                                      std::function<void()> fwrapper, Type resultType,
+	                                                      const std::function<void()>& fwrapper, Type resultType,
 	                                                      const std::vector<TypedValueRef>& arguments,
 	                                                      FunctionAttributes fnAttrs) override;
 	TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
-	                                        std::function<void()> fwrapper) override;
-	bool traceBool(const TypedValueRef& value, double probability) override;
+	                                        const std::function<void()>& fwrapper) override;
+	bool traceBool(TypedValueRef value, double probability) override;
+	TypedValueRef& traceShortCircuit(TypedValueRef left) override;
+	TypedValueRef& traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right, double probability) override;
 	void traceRegion(std::function<void()>& regionFunction, const RegionAttributes& attributes) override;
 	TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
 	                          std::span<const uint32_t> immediates, uint8_t flags) override;
@@ -122,8 +123,8 @@ public:
 	NirTracer();
 
 	/// Traces all functions of the list, and the Nautilus functions they invoke, into one pre-SSA module: the first
-	/// function is the exported entry, the others internal, in the order they were first seen. @p arena backs the tag
-	/// trie and must outlive the call only.
+	/// function is the exported entry, the others internal, in the order they were first seen. @p arena backs the
+	/// tags and must outlive the call only.
 	static NirTraceResult Trace(std::list<compiler::CompilableFunction>& functions, const engine::Options& options,
 	                            common::Arena& arena);
 
@@ -143,7 +144,9 @@ private:
 	TypedValueRef& follow();
 	/// The same, and compares @p operands (a function that returns their hash) with the recorded ones after a merge.
 	template <typename Operands>
-	TypedValueRef& follow(Operands&& operands);
+	__attribute__((always_inline)) inline TypedValueRef& follow(Operands&& operands);
+	/// Takes @p operation, which is the next one of the recording, after a merge; NONE ends the pass.
+	TypedValueRef& followTo(uint32_t operation);
 	/// Fails (NAUT-T006) if @p operation was recorded with other operands than those with the hash @p operands: the
 	/// merge would drop the ones of this path.
 	void checkOperands(uint32_t operation, uint32_t operands);
@@ -160,7 +163,8 @@ private:
 	std::optional<bool> followBranch(const Snapshot& tag);
 	/// @p operands returns the hash of the operands (`checkOperands`).
 	template <typename Operands, typename OnCreation>
-	TypedValueRef& traceOperation(Operands&& operands, OnCreation&& onCreation);
+	__attribute__((always_inline)) inline TypedValueRef& traceOperation(Operands&& operands, OnCreation&& onCreation,
+	                                                                    const OperandConstants& constants = {});
 	/// The snapshot of the operation being recorded: a frame walk and a hash of the static and alive values. An
 	/// optimistic scope (explicit constructs, 01 §5.2) records its operations without one, which is a snapshot with no
 	/// tag; @p force takes it anyway, for the constructs and regions that are memo keys.
@@ -175,8 +179,7 @@ private:
 	void initConstructScope(NirTracer& parent, uint32_t entry, uint32_t exit, TagRecorder& recorder, ScopeKind kind);
 	/// Runs @p scopeBody as a scope of kind @p kind of this scope, between @p entry and @p exit, and takes the
 	/// destructor list it ends with back.
-	void runConstructScope(std::function<void()>& scopeBody, uint32_t entry, uint32_t exit, ScopeKind kind,
-	                       TagAddress root);
+	void runConstructScope(std::function<void()>& scopeBody, uint32_t entry, uint32_t exit, ScopeKind kind);
 	/// Ends the pass of an arm, loop body or step: the jump to the construct's continuation.
 	void constructExit();
 	/// Ends the current block with a branch to one of two blocks; with @p tag null nothing merges with it.
@@ -214,6 +217,13 @@ private:
 	NirTracer& acquireChildScope();
 	std::string describeCurrentFunction() const;
 
+	/// The instruction of a binary operation; records the conversion it needs of an operand before.
+	::nautilus::nir::Inst binaryInst(Op op, Type resultType, TypedValueRef left, TypedValueRef right);
+	/// The binary operations that need more than their instruction.
+	::nautilus::nir::Inst specialBinaryInst(Op op, Type resultType, TypedValueRef left, TypedValueRef right);
+	/// Records an operation that is the one instruction @p inst, which defines its result unless @p type is void.
+	/// @p operands is what `checkOperands` compares, 0 if it is set elsewhere or not known.
+	TypedValueRef& record(const Snapshot& tag, const ::nautilus::nir::Inst& inst, Type type, uint32_t operands = 0);
 	/// Records the operations of the traced operations; each is a group of records handed to `FlatTrace`.
 	TypedValueRef& finish(uint32_t first, const Snapshot& tag, TypedValueRef result);
 	TypedValueRef& finish(uint32_t first, const Snapshot& tag, uint32_t resultRecord, Type resultType);
@@ -221,8 +231,6 @@ private:
 	                          uint32_t b = 0, uint32_t c = 0);
 	::nautilus::nir::Ref emitCast(::nautilus::nir::Ref value, uint8_t kind, ::nautilus::nir::TypeId to);
 	::nautilus::nir::Ref emitConversion(const TypedValueRef& source, Type target);
-	::nautilus::nir::Ref emitBinary(::nautilus::nir::Op op, Type resultType, const TypedValueRef& a,
-	                                const TypedValueRef& b, uint8_t flags = 0, uint32_t c = 0);
 	TypedValueRef& recordCallRecord(uint32_t first, const Snapshot& tag, uint32_t callee, bool exceptionHandling,
 	                                Type resultType, const std::vector<TypedValueRef>& arguments,
 	                                FunctionAttributes fnAttrs, bool external, void* captureFunc);
@@ -239,7 +247,7 @@ private:
 	uint32_t pointerEntry(::nautilus::nir::PointerKind kind, std::string_view name);
 	uint32_t signatureOf(Type result, const std::vector<TypedValueRef>& arguments);
 	uint32_t cleanupList();
-	uint32_t nautilusFunctionIndex(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper,
+	uint32_t nautilusFunctionIndex(const NautilusFunctionDefinition* definition, const std::function<void()>& fwrapper,
 	                               FunctionAttributes fnAttrs, bool takesAddress);
 	const TypedValueRef& valueOf(const TypedValueRef& ref) const {
 		return ref;
@@ -264,16 +272,10 @@ private:
 	NirTracer* parent_ = nullptr;
 	NirTracer* session_ = this;
 
-	struct RegionRecord {
-		uint32_t entryBlock;
-		uint32_t exitBlock;
-	};
 	struct RegionScopeState {
 		uint32_t exitBlock = 0;
 		RegionAttributes attributes;
 		std::optional<Snapshot> exitSnapshot;
-		/// by the region's entry block: a replay finds the region it re-enters by the block its recorded path enters
-		std::unordered_map<uint32_t, RegionRecord> regionMemo;
 		PathExplorer explorer;
 		std::deque<TagRecorder> tagRecorders;
 		std::unique_ptr<NirTracer> childScope;
@@ -344,14 +346,21 @@ private:
 	bool continueAfterMerge_ = true;
 	/// `tracing.checkOperands` (on the session's tracer).
 	bool checkOperands_ = true;
+	/// `tracing.shortCircuit` (on the session's tracer).
+	bool shortCircuit_ = true;
+	/// Whether the `&&` or `||` of the marker @p marker evaluates its right operand whatever the left one is: what was
+	/// recorded since the marker is short, cannot fault and has no effect.
+	[[nodiscard]] bool speculatesShortCircuit(uint32_t marker) const;
 	bool unwindEnabled_ = false;
 	bool unwindThrown_ = false;
 
 	std::vector<StaticVarHolder> staticVars;
 	AliveVariableHash aliveVars;
 	bool paused_ = false;
-	/// The arena of the trie nodes; set on the session's tracer and read through `session_`.
+	/// The arena of the tags; set on the session's tracer and read through `session_`.
 	common::Arena* arena_ = nullptr;
+	/// The id of the last tag recorder (on the session's tracer).
+	uint32_t lastRecorder_ = 0;
 	TypedValueRef dummyRef_ = {0, Type::v};
 	/// What a traced operation hands back; the `val<T>` copies it before the next call.
 	TypedValueRef result_ = {0, Type::v};

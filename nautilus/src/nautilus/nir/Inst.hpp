@@ -5,7 +5,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <span>
+#include <type_traits>
 
 namespace nautilus::nir {
 
@@ -162,6 +164,145 @@ enum class CastKind : uint8_t {
 };
 constexpr uint8_t CAST_KIND_MASK = 15;
 
+constexpr CastKind castKind(uint8_t flags) {
+	return static_cast<CastKind>(flags & CAST_KIND_MASK);
+}
+
+/// `sext` or `zext`: the casts that widen an integer.
+constexpr bool isIntegerExtension(CastKind kind) {
+	return kind == CastKind::Sext || kind == CastKind::Zext;
+}
+
+/// The predicate of a `cmp` (the low three bits of its flags, 13-nir-spec.md §5.4). The order is that of the text
+/// form; tables are indexed with it, so it is a plain enum.
+enum CmpPredicate : uint8_t {
+	CMP_EQ = 0,
+	CMP_NE = 1,
+	CMP_LT = 2,
+	CMP_LE = 3,
+	CMP_GT = 4,
+	CMP_GE = 5,
+};
+constexpr uint8_t CMP_PREDICATE_MASK = 7;
+/// Bit 3 of the flags of a `cmp`: an order of integers reads them as unsigned.
+constexpr uint8_t CMP_UNSIGNED = 8;
+
+constexpr CmpPredicate cmpPredicate(uint8_t flags) {
+	return static_cast<CmpPredicate>(flags & CMP_PREDICATE_MASK);
+}
+
+constexpr bool cmpIsUnsigned(uint8_t flags) {
+	return (flags & CMP_UNSIGNED) != 0;
+}
+
+/// Whether the predicate is an order (`lt`, `le`, `gt`, `ge`) and not `eq` or `ne`.
+constexpr bool isOrder(unsigned predicate) {
+	return predicate >= CMP_LT && predicate <= CMP_GE;
+}
+
+/// Bit 0 of the flags of `div`, `rem` and `shr` on integers: the unsigned form (13-nir-spec.md §5.1, §5.3).
+/// Extension operations that say "flags of `shr`" use the same bit.
+constexpr uint8_t UNSIGNED_BIT = 1;
+/// Bit 1 of the flags of `div` and `rem` on integers: the division is checked, and `c` is its unwind entry (§5.10).
+constexpr uint8_t CHECKED_BIT = 2;
+
+constexpr bool hasUnsignedBit(uint8_t flags) {
+	return (flags & UNSIGNED_BIT) != 0;
+}
+
+constexpr bool isChecked(uint8_t flags) {
+	return (flags & CHECKED_BIT) != 0;
+}
+
+/// The alignment code of a `load` or a `store` (the low four bits of its flags, 13-nir-spec.md §5.6): 0 is the
+/// natural alignment of the type, k in 1…13 a guaranteed alignment of 2^(k-1) bytes.
+constexpr uint8_t ALIGNMENT_CODE_MASK = 15;
+
+constexpr uint8_t alignmentCode(uint8_t flags) {
+	return flags & ALIGNMENT_CODE_MASK;
+}
+
+/// The alignment in bytes that the flags of a `load` or a `store` state, for a type whose natural alignment is
+/// `natural`.
+constexpr uint32_t alignmentOf(uint8_t flags, uint32_t natural) {
+	const auto code = alignmentCode(flags);
+	return code == 0 ? natural : uint32_t {1} << (code - 1);
+}
+
+/// The list of a `call` or a `call.indirect` in `extra`: `[argc, args…, unwind, thunk]`, and `attrs` after it for a
+/// `call.indirect` (13-nir-spec.md §5.7). `Word` is `uint32_t` or `const uint32_t`.
+template <class Word>
+struct CallListView {
+	Word* list;
+
+	uint32_t argc() const {
+		return list[0];
+	}
+	std::span<Word> args() const {
+		return {list + 1, argc()};
+	}
+	/// The unwind entry, or `NO_UNWIND`.
+	Word& unwind() const {
+		return list[1 + argc()];
+	}
+	/// The capture thunk, an index into `pointers`, or `NONE`.
+	Word& thunk() const {
+		return list[2 + argc()];
+	}
+	/// The attributes of the callee. Only a `call.indirect` has them.
+	Word& attrs() const {
+		return list[3 + argc()];
+	}
+};
+
+/// The list of a `condbr` in `extra`: `[prob, trueArgc, trueArgs…, falseBlock, falseArgc, falseArgs…]`
+/// (13-nir-spec.md §5.9). The true block is the field `b` of the instruction.
+template <class Word>
+struct CondBrListView {
+	Word* list;
+
+	Word& probability() const {
+		return list[0];
+	}
+	Word& trueArgc() const {
+		return list[1];
+	}
+	std::span<Word> trueArgs() const {
+		return {list + 2, trueArgc()};
+	}
+	Word& falseBlock() const {
+		return list[2 + trueArgc()];
+	}
+	Word& falseArgc() const {
+		return list[3 + trueArgc()];
+	}
+	std::span<Word> falseArgs() const {
+		return {list + 4 + trueArgc(), falseArgc()};
+	}
+	/// The number of words of the list.
+	uint32_t size() const {
+		return 4 + trueArgc() + falseArgc();
+	}
+};
+
+/// The views of a list: of a pointer into `extra`, or of a vector or a span that starts with the list.
+template <class Word>
+CallListView<Word> callList(Word* list) {
+	return {list};
+}
+template <class List>
+auto callList(List& list) -> CallListView<std::remove_reference_t<decltype(*std::data(list))>> {
+	return {std::data(list)};
+}
+template <class Word>
+CondBrListView<Word> condBrList(Word* list) {
+	return {list};
+}
+template <class List>
+auto condBrList(List& list) -> CondBrListView<std::remove_reference_t<decltype(*std::data(list))>> {
+	return {std::data(list)};
+}
+
 /// Whether a core instruction is the unsigned form of an operation that has both: `div`, `rem` and `shr` with bit 0 of
 /// the flags, `cmp` with bit 3, and the casts that read their operand as unsigned (`zext`, `uitofp`, `fptoui`)
 /// (13 §5). NIR values are signless; this is how a pass, a backend or a plugin asks what an operation does with the
@@ -172,11 +313,11 @@ constexpr bool isUnsignedCoreOp(const Inst& inst) {
 	case Op::Div:
 	case Op::Rem:
 	case Op::Shr:
-		return (inst.flags & 1) != 0;
+		return hasUnsignedBit(inst.flags);
 	case Op::Cmp:
-		return (inst.flags & 8) != 0;
+		return cmpIsUnsigned(inst.flags);
 	case Op::Cast:
-		switch (static_cast<CastKind>(inst.flags & CAST_KIND_MASK)) {
+		switch (castKind(inst.flags)) {
 		case CastKind::Zext:
 		case CastKind::UiToFp:
 		case CastKind::FpToUi:

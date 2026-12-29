@@ -149,7 +149,7 @@ private:
 			} else if (static_cast<nir::Op>(last.op) == nir::Op::CondBr) {
 				const uint32_t argc = list[1];
 				add(b, last.b, list + 2, argc);
-				add(b, list[2 + argc], list + 4 + argc, list[3 + argc]);
+				add(b, nir::condBrList(list).falseBlock(), list + 4 + argc, nir::condBrList(list).falseArgc());
 			}
 		}
 		std::stable_sort(edges_.begin(), edges_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });

@@ -164,7 +164,7 @@ struct Fact {
 inline Fact binaryFact(nir::Op op, uint8_t flags, TypeId t, const Fact& a, const Fact& b) {
 	using nir::Op;
 	const uint32_t width = nir::semantics::widthOf(t);
-	const bool isUnsigned = (flags & 1) != 0;
+	const bool isUnsigned = nir::hasUnsignedBit(flags);
 	auto both = [t](const Fact& x, const Fact& y) {
 		return x.meet(y, t);
 	};

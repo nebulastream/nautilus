@@ -65,6 +65,9 @@ int run(const std::string& directory, bool warm) {
 		Options options;
 		if (!backend.empty()) {
 			options.setOption("engine.backend", backend);
+		} else {
+			// the first process stores the code of tier 1 before it calls the function
+			options.setOption("engine.tiered.promotion", std::string("eager"));
 		}
 		options.setOption("engine.cache.directory", directory + "/" + (backend.empty() ? "tiered" : backend));
 		options.setOption("engine.cache.key", std::string("guarded"));
@@ -98,7 +101,7 @@ int run(const std::string& directory, bool warm) {
 		if (destroyed != 2) {
 			return fail("'" + backend + "' did not run the destructor when an exception passed");
 		}
-#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && defined(__x86_64__)
+#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 		if (warm && (backend.empty() || backend == "mlir") && !compiled.getStatistics()->contains("artifact.payload")) {
 			return fail("'" + backend + "' compiled instead of using the stored code:\n" +
 			            compiled.getStatistics()->toString());

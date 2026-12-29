@@ -134,6 +134,19 @@ auto mask = v > val<vec<int32_t>>::Broadcast(threshold);
 val<int32_t> written = v.CompressStore(out_ptr, mask);
 ```
 
+`CompressStorePadded` is the same, except that it may write all `Lanes()` elements from `dst`: those past the returned count are unspecified, so `dst` needs room for `Lanes()` elements. It stores the packed register as a whole, without the masked store (or, on AArch64, the store per lane) of `CompressStore`, so a loop that compacts into a buffer with that much slack is faster with it. The interpreter and `tbc` store exactly.
+
+<!-- example: given val<const int32_t*> data, val<int32_t> n, val<int32_t> threshold, val<int32_t*> out_ptr -->
+
+```cpp
+// Compact a whole array; out_ptr has room for n + Lanes() elements.
+val<int32_t> kept = 0;
+for (val<int32_t> i = 0; i < n; i = i + static_cast<int32_t>(vec<int32_t>::Lanes())) {
+	auto v = val<vec<int32_t>>::Load(data + i);
+	kept = kept + v.CompressStorePadded(out_ptr + kept, v > val<vec<int32_t>>::Broadcast(threshold));
+}
+```
+
 ## Lane Access
 
 ### Extract
@@ -374,6 +387,7 @@ The division of integers may throw, so it is called with `nautilus_build_call_in
 | `Store(val<T*> ptr)` | `void` | Store to contiguous memory |
 | `Scatter(val<T*> base, val<const int32_t*> idx)` | `void` | Store to non-contiguous memory |
 | `CompressStore(val<T*> dst, val<vec<T>> mask)` | `val<int32_t>` | Store active lanes packed contiguously; returns count written |
+| `CompressStorePadded(val<T*> dst, val<vec<T>> mask)` | `val<int32_t>` | As `CompressStore`, but may write all `Lanes()` elements at `dst` |
 | `Get(idx)` | `val<T>` | Extract a single lane; a literal or a `val<int32_t>`, modulo the lane count |
 | `Set(idx, val<T> value)` | `val<vec<T>>` | Return vector with one lane replaced; the index as for `Get` |
 | `Abs()` | `val<vec<T>>` | Element-wise absolute value |

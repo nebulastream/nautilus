@@ -1,10 +1,13 @@
 #include "ProgramTest.hpp"
 #include "nautilus/config.hpp"
 #include <algorithm>
+#include <variant>
 
 #ifdef ENABLE_TRACING
 #include "Golden.hpp"
 #include "NirTestUtil.hpp"
+#include "nautilus/CompilationStatistics.hpp"
+#include "nautilus/ModuleImage.hpp"
 #include "nautilus/conversion/Conversion.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include <regex>
@@ -66,6 +69,34 @@ namespace {
 
 #ifdef ENABLE_TRACING
 
+engine::CompiledModule reloadSaved(const engine::CompiledModule& compiled, engine::NautilusEngine& loader,
+                                   bool artifact) {
+	if (!artifact) {
+		const auto image = saveModule(compiled);
+		auto loaded = loadModule(loader, image);
+		// the image is canonical: what a reader made of it is saved as the same bytes
+		REQUIRE(saveModule(loaded) == image);
+		return loaded;
+	}
+	const auto saved = saveArtifact(compiled);
+	auto loaded = loadModule(loader, saved.bytes);
+	// A module with an address that nothing names has no payload (`ineligibleReason`), and the image is compiled. A
+	// payload of this build for this CPU has to be used: one that is rejected would hide what is wrong with it.
+	if (saved.hasPayload()) {
+		const auto statistics = loaded.getStatistics();
+		REQUIRE(statistics != nullptr);
+		const auto* rejected = statistics->find("cache.payloadRejected");
+		INFO("cache.payloadRejected = " << (rejected != nullptr && std::holds_alternative<std::string>(*rejected)
+		                                        ? std::get<std::string>(*rejected)
+		                                        : std::string()));
+		const auto* used = statistics->find("artifact.payload");
+		REQUIRE(used != nullptr);
+		REQUIRE(std::holds_alternative<int64_t>(*used));
+		REQUIRE(std::get<int64_t>(*used) == 1);
+	}
+	return loaded;
+}
+
 struct EvaluatedProgram::State {
 	explicit State(nir::Module ssa) : module(std::move(ssa)), evaluator(module) {
 	}
@@ -73,8 +104,8 @@ struct EvaluatedProgram::State {
 	nir::test::Evaluator evaluator;
 };
 
-EvaluatedProgram::EvaluatedProgram(const std::function<void()>& wrapper)
-    : state_(std::make_unique<State>(traceToSsa(wrapper))) {
+EvaluatedProgram::EvaluatedProgram(const std::function<void()>& wrapper, const engine::Options& options)
+    : state_(std::make_unique<State>(traceToSsa(wrapper, options))) {
 }
 EvaluatedProgram::~EvaluatedProgram() = default;
 
@@ -86,9 +117,17 @@ namespace {
 
 void checkTrace(const std::string& name, const ProgramOptions& options, const std::function<void()>& wrapper) {
 	common::Arena arena;
-	const auto module = traceToNir(wrapper, arena);
+	engine::Options traceOptions;
+	if (options.tweak) {
+		options.tweak(traceOptions);
+	}
+	const auto module = traceToNir(wrapper, arena, traceOptions);
 	REQUIRE(nirProblems(module) == "");
-	REQUIRE(nirProblems(conversion::convert(module)) == "");
+	const auto converted = conversion::convert(module);
+	REQUIRE(nirProblems(converted) == "");
+	// a conversion that may take the tables of the trace makes the same module
+	auto consumed = module;
+	REQUIRE(nir::print(conversion::convert(std::move(consumed))) == nir::print(converted));
 #ifdef __clang__
 	// The order in which a compiler evaluates the operands of `a + b * c` is its own, and the trace follows it: the
 	// reference dumps are those of Clang.
@@ -146,6 +185,65 @@ void runStages(const ProgramStages& stages) {
 
 } // namespace details
 
+#ifdef ENABLE_TRACING
+namespace {
+
+// native payloads are ELF only (07 §2.1)
+constexpr bool HAS_PAYLOADS =
+#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+    true;
+#else
+    false;
+#endif
+
+/// The stages `image` and `artifact`: the functions run from what `saveModule` and `saveArtifact` wrote.
+void runSavedStages(const std::function<void(Stage&)>& body, const ProgramOptions& options) {
+	const auto runsOn = [&](const std::string& backend) {
+		return std::find(options.notOn.begin(), options.notOn.end(), backend) == options.notOn.end();
+	};
+	// Every backend compiles the same image, so one is enough, and the fastest to compile comes first.
+	std::string backend;
+	for (const auto& candidate : availableBackends({"asmjit", "tbc", "mlir", "cpp"})) {
+		if (runsOn(candidate)) {
+			backend = candidate;
+			break;
+		}
+	}
+	if (backend.empty()) {
+		return;
+	}
+	const auto engineFor = [&](const std::string& name) {
+		return makeEngine(name, [&](engine::Options& engineOptions) {
+			engineOptions.setOption("ir.verifyAfterEachPass", true);
+#if defined(__linux__)
+			// The functions and thunks that a program calls get the build id of the test and an offset as their name,
+			// so its image is portable and its artifact has a payload.
+			engineOptions.setOption("engine.pointers.buildId", true);
+#endif
+			if (options.tweak) {
+				options.tweak(engineOptions);
+			}
+		});
+	};
+	SECTION("image") {
+		auto engine = engineFor(backend);
+		auto loader = engineFor(backend);
+		Stage stage("image", engine, loader, false);
+		body(stage);
+	}
+	if (HAS_PAYLOADS && runsOn("mlir")) {
+		SECTION("artifact") {
+			auto engine = engineFor(backend);
+			auto loader = engineFor("mlir");
+			Stage stage("artifact", engine, loader, true);
+			body(stage);
+		}
+	}
+}
+
+} // namespace
+#endif
+
 void forEachStage(const std::function<void(Stage&)>& body, const ProgramOptions& options) {
 	if (options.interpreter) {
 		SECTION("interpreter") {
@@ -157,7 +255,7 @@ void forEachStage(const std::function<void(Stage&)>& body, const ProgramOptions&
 #ifdef ENABLE_TRACING
 	if (options.evaluator) {
 		SECTION("evaluator") {
-			Stage stage;
+			Stage stage(options.tweak);
 			body(stage);
 		}
 	}
@@ -176,6 +274,9 @@ void forEachStage(const std::function<void(Stage&)>& body, const ProgramOptions&
 			Stage stage(backend, engine);
 			body(stage);
 		}
+	}
+	if (options.image) {
+		runSavedStages(body, options);
 	}
 #endif
 }

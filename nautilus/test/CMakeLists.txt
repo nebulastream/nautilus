@@ -2,8 +2,6 @@
 include(CTest)
 include(Catch)
 
-set(TEST_DATA_FOLDER "${CMAKE_CURRENT_SOURCE_DIR}/test/data/")
-
 # Object library for sanitizer suppressions, linked into all test executables.
 # Uses an OBJECT library to ensure the weak symbol is not discarded by the linker.
 add_library(nautilus-sanitizer-suppressions OBJECT
@@ -34,14 +32,16 @@ if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif ()
 
 # nautilus_add_test(<target> SOURCES <file>... [LIBRARIES <library>...] [DEFINITIONS <definition>...]
-#                   [INCLUDES <directory>...] [TEST_PREFIX <prefix>] [TEST_SPEC <spec>...] [INLINE] [C_API] [BUILD_ID])
+#                   [INCLUDES <directory>...] [TEST_PREFIX <prefix>] [TEST_SPEC <spec>...] [INLINE] [C_API])
 # A test executable on the harness, with every test case of it as a test of ctest. The plugins use it too: the
 # reference files of their programs are in data/ next to the CMakeLists.txt.
 #   INLINE    compiles it with the pass of the inlining plugin
 #   C_API     adds CApiTest.cpp and CApiHeader.c, which proves that the header of the plugin is C11
-#   BUILD_ID  links a build id, by which an image recognises the build that made it (07 §2.2)
+# Every test has a build id: an image names the native functions of a program by it, and a native payload is used by
+# the build that made it only, which is recognised by it (07 §2.2, §3). The stages `image` and `artifact` of a
+# PROGRAM_TEST need both.
 function(nautilus_add_test target)
-    cmake_parse_arguments(PARSE_ARGV 1 TEST "INLINE;C_API;BUILD_ID" "TEST_PREFIX"
+    cmake_parse_arguments(PARSE_ARGV 1 TEST "INLINE;C_API" "TEST_PREFIX"
             "SOURCES;LIBRARIES;DEFINITIONS;INCLUDES;TEST_SPEC")
     add_executable(${target} ${TEST_SOURCES})
     target_link_libraries(${target} PRIVATE nautilus-test-harness nautilus-test-temporary-directory
@@ -61,7 +61,7 @@ function(nautilus_add_test target)
                 COMPILE_OPTIONS "-std=c11;-Wall;-Wextra;-Wpedantic;-Werror")
         target_include_directories(${target} PRIVATE ${nautilus_SOURCE_DIR}/nautilus/test/c-api-tests)
     endif ()
-    if (TEST_BUILD_ID AND NOT APPLE)
+    if (NOT APPLE)
         target_link_options(${target} PRIVATE -Wl,--build-id)
     endif ()
     include(Catch) # here, as it sets a variable that a plugin directory would not see
@@ -165,6 +165,26 @@ if (ENABLE_TBC_JIT AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT (ENABLE_ADDRES
             ${CMAKE_CURRENT_SOURCE_DIR}/data/nir-run/loops.nir)
     set_tests_properties(nir-run-tbc-auto-without-executable-memory PROPERTIES
             ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:nautilus-no-executable-memory>")
+endif ()
+
+# The legs of CI that build nautilus-nir-run alone need the library for the tests above and below.
+if (TARGET nautilus-no-executable-memory AND TARGET nautilus-nir-run)
+    add_dependencies(nautilus-nir-run nautilus-no-executable-memory)
+endif ()
+
+# The backends that have nothing but native code where the system refuses executable memory: the compilation fails and
+# says so, or the first call does (mlir makes the code then; it called an address that was none).
+if (TARGET nautilus-no-executable-memory AND TARGET nautilus-nir-run)
+    foreach (backend asmjit mlir)
+        string(TOUPPER ${backend} BACKEND)
+        if (ENABLE_${BACKEND}_BACKEND)
+            add_test(NAME nir-run-${backend}-without-executable-memory
+                    COMMAND nautilus-nir-run --backend=${backend} ${CMAKE_CURRENT_SOURCE_DIR}/data/nir-run/loops.nir)
+            set_tests_properties(nir-run-${backend}-without-executable-memory PROPERTIES
+                    ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:nautilus-no-executable-memory>"
+                    PASS_REGULAR_EXPRESSION "asmjit: the JIT runtime refused the generated code|@consecutive: unexpected exception")
+        endif ()
+    endforeach ()
 endif ()
 
 

@@ -14,6 +14,7 @@
 #endif
 
 #ifdef ENABLE_ASMJIT_BACKEND
+#include "overflow/AsmJitOverflowIntrinsics.hpp"
 #include "prefetch/AsmJitPrefetchIntrinsics.hpp"
 #endif
 
@@ -27,6 +28,7 @@ struct BuiltinIntrinsicRegistrar {
 #endif
 #ifdef ENABLE_ASMJIT_BACKEND
 		nautilus::compiler::asmjit::RegisterAsmJitPrefetchIntrinsicPlugin();
+		nautilus::compiler::asmjit::RegisterAsmJitOverflowIntrinsicPlugin();
 #endif
 	}
 };

@@ -93,8 +93,8 @@ struct SavedArtifact {
  *
  * The code is compiled by this call, with the `mlir` backend and the options the module was compiled with, unless the
  * module was itself loaded from an artifact: then its payload is written again. It holds no address of this process, so
- * another process can use it. A payload needs a module whose image is portable, the `mlir` backend and Linux on x86-64;
- * otherwise the artifact has the image alone and says why.
+ * another process can use it. A payload needs a module whose image is portable, the `mlir` backend and Linux on x86-64
+ * or AArch64; otherwise the artifact has the image alone and says why.
  *
  * Only the same build of the application on a CPU with the same features uses the payload. Every other receiver
  * compiles the image, without tracing, so an artifact is never worse than an image. Payloads are executable input:

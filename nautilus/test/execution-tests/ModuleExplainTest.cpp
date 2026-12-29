@@ -105,19 +105,17 @@ TEST_CASE("Explain - a single-tier module reports its tier, backend, functions a
 	REQUIRE(report.statistics != nullptr);
 	CHECK(report.statistics->contains("compilation.totalMs"));
 
-	// a module without a raw address is eligible; the inlining entry reports on the pass that ran or not (M3.8)
+	// a module without a raw address is eligible; the inlining entry reports on the pass that ran or not
 	CHECK(report.persistability.available);
 	CHECK(report.persistability.status == "eligible");
-	CHECK(report.persistability.milestone == "M5.3");
 	CHECK(report.inlining.available);
 	CHECK(report.inlining.status == "not run"); // ir.inline is off
-	CHECK(report.inlining.milestone == "M3.8");
 
 	const auto text = report.toString();
 	CHECK(contains(text, "tier = tier1"));
 	CHECK(contains(text, "function add_one:"));
-	CHECK(contains(text, "persistability = eligible (M5.3)"));
-	CHECK(contains(text, "inlining = not run (M3.8)"));
+	CHECK(contains(text, "persistability = eligible\n"));
+	CHECK(contains(text, "inlining = not run\n"));
 
 	// the report is the same through the module's own statistics
 	CHECK(report.statistics == compiled.getStatistics());
@@ -152,8 +150,8 @@ TEST_CASE("Explain - the JSON is one well-formed object with stable keys", "[exp
 	for (const auto* key :
 	     {"\"module\":", "\"tier\":\"tier1\"", "\"backend\":\"tbc\"", "\"promotion\":{\"status\":\"none\"",
 	      "\"tiers\":[", "\"functions\":[", "\"functionsAvailable\":true", "\"statistics\":{",
-	      "\"persistability\":{\"available\":true,\"status\":\"eligible\",\"milestone\":\"M5.3\",\"details\":[]}",
-	      "\"inlining\":{\"available\":true,\"status\":\"not run\",\"milestone\":\"M3.8\",\"details\":[]}"}) {
+	      "\"persistability\":{\"available\":true,\"status\":\"eligible\",\"details\":[]}",
+	      "\"inlining\":{\"available\":true,\"status\":\"not run\",\"details\":[]}"}) {
 		INFO(key);
 		CHECK(contains(json, key));
 	}

@@ -90,7 +90,8 @@ enum class VOp : uint16_t {
 	LoadMasked,  ///< P, M -> V: only the elements of set lanes are read, the other lanes are 0
 	Store,       ///< P, V
 	StoreMasked, ///< P, V, M: only the elements of set lanes are written
-	StorePacked, ///< P, V, M: the set lanes, in order, to consecutive elements from a
+	StorePacked, ///< P, V, M: the set lanes, in order, to consecutive elements from a; flags bit 0 padded: it may
+	             ///< write the elements of every lane from a, those past the set ones unspecified
 	Gather,      ///< P, V of positions, M -> V: lane k from a + b[k] where set, else 0
 	Scatter,     ///< [P, V of positions, V, M], lane by lane; flags 0: store, 1: add to the element
 	Count,       ///< M -> i64: the number of set lanes

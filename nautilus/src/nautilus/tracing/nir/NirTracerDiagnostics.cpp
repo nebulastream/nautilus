@@ -1,0 +1,52 @@
+#include "nautilus/tracing/nir/NirTracerParts.hpp"
+
+// The tracer: diagnostics.
+
+namespace nautilus::tracing::nirtrace {
+
+TracingDiagnostic NirTracer::makeDiagnostic(const char* code, std::string title, std::string message, std::string hint,
+                                            const SourceLocation* at, const Tag* tag) const {
+	TracingDiagnostic diagnostic {code, title, std::move(message), std::move(hint), {}, 0, {}};
+	const auto& session = *session_->sessionState_;
+	diagnostic.function = session.currentFunctionName;
+	bool located = false;
+	if (at != nullptr && at->isKnown()) {
+		diagnostic.file = at->file;
+		diagnostic.line = at->line;
+		located = true;
+	}
+	if (!located && tag != nullptr) {
+		SourceLocationResolver resolver;
+		if (const auto* frame = findUserFrame(addressesOf(tag), resolver)) {
+			diagnostic.file = frame->file;
+			diagnostic.line = frame->line;
+			located = true;
+		}
+	}
+	if (!located && session.currentFunctionLocation.isKnown()) {
+		diagnostic.file = session.currentFunctionLocation.file;
+		diagnostic.line = session.currentFunctionLocation.line;
+	}
+	return diagnostic;
+}
+
+void NirTracer::locateHot(TracingDiagnostic& diagnostic) const {
+	if (!hotFile_.empty()) {
+		diagnostic.file = hotFile_;
+		diagnostic.line = hotLine_;
+	}
+}
+
+void NirTracer::fail(const TracingDiagnostic& diagnostic) const {
+	reportDiagnostic(diagnostic, session_->diagnosticsMode_);
+	// The exception unwinds the traced function and runs the destructors of its `val` objects, which trace. On a path
+	// that has left the recording one of them fails again (NAUT-T006), and an exception out of a destructor ends the
+	// process. The scopes are paused instead: nothing that runs until the compilation has failed is recorded.
+	for (auto* scope = const_cast<NirTracer*>(this); scope != nullptr; scope = scope->parent_) {
+		scope->paused_ = true;
+	}
+	const_cast<NirTracer*>(this)->syncAlive();
+	throw RuntimeException(diagnostic.toText());
+}
+
+} // namespace nautilus::tracing::nirtrace

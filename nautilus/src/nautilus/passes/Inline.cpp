@@ -32,10 +32,10 @@ uint32_t* unwindSlot(MInst& mi) {
 	switch (static_cast<Op>(mi.inst.op)) {
 	case Op::Call:
 	case Op::CallIndirect:
-		return &mi.list[1 + mi.list[0]];
+		return &nir::callList(mi.list).unwind();
 	case Op::Div:
 	case Op::Rem:
-		return (mi.inst.flags & 2) ? &mi.inst.c : nullptr;
+		return nir::isChecked(mi.inst.flags) ? &mi.inst.c : nullptr;
 	default:
 		return nullptr;
 	}
@@ -276,13 +276,13 @@ private:
 		switch (static_cast<Op>(mi.inst.op)) {
 		case Op::Call:
 			mi.inst.a = callee(mi.inst.a);
-			if (uint32_t& thunk = mi.list[2 + mi.list[0]]; thunk != NONE) {
+			if (uint32_t& thunk = nir::callList(mi.list).thunk(); thunk != NONE) {
 				thunk = pointer(thunk);
 			}
 			break;
 		case Op::CallIndirect:
 			mi.inst.b = signature(mi.inst.b);
-			if (uint32_t& thunk = mi.list[2 + mi.list[0]]; thunk != NONE) {
+			if (uint32_t& thunk = nir::callList(mi.list).thunk(); thunk != NONE) {
 				thunk = pointer(thunk);
 			}
 			break;
@@ -471,7 +471,7 @@ private:
 					const auto& imported = byCallee[mi.inst.a];
 					mi.inst.a = imported.callee;
 					if (nir::attrsImply(imported.attrs, nir::AttrNoUnwind)) {
-						mi.list[1 + mi.list[0]] = nir::NO_UNWIND;
+						nir::callList(mi.list).unwind() = nir::NO_UNWIND;
 					}
 					++count;
 				}
@@ -652,7 +652,7 @@ private:
 	              std::vector<MBlock>& pads, std::vector<std::pair<uint32_t, Ref>>& pending) {
 		const uint32_t argc = call.list[0];
 		const std::span<const Ref> args(call.list.data() + 1, argc);
-		const uint32_t callUnwind = call.list[1 + argc];
+		const uint32_t callUnwind = nir::callList(call.list).unwind();
 		const bool hasResult = static_cast<nir::TypeId>(call.inst.type) != nir::TypeId::Void;
 
 		const uint32_t uidBase = caller.nextUid;

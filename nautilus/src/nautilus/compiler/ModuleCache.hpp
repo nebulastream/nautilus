@@ -58,7 +58,10 @@ public:
 	                                                       CompilationStatistics& statistics,
 	                                                       const nirbackend::CancellationToken* cancellation) = 0;
 
-	/// Why the payload of `findBeforeTracing` or `findStructural` was not installed; empty if it was.
+	/// The payload of `findBeforeTracing` or `findStructural` is the code of the module: nothing was compiled for it.
+	virtual void payloadInstalled() = 0;
+
+	/// Why the payload of `findBeforeTracing` or `findStructural` was not installed; empty if there was none.
 	virtual void payloadTried(const std::shared_ptr<const persist::Persistence>& module,
 	                          const std::string& rejected) = 0;
 

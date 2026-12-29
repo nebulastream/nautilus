@@ -536,8 +536,9 @@ impl Specialization {
 struct ByReference<'a, F, Args>(&'a F, PhantomData<fn(Args)>);
 impl<Args, F: StagedFunction<Args>> StagedFunction<ByReferenceArgs<Args>> for ByReference<'_, F, Args> {
     type Signature = F::Signature;
-    fn build(&self) {
-        self.0.build();
+    unsafe fn build(&self) {
+        // SAFETY: the caller promises it, for the same signature
+        unsafe { self.0.build() };
     }
 }
 struct ByReferenceArgs<Args>(PhantomData<Args>);

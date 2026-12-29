@@ -6,9 +6,9 @@
 #include "nautilus/tracing/TypedValueRef.hpp"
 #include "nautilus/tracing/Types.hpp"
 #include "nautilus/val.hpp"
-#include "nautilus/val_base.hpp"
 #include "nautilus/val_concepts.hpp"
 #include "nautilus/val_enum.hpp"
+#include "nautilus/val_queries.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
@@ -203,7 +203,7 @@ tracing::TypedValueRef tracePointerCast(const tracing::TypedValueRef& pointer, S
 		const auto offset = classCastOffset<To, From>();
 		if (offset != 0 && tracing::inTracer()) {
 			// a null pointer stays null: (p == nullptr) ? p : p + offset
-			const tracing::TypedValueRef offsetRef = tracing::traceConstant(static_cast<size_t>(offset));
+			const tracing::TypedValueRef offsetRef = tracing::constantOperand(static_cast<size_t>(offset));
 			const tracing::TypedValueRef moved = tracing::traceBinaryOp(tracing::ADD, Type::ptr, pointer, offsetRef);
 			const tracing::TypedValueRef null = tracing::traceConstant<void*>(nullptr);
 			const tracing::TypedValueRef isNull = tracing::traceBinaryOp(tracing::EQ, Type::b, pointer, null);
@@ -255,6 +255,86 @@ val<To> copyingPointerCast(const val<From>& pointer) {
 
 } // namespace details
 
+namespace details {
+/// Selects the constructor of a `val<T&>` that takes the reference of a pointer over instead of copying it.
+struct AdoptPointer {};
+} // namespace details
+
+/// What the references to elements in memory have in common, `val<T&>` below and that of a function pointer in
+/// val_func.hpp: the address of the element, and loading and storing it.
+template <typename ValueType>
+class base_ref_val : public val_queries<val<ValueType>> {
+public:
+	using baseType = std::remove_cvref_t<ValueType>;
+	using ptrType = std::remove_reference_t<ValueType>*;
+
+	[[nodiscard]] static constexpr Type getType() {
+		return tracing::TypeResolver<baseType>::to_type();
+	}
+
+#ifdef ENABLE_TRACING
+	/// The address, not the element, which has no value in the trace before it is loaded.
+	const tracing::StaticValueRefHolder<Type::ptr> state;
+
+	/// The element @p pointer leads to, which is copied: sharing its reference would make this one follow a later
+	/// assignment to the pointer. (A template, so that an integer does not convert to the pointer.)
+	template <std::same_as<ptrType> Pointer>
+	explicit base_ref_val(const val<Pointer>& pointer)
+	    : state(tracing::holdCopy(pointer.state)), address(details::RawValueResolver<ptrType>::getRawValue(pointer)) {
+	}
+	/// Takes over the reference of @p pointer, which nothing may assign to after this: a pointer that Nautilus computed
+	/// for this element and drops right away (see operator[] and get()).
+	base_ref_val(details::AdoptPointer, const val<ptrType>& pointer)
+	    : state(pointer.state), address(details::RawValueResolver<ptrType>::getRawValue(pointer)) {
+	}
+	base_ref_val(const base_ref_val& other) : state(tracing::holdCopy(other.state)), address(other.address) {
+	}
+#else
+	template <std::same_as<ptrType> Pointer>
+	explicit base_ref_val(const val<Pointer>& pointer)
+	    : address(details::RawValueResolver<ptrType>::getRawValue(pointer)) {
+	}
+	base_ref_val(details::AdoptPointer, const val<ptrType>& pointer)
+	    : address(details::RawValueResolver<ptrType>::getRawValue(pointer)) {
+	}
+	base_ref_val(const base_ref_val& other) = default;
+#endif
+
+protected:
+	/// An element of native memory. Only for the elements that can be constructed from it implicitly: with it,
+	/// assigning a native function pointer to a val<R (*&)(...)> would be ambiguous.
+	struct NativeElement {};
+#ifdef ENABLE_TRACING
+	base_ref_val(NativeElement, ptrType element) : state(tracing::holdConstant((void*) element)), address(element) {
+	}
+#else
+	base_ref_val(NativeElement, ptrType element) : address(element) {
+	}
+#endif
+
+	val<baseType> load() const {
+#ifdef ENABLE_TRACING
+		if (tracing::inTracer()) {
+			auto& ref = tracing::traceUnaryOp(tracing::LOAD, tracing::TypeResolver<baseType>::to_type(), state);
+			return val<baseType>(ref);
+		}
+#endif
+		return val<baseType>(*address);
+	}
+
+	void store(const val<baseType>& value) const {
+#ifdef ENABLE_TRACING
+		if (tracing::inTracer()) {
+			tracing::traceBinaryOp(tracing::STORE, Type::v, state, value.state);
+			return;
+		}
+#endif
+		*address = details::RawValueResolver<baseType>::getRawValue(value);
+	}
+
+	ptrType address;
+};
+
 /// A reference to an element in memory. It behaves like the `T&` of C++: reading it loads the element, assigning to it
 /// stores, and `a[i] = b[i]` copies the element. A reference cannot be made to refer to something else, so assigning
 /// through a const one is allowed, as it is through a `T&` member of a const object; a `val<const T&>` is read-only.
@@ -262,9 +342,9 @@ val<To> copyingPointerCast(const val<From>& pointer) {
 /// The operators at the end of this file compute with the loaded value; the ones that modify the element are members
 /// and return the reference, so that `(p[i] += 1) *= 2` works.
 template <is_nautilus_ref ValueType>
-class val<ValueType> : public val_base {
+class val<ValueType> : public base_ref_val<ValueType> {
 public:
-	using baseType = std::remove_cvref_t<ValueType>;
+	using typename base_ref_val<ValueType>::baseType;
 	using ref_less_type = std::remove_reference_t<ValueType>;
 	using ptrType = ref_less_type*;
 	static constexpr bool is_writable = !std::is_const_v<ref_less_type>;
@@ -274,54 +354,15 @@ public:
 	/// The type of the 1 that an increment adds: the element's own, or a number of elements for a pointer.
 	using Step = std::conditional_t<std::is_pointer_v<baseType>, int32_t, baseType>;
 
-	[[nodiscard]] Type getType() const override {
-		return tracing::TypeResolver<baseType>::to_type();
+	using base_ref_val<ValueType>::base_ref_val;
+
+	val(ValueType element)
+	    : base_ref_val<ValueType>(typename base_ref_val<ValueType>::NativeElement {}, std::addressof(element)) {
 	}
 
-	[[nodiscard]] TypeId getTypeId() const override {
-		return typeIdOf<val<ValueType>>();
-	}
-
-#ifdef ENABLE_TRACING
-	[[nodiscard]] tracing::TypedValueRef getState() const override {
-		return state;
-	}
-
-	const tracing::TypedValueRefHolder state;
-#endif
-#ifdef ENABLE_TRACING
-	val(ValueType ref) : state(tracing::TypedValueRef()), ptr(&ref) {
-	}
-	val(ValueType ref, tracing::TypedValueRef TypedValueRef) : state(TypedValueRef), ptr(&ref) {
-	}
-	// A pointer the caller may still assign to is copied: sharing its reference would make this one follow that
-	// assignment. A pointer passed as an rvalue is adopted instead, reference and all. Nautilus only does that with
-	// a pointer it computed for this reference and drops right away (see operator[] and get()), since a moved-from
-	// val may be assigned to again.
-	val(const val<ptrType>& ptr, tracing::TypedValueRef ref) : state(ref), ptr(ptr) {
-	}
-	val(val<ptrType>&& ptr, tracing::TypedValueRef ref)
-	    : state(ref), ptr(details::RawValueResolver<ptrType>::getRawValue(ptr), ptr.state) {
-	}
-#else
-	val(ValueType ref) : ptr(&ref) {
-	}
-	val(const val<ptrType>& ptr) : ptr(ptr) {
-	}
-	val(val<ptrType>&& ptr) : ptr(details::RawValueResolver<ptrType>::getRawValue(ptr)) {
-	}
-#endif
+	/// Loads the element.
 	operator val<baseType>() const {
-		// load
-#ifdef ENABLE_TRACING
-		if (tracing::inTracer()) {
-			auto& ref = tracing::traceUnaryOp(tracing::LOAD, tracing::TypeResolver<ValueType>::to_type(), ptr.state);
-			return val<baseType>(ref);
-		}
-#endif
-		auto rawPtr =
-		    details::RawValueResolver<typename std::remove_cvref_t<decltype((ptr))>::raw_type>::getRawValue(ptr);
-		return val<baseType>(*rawPtr);
+		return this->load();
 	}
 
 	/// The element, arithmetic or an enum, converted to another arithmetic type, `val<float>(ints[i])`: a load and a
@@ -362,15 +403,7 @@ public:
 	const val& operator=(const val<baseType>& value) const
 	    requires is_writable
 	{
-#ifdef ENABLE_TRACING
-		if (tracing::inTracer()) {
-			tracing::traceBinaryOp(tracing::STORE, Type::v, ptr.state, value.state);
-			return *this;
-		}
-#endif
-		auto rawPtr =
-		    details::RawValueResolver<typename std::remove_cvref_t<decltype((ptr))>::raw_type>::getRawValue(ptr);
-		*rawPtr = details::RawValueResolver<baseType>::getRawValue(value);
+		this->store(value);
 		return *this;
 	}
 
@@ -459,10 +492,6 @@ public:
 	auto operator[](IndexType&& index) const {
 		return static_cast<val<baseType>>(*this)[std::forward<IndexType>(index)];
 	}
-
-private:
-	val<ptrType> ptr;
-	friend val<ptrType>;
 };
 
 template <typename T>
@@ -493,29 +522,66 @@ template <is_ptr ValueType, is_integral_val IndexType>
 val<ValueType> ptrAdd(const val<ValueType>& left, const IndexType& offset);
 template <is_ptr ValueType>
 val<ValueType> ptrAddStatic(const val<ValueType>& left, size_t count);
+/// Selects the constructor of base_ptr_val that records a copy.
+struct CopyPointer {};
+/// Selects the constructor of base_ptr_val that allocates the storage of an object: a stack slot of the function being
+/// traced, or memory from the heap, which the owner has to free.
+struct NewStorage {};
+/// The two halves of such a pointer.
+template <typename T>
+T* nativeStorage() {
+#ifdef ENABLE_TRACING
+	if (tracing::inTracer()) {
+		return nullptr;
+	}
+#endif
+	return static_cast<T*>(::operator new(sizeof(T), std::align_val_t {alignof(T)}));
+}
+#ifdef ENABLE_TRACING
+template <typename T>
+tracing::TypedValueRef tracedStorage() {
+	return tracing::inTracer() ? tracing::traceAlloca(sizeof(T), alignof(T)) : tracing::TypedValueRef();
+}
+#endif
 } // namespace details
 
 template <is_ptr ValuePtrType>
-class base_ptr_val : public val_base {
+class base_ptr_val : public val_queries<val<ValuePtrType>> {
 public:
 	using ValType = std::remove_pointer_t<ValuePtrType>;
 	using raw_no_qualifiers = std::remove_cv_t<ValType>;
 	using raw_type = ValuePtrType;
 	using pointer_type = ValuePtrType;
 
+protected:
+	// The first member: what is left behind the reference below is then the end of the object, where a class that holds
+	// this one (val<Struct>) has room for a flag.
+	ValuePtrType value;
+
+public:
 #ifdef ENABLE_TRACING
-	base_ptr_val() : state(tracing::traceConstant<void*>(nullptr)), value() {
+	base_ptr_val() : value(), state(tracing::holdConstant<void*>(nullptr)) {
 	}
-	base_ptr_val(ValuePtrType ptr) : state(tracing::traceConstant((void*) ptr)), value(ptr) {
+	base_ptr_val(ValuePtrType ptr) : value(ptr), state(tracing::holdConstant((void*) ptr)) {
 	}
-	base_ptr_val(ValuePtrType ptr, tracing::TypedValueRef tc) : state(tc), value(ptr) {
+	base_ptr_val(ValuePtrType ptr, tracing::TypedValueRef tc) : value(ptr), state(tc) {
 	}
-	base_ptr_val(ValuePtrType ptr, tracing::TypedValueRefHolder tc) : state(std::move(tc)), value(ptr) {
+	base_ptr_val(ValuePtrType ptr, tracing::CountedRef counted) : value(ptr), state(counted) {
 	}
 
-	base_ptr_val(tracing::TypedValueRef ref) : state(ref), value(nullptr) {
+	base_ptr_val(tracing::TypedValueRef ref) : value(nullptr), state(ref) {
+	}
+	/// A variable of its own with the value of @p other: the copy and move constructors of `val<T*>`. The implicit copy
+	/// constructor of this class shares the reference.
+	base_ptr_val(details::CopyPointer, const base_ptr_val& other)
+	    : value(other.value), state(tracing::holdCopy(other.state)) {
+	}
+	explicit base_ptr_val(details::NewStorage)
+	    : value(details::nativeStorage<ValType>()), state(details::tracedStorage<ValType>()) {
 	}
 #else
+	explicit base_ptr_val(details::NewStorage) : value(details::nativeStorage<ValType>()) {
+	}
 	base_ptr_val(ValuePtrType ptr) : value(ptr) {
 	}
 	base_ptr_val() : value() {
@@ -545,20 +611,12 @@ public:
 		return val<OtherType>(static_cast<OtherType>(reinterpret_cast<uintptr_t>(value)));
 	}
 
-	[[nodiscard]] Type getType() const override {
+	[[nodiscard]] static constexpr Type getType() {
 		return Type::ptr;
 	}
 
-	[[nodiscard]] TypeId getTypeId() const override {
-		return typeIdOf<val<ValuePtrType>>();
-	}
-
 #ifdef ENABLE_TRACING
-	[[nodiscard]] tracing::TypedValueRef getState() const override {
-		return state;
-	}
-
-	const tracing::TypedValueRefHolder state;
+	const tracing::StaticValueRefHolder<Type::ptr> state;
 #endif
 
 protected:
@@ -593,7 +651,6 @@ protected:
 
 	friend details::RawValueResolver<ValuePtrType>;
 	friend val<ValType>;
-	ValuePtrType value;
 };
 
 template <typename T, typename F>
@@ -663,12 +720,7 @@ public:
 		const val<uint8_t*> bytePtr = details::aliasingPointerCast<uint8_t*>(*this);
 		val<uint8_t*> fieldBytePtr = bytePtr + offset;
 		val<F*> fieldPtr = details::aliasingPointerCast<F*>(fieldBytePtr);
-#ifdef ENABLE_TRACING
-		tracing::TypedValueRef fieldState = fieldPtr.state;
-		return val<F&>(std::move(fieldPtr), fieldState);
-#else
-		return val<F&>(std::move(fieldPtr));
-#endif
+		return val<F&>(details::AdoptPointer {}, fieldPtr);
 	}
 
 	template <typename F, typename T = ValType>
@@ -692,32 +744,26 @@ public:
 	}
 
 #ifdef ENABLE_TRACING
-	val(const val<ValuePtrType>& otherValue)
-	    : base_ptr_val<ValuePtrType>(otherValue.value, tracing::traceCopy(otherValue.state)) {
+	val(const val<ValuePtrType>& otherValue) : base_ptr_val<ValuePtrType>(details::CopyPointer {}, otherValue) {
 	}
-#else
-	val(const val<ValuePtrType>& otherValue) : base_ptr_val<ValuePtrType>(otherValue.value) {
-	}
-#endif
 
 	val<ValuePtrType>& operator=(const val<ValuePtrType>& other) {
-#ifdef ENABLE_TRACING
-		if (tracing::inTracer()) {
-			tracing::traceAssignment(this->state, other.state, tracing::TypeResolver<ValuePtrType>::to_type());
-		}
-#endif
+		tracing::traceAssignment(this->state, other.state, Type::ptr);
 		this->value = other.value;
 		return *this;
 	}
+#else
+	val(const val<ValuePtrType>& otherValue) = default;
+	val<ValuePtrType>& operator=(const val<ValuePtrType>& other) {
+		this->value = other.value;
+		return *this;
+	}
+#endif
 
 	val<ValType&> operator*() const
 	    requires is_arithmetic<ValType> || is_ptr<ValType> || is_function_ptr<ValType> || is_enum<ValType>
 	{
-#ifdef ENABLE_TRACING
-		return val<ValType&>(*this, this->state);
-#else
 		return val<ValType&>(*this);
-#endif
 	}
 
 	template <ptr_offset IndexType>
@@ -725,11 +771,7 @@ public:
 	    requires is_arithmetic<ValType> || is_ptr<ValType> || is_function_ptr<ValType> || is_enum<ValType>
 	{
 		auto valuePtr = (*this) + std::forward<IndexType>(index);
-#ifdef ENABLE_TRACING
-		return val<ValType&>(std::move(valuePtr), this->state);
-#else
-		return val<ValType&>(std::move(valuePtr));
-#endif
+		return val<ValType&>(details::AdoptPointer {}, valuePtr);
 	}
 
 	template <typename OtherType>
@@ -814,12 +856,7 @@ private:
 			return;
 		}
 		val<F*> fieldPtr = details::aliasingPointerCast<F*>(*this);
-#ifdef ENABLE_TRACING
-		tracing::TypedValueRef fieldState = fieldPtr.state;
-		val<F&> field(std::move(fieldPtr), fieldState);
-#else
-		val<F&> field(std::move(fieldPtr));
-#endif
+		val<F&> field(details::AdoptPointer {}, fieldPtr);
 		field = value;
 	}
 };
@@ -830,23 +867,21 @@ public:
 	using base_ptr_val<ValuePtrType>::base_ptr_val;
 
 #ifdef ENABLE_TRACING
-	val(const val<ValuePtrType>& otherValue)
-	    : base_ptr_val<ValuePtrType>(otherValue.value, tracing::traceCopy(otherValue.state)) {
+	val(const val<ValuePtrType>& otherValue) : base_ptr_val<ValuePtrType>(details::CopyPointer {}, otherValue) {
 	}
-#else
-	val(const val<ValuePtrType>& otherValue) : base_ptr_val<ValuePtrType>(otherValue.value) {
-	}
-#endif
 
 	val<ValuePtrType>& operator=(const val<ValuePtrType>& other) {
-#ifdef ENABLE_TRACING
-		if (tracing::inTracer()) {
-			tracing::traceAssignment(this->state, other.state, tracing::TypeResolver<ValuePtrType>::to_type());
-		}
-#endif
+		tracing::traceAssignment(this->state, other.state, Type::ptr);
 		this->value = other.value;
 		return *this;
 	}
+#else
+	val(const val<ValuePtrType>& otherValue) = default;
+	val<ValuePtrType>& operator=(const val<ValuePtrType>& other) {
+		this->value = other.value;
+		return *this;
+	}
+#endif
 
 	/// Pointer casts are implicit only where the raw pointer conversion is (T* -> const T*, T* -> void*,
 	/// Derived* -> Base*); every other cast has to be spelled out, e.g. static_cast<val<U*>>(ptr).
@@ -920,7 +955,7 @@ val<ValueType> inline ptrAdd(const val<ValueType>& left, const IndexType& offset
 
 /// Pointer arithmetic with an offset C++ already knows (a raw integral, bool or static_val), given as an element
 /// count converted to size_t. The byte offset is computed in C++, in size_t, so a negative count wraps exactly like
-/// the traced ui64 multiplication would: `ptr + n` traces one CONST and the ADD, and `ptr + 0` a copy of `ptr`.
+/// the traced ui64 multiplication would: `ptr + n` traces one ADD, and `ptr + 0` a copy of `ptr`.
 /// The copy is what keeps `ptr + 0` a fresh value: the result may be assigned to, and that must not reassign `ptr`.
 template <is_ptr ValueType>
 val<ValueType> inline ptrAddStatic(const val<ValueType>& left, size_t count) {
@@ -934,7 +969,7 @@ val<ValueType> inline ptrAddStatic(const val<ValueType>& left, size_t count) {
 			tracing::noteExplicitCopy();
 			return val<ValueType>(left.value, tracing::traceCopy(left.state));
 		}
-		auto offsetRef = tracing::traceConstant(offsetBytes);
+		auto offsetRef = tracing::constantOperand(offsetBytes);
 		auto tc =
 		    tracing::traceBinaryOp(tracing::ADD, tracing::TypeResolver<ValueType>::to_type(), left.state, offsetRef);
 		return val<ValueType>(tc);
@@ -1273,18 +1308,32 @@ val<bool> inline operator!(const val<Element&>& element) {
 	}
 }
 
-// As for val<bool>, `&&` and `||` evaluate both operands, unless ENABLE_SHORT_CIRCUIT_BOOL leaves them to the built-in
-// operators, which branch on operator bool (see val_bool.hpp).
+namespace details {
+/// An element is an operand of `&&` and `||` like the val of its type: its truth is a load and a comparison, which the
+/// compiled code skips with the operand (see val_bool.hpp).
+template <typename Element>
+    requires std::is_arithmetic_v<Element>
+struct truth_of<val<Element&>> {
+	static constexpr bool traced = true;
+	static val<bool> get(const val<Element&>& element) {
+		return truthValue(element);
+	}
+};
+} // namespace details
+
+// `&&` and `||` of an element and a value that C++ knows (a literal, a static_val). Those of two values of the trace
+// are the operators of val_bool.hpp, and with ENABLE_SHORT_CIRCUIT_BOOL all of them are the built-in operators, which
+// branch on operator bool.
 #ifndef ENABLE_SHORT_CIRCUIT_BOOL
 #define NAUTILUS_ELEMENT_LOGICAL_OPERATOR(OP)                                                                          \
 	template <typename Element, details::is_condition Operand>                                                         \
-	    requires std::is_arithmetic_v<Element>                                                                         \
+	    requires(std::is_arithmetic_v<Element> && !details::traced_condition<Operand>)                                 \
 	val<bool> inline operator OP(const val<Element&>& left, const Operand& right) {                                    \
 		const val<bool>& truth = details::truthValue(left);                                                            \
 		return truth OP details::truthValue(right);                                                                    \
 	}                                                                                                                  \
 	template <details::is_condition Operand, typename Element>                                                         \
-	    requires(std::is_arithmetic_v<Element> && !details::is_element_val<Operand>)                                   \
+	    requires(std::is_arithmetic_v<Element> && !details::traced_condition<Operand>)                                 \
 	val<bool> inline operator OP(const Operand& left, const val<Element&>& right) {                                    \
 		const auto& truth = details::truthValue(left);                                                                 \
 		return truth OP details::truthValue(right);                                                                    \

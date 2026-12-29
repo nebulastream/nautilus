@@ -8,6 +8,13 @@ plugins call `CompilationBackendRegistry::registerBackend`.
 GPUs are not backends: the GPU plugin moves kernels out of the module in a pass, and the backend compiles the rest
 (`plugins/AGENTS.md`).
 
+**Parts.** The lowerings and the stitcher are one class in an anonymous namespace each, and their files are split
+into parts: `X64LoweringArithmetic.inc.hpp` and its like, which the one `.cpp` includes in the middle of the class.
+A part is not a header: no other file includes it, and it has no includes of its own. It is one translation unit on
+purpose: as files of their own the parts cost compile time (`docs/plans/nautilus-0.4/19-code-quality.md` §4). Where
+parts follow each other their includes are between `clang-format off` and `on`, in the order of the declarations.
+`conversion/Conversion.cpp` is split the same way.
+
 | Backend | Directory | Notes |
 |---|---|---|
 | `asmjit` | `asmjit/` | `X64NirLowering`, `A64NirLowering` over AsmJit's `Compiler`; register allocation is AsmJit's (`third_party/asmjit`, Nautilus patches marked `[Nautilus]`); post-RA peepholes. Check generated code with `dump.after_asmjit_assembly` |
@@ -17,7 +24,10 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
 
 - **Intrinsics:** a backend looks up the handler of a call by the address of its native function
   (`AsmJitIntrinsicManager`, `MLIRIntrinsicManager`). It may replace the call with inline code (`asmjit/intrinsics/`,
-  `mlir/intrinsics/`). The native function must stay a correct fallback.
+  `mlir/intrinsics/`). The native function must stay a correct fallback. A handler of `asmjit` that returns a value
+  returns it in a register of its own, never in one of its arguments: the user of the result may overwrite it. `asmjit`
+  itself brings the handlers of `memcpy` and `memmove` (`asmjit/intrinsics/AsmJitCopyIntrinsics.cpp`): up to 64 bytes
+  of a constant size become loads and stores, all loads ahead of the stores, since the two areas may overlap.
 - **Exceptions:** backends without unwind tables (`asmjit`, `tbc`) catch
   through capture thunks (`CapturedExceptionTransport`); MLIR code unwinds
   natively.
@@ -58,7 +68,7 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
 - `TBCProgram::forJit` separates the two modes of `tbc`: the interpreter pays per dispatch, stitched code per machine
   instruction. `MOV2`, `LOOP_*` and `CALLN_*` are for the interpreter only; the multiplications that replace a division
   and the counters that are kept sign-extended (`findCounters`, the same idea as `analyzeCounters` of `asmjit`; the walk
-  over the edges is shared in `ControlFlowEdges.hpp`) are for stitched code only. Measure both modes after a change.
+  over the edges is shared in `analysis/ControlFlowEdges.hpp`) are for stitched code only. Measure both modes after a change.
 - The stitcher (`jit/TBCStitcher.cpp`) keeps the most used slots in machine registers for the whole function, and gives
   a loop an assignment of its own (`assignLoopPins`) if a slot that it uses got none. What costs
   it a register or a write-back matters more than the number of instructions; look at it with `perf` (docs/profiling.md) or a
@@ -172,7 +182,7 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
 - Instruction selection (one option and one `asmjit.lowering.*` counter each): compare and branch
   fusion, loop rotation, address fusion, cmov/csel, immediates, small-callee inlining; AArch64 also tail duplication
   (a block that is lowered twice defines its values into the same registers and reuses none).
-- Loop invariants (`LoopInvariants.hpp`, also used by `tbc`; `asmjit.enableInvariantHoisting`,
+- Loop invariants (`analysis/LoopInvariants.hpp`, also used by `tbc`; `asmjit.enableInvariantHoisting`,
   `asmjit.lowering.hoistedInvariants`): before
   the analyses of a function, `find` picks the expensive operations that do not vary in a loop, and what computes with
   their results alone, and points their `blockOf` at the block that enters the loop; the lowering emits them at the end
@@ -180,8 +190,17 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   always the one it stands in, and a walk over the instructions of a block skips those that `isComputedAhead`. Each one
   holds a register for the whole loop, hence at most six per loop and no lone addition. Nothing that can trap moves: a
   loop may guard its division.
+- Branch threading (`analysis/BranchThreading.hpp`, on both architectures; `asmjit.enableBranchThreading`,
+  `asmjit.lowering.threadedBranches`): `if (a && b)` traces to a block that only tests a bool parameter. An edge into it
+  goes straight on where the bool is known, or does the test itself. The module does not change: whatever reads the
+  target of a `br` or `condbr` has to ask `isThreaded` first and `follow` the edge (loop rotation, if conversion,
+  compare fusion do). An edge still writes the parameters that are read behind a block it skips, so a block may read a
+  parameter that no block before it in the order has written. The cases that go wrong first are in
+  `nautilus/test/data/nir-run/threading.nir`; the fuzzer does not find all of them.
 - Intrinsics: the plugins' handlers get an `IntrinsicCallContext` (argument registers, result register) ; the
-  handler is found by the address of the intrinsic's fallback.
+  handler is found by the address of the intrinsic's fallback. A handler that has a shorter form for a constant operand
+  says so in `addIntrinsic` and finds its value in `ctx.immediate(i)`; no register is loaded for it (the rotations of
+  `plugins/std/src/AsmJitBitIntrinsics.cpp`).
 - Test the lowering with `nir-run-asmjit-*` (the `.nir` corpus), the execution tests, and `AsmJitLoweringModeTest` /
   `PostRAPeepholeTest`, which pin the counters and the differential behaviour of each option.
 - Cost: the statistics split the backend into `asmjit.lowering.ms` (the builder nodes, this file) and
@@ -223,7 +242,7 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
     value, and the allocator keeps that value alive, around a loop with a spill and a reload. Zero it (sumToF64 2.1x).
   - Small `if`s are `cmov`/`csel` (`tryConvertIf`; countRandom 14x on random data, 2x on constant data, and a quarter
     off the backend's compile time on code full of them, since the allocator works per block).
-  - A division by a constant is a multiplication (`backends/ConstantDivision.hpp`, for both targets and stitched `tbc`;
+  - A division by a constant is a multiplication (`backends/analysis/ConstantDivision.hpp`, for both targets and stitched `tbc`;
     divConstI32 3.3x).
   - A load with one user is that user's memory operand (`foldsIntoUser`): deferred, and if the user takes another path
     after all, `regOf` emits it right there. Whoever adds an instruction that writes memory adds it to the scan.
@@ -270,9 +289,21 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   registers which registers are free, for all of them at once. While there are enough registers, those that are copied
   from or to each other are packed first; without enough, the priority decides, and the partner of a loop variable is
   moved to a register with room for both. Its cost is most of a compile: check both `loop-diff.py` and callgrind.
+- A value that `binPack` leaves without a home register does not belong onto the stack: a call empties the caller-saved
+  registers, whose owners stay on the stack until their next use, so the loop after it has registers to spare
+  (`filterAfterCall` of `kernels.cpp`). The local allocator (`core/ralocal.cpp`) gives such a value a free register and
+  leaves it there. What is in registers at the start of a loop has to be there again at each jump back, so
+  `spillRegsBeforeLoop` decides about these values once, before the loop. Check a change here on x86-64 as well, where
+  `registerPressure` and `loop-diff.py` react; on AArch64 most values have a home. Counting instructions hides part of
+  the effect: a loop variable that goes through the stack costs the latency of a store and a load per iteration.
 - `A64NirLowering.cpp` has the compare fusion, if conversion, constant division and the single read of the exception
   frame. An `and` / `or` of compares is a chain of `ccmp` / `fccmp` (`kChain`), of any compares, not only of ranges. The extension of an `i32` index belongs to the address there (`kExtendedIndex`: `[x0, w1, sxtw #3]`), which is
-  why it needs no extended loop counters. Not mirrored: block threading, the `lea` rule, constant add chains.
+  why it needs no extended loop counters. Not mirrored: the threading of blocks that only jump, the `lea` rule, constant add chains.
+- Conditions stay in the flags on AArch64 (`findChain`, `kIncrement`; `filterRanges` 20% faster, TPC-H Q19 7%): a chain
+  takes a bool in a register, or a second chain, as one more `ccmp b, #0`, and adding a condition to a count is one
+  `cinc`. A `cset` that is tested again costs three instructions, two of which need one of the few units that set flags:
+  that is what limits such a loop, not its loads. A chain with a bool whose result nothing takes from the flags stays an
+  `and` / `orr` (`undoChains`), which is a cycle faster for a bool that a loop carries.
 - Bit tests and rotations on AArch64 (`markBitTest`, `markRotation`; `flagSum` and `validitySum` have one instruction
   less per iteration, `rotateHash` two):
   - A branch on one bit is a `tbz` / `tbnz`, any other test a `tst`. There is no conditional `tst`: in a chain of
@@ -285,6 +316,21 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   floats are `mov v.16b`, not `fmov`, because only a copy of the whole register to itself can be removed
   (`A64PostRAPeepholePass`), and one in a loop is as slow as an addition. Estimates of `llvm-mca -mcpu=...` for a
   conditional sum, in cycles per row: Neoverse V2 6 -> 2, Apple M1 9 -> 5, Cortex-A55 (in order) 17 -> 20.
+- If conversion on AArch64 beyond a `csel` of the results (`tryConvertIf`; times of `tools/asm-diff` on an Apple M-series
+  core, measured against the same binary without the rule):
+  - `if (c) s = s op x` chooses the amount, not the result (`conditionalOpOf`: `csel x, x, zr` and the operation, or one
+    `csinc` for `+ 1`), so no `csel` stands between one `s` and the next: countNonZero and filterSum 0.4.
+  - A side may load once. The load must not happen when the condition fails, so its address is chosen between the real
+    one and `sp` (`guardedOperand`, `asmjit.lowering.guardedLoads`): flagSum 0.22, scanFilter 0.44. A branch that is
+    predicted well is faster than this; only the probability of the branch keeps it (`tryConvertIf`).
+  - Constants that take several instructions are loaded at every use. Loading them once per function gained nothing in
+    the kernels, and `farBitTests` of `AsmJitLoweringModeTest` counts on the size of that code.
+- `A64PostRAPeepholePass` forwards copies (`forwardCopies`, `asmjit.peephole.copiesForwarded`): `op s, ...; mov d, s`
+  with `s` dead afterwards becomes `op d, ...`, by a liveness of the physical registers over the allocated code. Only
+  instructions of the list in `isPureDefinition` are rewritten; a call reads every register, a return those of the
+  result and the callee-saved ones. It runs after the removal of self moves, which would look like definitions.
+- A loop of a few instructions is not unrolled: its speed is that of the chain of its counter and of what it carries,
+  and a second copy of the body behind the exit test changed no kernel.
 - AArch64 code runs in an x86-64 session under QEMU: `apt-get install qemu-user-static g++-14-aarch64-linux-gnu`, a
   toolchain file with `CMAKE_SYSTEM_NAME Linux`, `CMAKE_SYSTEM_PROCESSOR aarch64`, clang-21 with
   `CMAKE_<LANG>_COMPILER_TARGET aarch64-linux-gnu` (C, CXX, ASM), `CMAKE_CXX_FLAGS_INIT

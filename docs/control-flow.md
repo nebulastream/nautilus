@@ -73,7 +73,9 @@ val<int32_t> elseIfChain(val<int32_t> x) {
 
 ## Logical Operators in Conditions
 
-Conditions can use `||` (logical OR) and `&&` (logical AND) to combine `val<bool>` expressions.
+Conditions can use `||` (logical OR) and `&&` (logical AND) to combine `val<bool>` expressions. Both operands are
+evaluated; with the option `tracing.shortCircuit` compiled code skips the right one as C++ does, see
+[val-type.md](val-type.md#short-circuit-evaluation).
 
 ### Logical OR
 
@@ -144,6 +146,20 @@ val<int64_t> picked(val<bool> c, val<int64_t> x, val<int64_t> y) {
     // return 1 + (c ? x : y);      // NAUT-T006
     val<int64_t> value = c ? x : y; // a copy, or select(c, x, y)
     return 1 + value;
+}
+```
+
+A literal can differ per path, as in `x + (c ? 5 : 11)`, but only where the operation that takes it is the first one after
+the branch. The paths merge at the first operation they share, and a plain C++ value that differs between them behind that
+point is not noticed: the compiled function uses the one of the first path on both. C++ does not say which operand of `+` is
+evaluated first, so `x * 3 + (c ? 5 : 11)` may pick its literal before the multiplication. Initialize a `val` with the
+literal, or use `select`:
+
+```cpp
+val<int64_t> scaled(val<bool> c, val<int64_t> x) {
+    // return x * 3 + (c ? 5 : 11);  // may add 5 on both paths
+    val<int64_t> offset = c ? 5 : 11; // or select(c, val<int64_t>(5), val<int64_t>(11))
+    return x * 3 + offset;
 }
 ```
 

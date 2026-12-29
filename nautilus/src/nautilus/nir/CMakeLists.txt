@@ -3,7 +3,6 @@ add_library(nautilus-nir STATIC
         ConstPool.cpp
         Module.cpp
         Builder.cpp
-        Rewriter.cpp
         Uses.cpp
         Diagnostics.cpp
         Verifier.cpp
@@ -27,6 +26,8 @@ add_library(nautilus-nir STATIC
         ../conversion/Conversion.cpp
         ../passes/Bundle.cpp
         ../passes/Cfg.cpp
+        ../passes/ConstantFold.cpp
+        ../passes/FunctionSlice.cpp
         ../passes/Inline.cpp
         ../passes/Legalization.cpp
         ../passes/Licm.cpp

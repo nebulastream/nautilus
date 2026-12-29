@@ -555,6 +555,8 @@ TEST_CASE("Function pointers in memory", "[function-ptr]") {
 		auto exchange = stage.registerFunction(+[](val<Handler*> a, val<Handler*> b, val<Unary> f) {
 			val<Unary> old = a.get(&Handler::callback);
 			a.get(&Handler::callback) = b.get(&Handler::callback); // copies the pointer, not the reference
+			Unary native = negated;
+			b.get(&Handler::callback) = native; // an lvalue is not taken for the element
 			b.get(&Handler::callback) = f;
 			b.set(&Handler::id, 7);
 			return old;

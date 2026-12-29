@@ -59,6 +59,22 @@ public:
 	      repeatable_(repeatable) {
 	}
 
+	/// What a job installs if it promotes one function instead of its module (20-function-tiering.md §4): the
+	/// promoted code of the function or, with `variant`, one specialized variant of it.
+	struct FunctionTarget {
+		std::shared_ptr<engine::details::FunctionTable> table;
+		engine::details::FunctionState* function = nullptr;
+		/// What the variant requires of the arguments. The compile function of the job shares it and may take
+		/// constraints away that decide nothing (20 §5.2); a variant that is left with none is not installed.
+		std::shared_ptr<std::vector<engine::ArgumentConstraint>> constraints;
+		bool variant = false;
+	};
+
+	/// A job for one function of @p module, the state that owns `target.table`. It is never parked and not repeated.
+	PromotionJob(std::weak_ptr<engine::details::ModuleState> module, CompileFunction compile, FunctionTarget target)
+	    : module_(std::move(module)), compile_(std::move(compile)), repeatable_(false), target_(std::move(target)) {
+	}
+
 	PromotionJob(const PromotionJob&) = delete;
 	PromotionJob& operator=(const PromotionJob&) = delete;
 
@@ -79,6 +95,7 @@ private:
 	CompileFunction compile_; // the IR graph and options live in it; dropped when the job ends
 	CompileFunction optimizeTier0_;
 	const bool repeatable_;
+	FunctionTarget target_; // `function` is null for a job that promotes the module
 	uint32_t failures_ = 0; // written by the worker that runs the job
 	bool tracked_ = false;  // in PromotionService::parked_, guarded by its mutex
 	nirbackend::CancellationToken token_;
@@ -175,7 +192,10 @@ private:
 	/// mutex.
 	void finish(const std::shared_ptr<PromotionJob>& job, PromotionJob::State state, std::string error = {});
 	/// Gives @p module the status of a job that ended in @p state.
-	static void publish(engine::details::ModuleState& module, PromotionJob::State state, std::string error);
+	static void publish(PromotionJob& job, engine::details::ModuleState& module, PromotionJob::State state,
+	                    std::string error);
+	/// Gives the module, or the function that @p job promotes, the status @p state of a job that goes on.
+	static void announce(PromotionJob& job, engine::details::ModuleState& module, engine::PromotionState state);
 
 	const PromotionServiceConfig config_;
 

@@ -74,7 +74,7 @@ void int128_store(const val<void*>& pointer, const Int128Value& value);
 /// backends keep them as two 64-bit halves and expand most operations into 64-bit ones; a multiplication, a division
 /// and a shift call the portable runtime helpers in `builtin::detail` there. A value lives as long as the `val` does.
 template <>
-class val<detail::int128_t> : public val_base {
+class val<detail::int128_t> : public val_queries<val<detail::int128_t>> {
 public:
 	using storage_type = builtin::detail::int128_data;
 	using basic_type = detail::int128_t;
@@ -165,14 +165,11 @@ public:
 		return val<detail::int128_t>(builtin::detail::int128_shr(value_, amount));
 	}
 
-	[[nodiscard]] Type getType() const override {
+	[[nodiscard]] static Type getType() {
 		return extensionType(builtin::detail::int128_type());
 	}
-	[[nodiscard]] TypeId getTypeId() const override {
-		return typeIdOf<val<detail::int128_t>>();
-	}
 #ifdef ENABLE_TRACING
-	[[nodiscard]] tracing::TypedValueRef getState() const override {
+	[[nodiscard]] tracing::TypedValueRef getState() const {
 		return value_.state;
 	}
 #endif

@@ -29,6 +29,11 @@ PayloadResult NirBackend::compilePayload(const std::shared_ptr<const nir::Module
 	return {nullptr, "backend"};
 }
 
+std::vector<std::string> NirBackend::payloadDependence(const std::vector<void*>& addresses,
+                                                       const engine::Options&) const {
+	return std::vector<std::string>(addresses.size());
+}
+
 std::string NirBackend::payloadTarget(const engine::Options&) const {
 	return {};
 }
@@ -118,6 +123,18 @@ HostEnvironment hostEnvironmentFor(const link::ImportLink* importLink, const eng
 		};
 	}
 	return host;
+}
+
+void checkStackSlots(std::span<const nir::AllocaRecord> allocas, const char* backend, uint64_t limit) {
+	uint64_t total = 0;
+	for (const auto& alloca : allocas) {
+		total += uint64_t {alloca.size} + alloca.align;
+	}
+	if (total > limit) {
+		throw NotImplementedException(std::string(backend) + ": the stack slots of a function take " +
+		                              std::to_string(total) + " bytes, more than the limit of " +
+		                              std::to_string(limit));
+	}
 }
 
 void* resolvePointer(const nir::Module& module, uint32_t pointerIndex, const HostEnvironment& host) {

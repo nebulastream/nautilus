@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.22.1)
+cmake_minimum_required(VERSION 3.25)
 include(CMakeDependentOption)
 
 project(nautilus VERSION 0.4.0)
@@ -117,7 +117,7 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 else ()
     set(CMAKE_CXX_WARNINGS "${CMAKE_CXX_WARNINGS} -Woverflow -Werror=return-type -Werror=return-local-addr  -Werror=write-strings -Wno-error=stringop-overflow")
 endif ()
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_WARNINGS} -fpermissive -fno-omit-frame-pointer")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_WARNINGS} -fno-omit-frame-pointer")
 
 if (ENABLE_TEST_COVERAGE)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fcoverage-mapping -fprofile-instr-generate")
@@ -353,6 +353,13 @@ if (ENABLE_TESTS)
     add_test(NAME plugins-no-signed-types
             COMMAND ${CMAKE_COMMAND} -DPLUGINS_DIR=${CMAKE_CURRENT_SOURCE_DIR}/plugins
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckPluginSources.cmake)
+    # the defaults that the code reads options with are those of the registry
+    find_package(Python3 COMPONENTS Interpreter)
+    if (Python3_FOUND)
+        add_test(NAME option-defaults
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/ci/check-option-defaults.py
+                ${CMAKE_CURRENT_SOURCE_DIR})
+    endif ()
 endif ()
 if (ENABLE_TESTS AND ENABLE_TRACING)
     add_subdirectory(tools/doc-check)

@@ -109,10 +109,12 @@ options.setOption("engine.compilation", false);
 ## Tiered Compilation and Promotion
 
 Without `engine.backend`, the engine compiles in two tiers. `compile()` returns a module that runs on a fast **tier 0**
-executable (`asmjit`, else `tbc`, else the interpreter), and the **tier 1** executable (`mlir`) is compiled in the
-background and swapped in; the `ModuleFunction` handles you hold pick it up on their next call. A call that is running
-when the swap happens finishes in the tier it started in, and a superseded executable lives as long as the handles that
-resolved it. `engine.backend=<x>` pins one backend and compiles single-tier, synchronously.
+executable (`asmjit`, else `tbc`, else the interpreter). **Tier 1** code (`mlir`) is compiled in the background and
+swapped in; the `ModuleFunction` handles you hold pick it up on their next call. By default this happens function by
+function: a function is promoted when it was called often enough, and the others stay where they are
+([Policy](#policy)). A call that is running when the swap happens finishes in the tier it started in, and superseded
+code lives as long as the handles that resolved it. `engine.backend=<x>` pins one backend and compiles single-tier,
+synchronously.
 
 The tiers are set with `engine.tier0.backend` and `engine.tier1.backend`, each alone or both; a backend that is not built
 fails when the engine is created.
@@ -132,14 +134,14 @@ next stage boundary of the backend (after the MLIR generation, after the LLVM op
 Destroying the engine cancels the queued promotions and waits only for the compiles that are running, at most one per
 worker. No lock is held while waiting, so `compile()` on other threads is never held up by a wait.
 
-With the default policy the promotion is queued right after the trace was converted, **before** the tier-0 code
+With the policy `eager` the promotion is queued right after the trace was converted, **before** the tier-0 code
 generation, so a tier 1 that finishes first is installed and the late tier-0 executable is dropped.
 
 ### Tier 0 with the optional passes
 
 The compile that `compile()` waits for runs no optional passes, such as the [loop vectorizer](vectorization.md). If one
-that you turned on has something to do in a module, the promotion first compiles the module again with the tier-0
-backend and the passes, and installs that as the new tier 0. This takes a fraction of a millisecond, where tier 1 takes
+that you turned on has something to do in a module, the promotion of the module (the policy `eager`, `promote()`, or
+the only function of a module becoming hot) first compiles the module again with the tier-0 backend and the passes, and installs that as the new tier 0. This takes a fraction of a millisecond, where tier 1 takes
 10 or more, and it goes ahead of all tier-1 compiles that wait. Then tier 1 follows as usual. The status stays `queued`
 and the tier `tier0` meanwhile; the statistics say `tier0-optimized`. `engine.tiered.optimizeTier0=false` turns the
 step off.
@@ -150,17 +152,61 @@ compiled once.
 
 ### Policy
 
-`engine.tiered.promotion` selects when a module is promoted:
+`engine.tiered.promotion` selects what is promoted, and when:
 
-- `eager` (default): every module, right after conversion.
-- `manual`: only when you call `CompiledModule::promote()`, for example once a query is known to be long-running.
-  `promote()` from several threads at once queues one job.
+- `hot` (default): each **function** alone, once it was called `engine.tiered.hotThreshold` times (32) through its
+  handles. The promotion compiles the function and what it calls, not the module, so a function that is never hot costs
+  no tier-1 compile, and a module that is used twice costs none at all.
+- `eager`: the whole module, right after conversion. Use it if every function should be optimized as soon as possible,
+  whether it is called or not, or to measure tier-1 code.
+- `manual`: nothing on its own; nothing is counted.
+
+With every policy `CompiledModule::promote()` promotes the whole module in one compile; `promote()` from several
+threads at once queues one job. With `hot` and `manual`, `promote(name)` promotes one function. A function that is
+promoted by hand gets no variants ([below](#specialized-variants)): those come from the calls that made it hot.
+
+While a function runs tier 0 under `hot`, its handle counts the call and records the integer arguments, which costs a
+few stores per call. Promoted code is not counted. Calls from one function of a module to another, calls through an
+import, and calls through a raw function address are not counted: promote such a module with `promote()`, or use
+`eager`. Calls through the [C API](c-api.md) are counted like those of a handle.
 
 `engine.tiered.promotionDelayMs` holds the tier-1 compile of an `eager` promotion back. Set it if many modules live
 only for a few milliseconds: one that is dropped within the delay costs no tier-1 compile, whereas without the delay it
-may be cancelled halfway. `waitForPromotion()` and `waitForPromotions()` wait for the delay as well. With the policy
-`manual` there is no delay. The engine keeps the IR of a module that waits, so do not set more than you need: some
+may be cancelled halfway. `waitForPromotion()` and `waitForPromotions()` wait for the delay as well. With the other
+policies there is no delay. The engine keeps the IR of a module that waits, so do not set more than you need: some
 100 ms are plenty.
+
+### Specialized variants
+
+A function that becomes hot is also compiled for the arguments it was called with (`engine.tiered.specialize`, on by
+default). The handle recorded every integer and `bool` argument of the counted calls. An argument that had the same
+value on all of them becomes a constant in a second compile of the function, a **variant**, in which the branches that
+the value decides are gone:
+
+```cpp
+val<int64_t> scale(val<int32_t> mode, val<int64_t> x) {
+    if (mode == 0) { return x + 1; }
+    if (mode == 1) { return x * 2; }
+    return x - 7;
+}
+// called with mode == 1 every time: the variant is `return x * 2`
+```
+
+- The handle checks the arguments before every call (one comparison per bound argument) and runs the variant only if
+  they match; every other call runs the promoted, unspecialized code. A variant therefore never changes a result.
+- Only arguments that **steer** the function are bound: those that decide a branch or a `select`. `x` above stays free
+  even if it was `5` on every counted call, so the variant serves every `x`.
+- Arguments that keep missing the variants with the same values (`engine.tiered.hotThreshold` calls in a row) get a
+  variant of their own, up to `engine.tiered.maxVariants` (2) per function. Values that alternate get none.
+- With the [specialization plugin](specialization.md) linked, an argument that varied but always had the same sign
+  (positive, not negative, negative) gets a variant for that sign: comparisons that the sign decides fold, and a
+  division by an argument that is positive is not checked for zero.
+- Pointers and floating-point arguments are never bound. Up to eight parameters are looked at.
+- A function that calls itself, directly or through the functions it calls, gets no variant: its own calls would not
+  pass the check.
+
+To specialize for values you know before the first call, use `nautilus_assume_constant` or a
+[specialized module](specialization.md) instead; variants are for what only the calls show.
 
 ### Status
 
@@ -172,12 +218,24 @@ auto compiled = module.compile();
 compiled.tier();             // Tier::interpreted, Tier::tier0 or Tier::tier1
 compiled.promotionStatus();  // {PromotionState::queued, ...}: none, queued, running, done, failed, cancelled, skipped
 compiled.waitForPromotion(); // waits for this module only; with a timeout, returns false if it passed
-compiled.promote();          // policy manual: queue the promotion now
+compiled.promote();          // queue the promotion of the whole module now
+compiled.promote("sum");     // queue the promotion of one function
+
+// one function: .tier, .promotion, .calls (counted before it was promoted),
+// .variants (the constraints of each: {parameter, low, high}), .guardFailures (calls that no variant accepted)
+auto status = compiled.functionStatus("sum");
 
 engine.waitForPromotions();  // waits until no promotion of the engine is queued or running
 ```
 
-A promotion that throws leaves the module on tier 0 with the status `failed` and the message in
+With the policy `hot`, `tier()` is `tier1` once every function was promoted, and `promotionStatus()` adds the functions
+up: `queued` or `running` while one of them is compiled, `done` when all are promoted, the status of the first one that
+failed, and `none` while the rest is simply not hot. `waitForPromotion()` waits for what is queued or running; right
+after `compile()` that is nothing. `functionStatistics(name)` has the statistics of a function's own compiles
+(`tiering.function`, `tiering.calls`, and `tiering.variant`, `tiering.foldedBranches` for a variant), and `explain()`
+lists every function with its tier, calls and variants.
+
+A promotion that throws leaves the module, or the function, on tier 0 with the status `failed` and the message in
 `promotionStatus().error`; it is logged and not retried, except by the [cache plugin](cache-plugin.md), which tries it
 again when an equal module is compiled, up to three times in total. `engine.logStatistics` and `NAUTILUS_STATISTICS_FILE`
 report a promotion as its own compile: the unit ID is the tier-0 one plus `_tier1`, `compilation.tier0UnitId` links the
@@ -346,7 +404,7 @@ result like an image:
 
 <!-- example: given engine::CompiledModule& compiled, engine::NautilusEngine& engine, RuntimeBindings& bindings -->
 ```cpp
-auto artifact = nautilus::saveArtifact(compiled, {"generic"}); // code for every x86-64 CPU; the default is this CPU
+auto artifact = nautilus::saveArtifact(compiled, {"generic"}); // code for every CPU of this architecture; the default is this CPU
 auto loaded = nautilus::loadModule(engine, artifact.bytes, bindings);
 ```
 
@@ -354,7 +412,8 @@ auto loaded = nautilus::loadModule(engine, artifact.bytes, bindings);
   backend of the engine is `mlir`. Then nothing is compiled, and the module starts at tier 1
   (`artifact.payload=1` in the statistics). Otherwise the image is compiled and `cache.payloadRejected` says why.
 * **When there is none:** `artifact.ineligibleReason` says why. A payload needs a portable module (see below), Linux on
-  x86-64, and a module compiled without `mlir.inline_invoke_calls`.
+  x86-64 or AArch64, a module compiled without `mlir.inline_invoke_calls`, and no operation of a plugin that `mlir` reaches
+  through its fallback only (`extension.legalized`).
 * **An artifact is executable input.** The checksum finds damage, not manipulation. Load only files that you would also
   load as a shared library.
 
@@ -417,7 +476,7 @@ The following table lists all available runtime options.
 | `engine.compilation` | `true` | Enables compilation of Nautilus functions. When `false`, all functions are executed directly through `val<T>` wrappers without tracing or code generation. Useful for debugging. |
 | `engine.backend` | `mlir` | Selects the compilation backend. Valid values: `mlir`, `tbc`, `cpp`, `asmjit`. |
 | `engine.normalizeFunctionNames` | `false` | Generates normalized function names (`runtimeFunc0`, `runtimeFunc1`, etc.) during tracing instead of using actual function names. Useful for deterministic output and testing. |
-| `engine.foldStaticConstants` | `true` | Folds operations over values C++ already knows while tracing: constant pointer offsets (`ptr + 2` traces one constant and an `ADD`), the `* 1` of byte-pointer offsets, and the `CAST` of a literal in `val OP literal`. Set to `false` to trace them unfolded. See [options.md](options.md). |
+| `engine.foldStaticConstants` | `true` | Folds operations over values C++ already knows while tracing: constant pointer offsets (`ptr + 2` traces one `ADD` of a constant), the `* 1` of byte-pointer offsets, and the `CAST` of a literal in `val OP literal`. Set to `false` to trace them unfolded. See [options.md](options.md). |
 | `engine.demangleFunctionNames` | `true` | Demangles C++ function names to human-readable format during tracing. When disabled, uses mangled names as-is. Ignored if `normalizeFunctionNames` is enabled. |
 | `engine.resolveFunctionNames` | `false` (`true` if `debug`, `perf` or `perf.sample` is set) | Resolves the symbol names of called runtime functions (`dladdr` + demangling, after tracing and cached process-wide). `dladdr` can cost about 1 ms per callee in large binaries and names never change the generated code, so by default they are only resolved when the compiled code will be inspected; otherwise such callees are named `fnN`. Setting it explicitly overrides the default. |
 

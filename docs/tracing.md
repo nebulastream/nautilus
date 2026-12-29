@@ -92,7 +92,7 @@ A `val<T>` object stores two pieces of information:
 
 - **`value`** (type `T`): the actual runtime value. This field is always present, in both tracing and direct mode. It ensures that the function produces a correct result even during the tracing execution.
 
-- **`state`** (type `tracing::TypedValueRefHolder`): a reference into the execution trace. This field is only present when the `ENABLE_TRACING` preprocessor macro is defined. It identifies this value's position in the trace graph.
+- **`state`** (type `tracing::StaticValueRefHolder`): a reference into the execution trace, 4 bytes; the type of the value is that of the `val<T>`. This field is only present when the `ENABLE_TRACING` preprocessor macro is defined. It identifies this value's position in the trace graph.
 
 When an operation like `x + y` is performed on two `val<T>` objects, two things happen simultaneously:
 
@@ -210,6 +210,11 @@ false side is missing, and records that side until it reaches an operation that 
 merge). There the call stack, the static values and the live `val`s are those of the recording, so the pass follows the
 recording from there to the next branch with a missing side, and records that as well. A chain of N branches takes two
 passes, and a loop ends in the pass that ran its body.
+
+A `&&` or `||` of two `val`s is no branch in this sense. Both of its operands are recorded by the pass that reaches it.
+With the option `tracing.shortCircuit`, where the compiled code has to skip the right one, the tracer puts it under a
+branch that no pass has to decide
+(`tracing.shortCircuits` counts them, [val-type.md](val-type.md#short-circuit-evaluation)).
 
 A pass is finished at a merge with no missing side left, or when it leaves the function: a chain of
 `if (x == i) return ...` still takes a pass per branch, because each one ends in its `return`. After a last merge the C++

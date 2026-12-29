@@ -363,19 +363,23 @@ struct FlatTrace {                     // per function
   val<int64_t> i = 0;          %1 = var 0
   val<int64_t> r = i;          %2 = var %1
   while (i < n)                %3 = cmp.lt.s %1, %0   (block split here on the second iteration's merge)
-    i = i + 1;                 %4 = var 1;  %5 = add %1, %4;  assign %1, %5
+    i = i + 1;                 %4 = add %1, 1;  assign %1, %4
   ```
 
   The conversion forwards each `var` to its operand's current value and
   emits nothing for it ([03 §3](03-conversion-and-passes.md) step 1;
   `var` and `assign` also take extension-type values, so a `val` of an
   extension type is a variable like any other):
-  `%2` becomes the constant 0, `%4` the constant 1, and only `%1` gets a
+  `%2` becomes the constant 0, and only `%1` gets a
   header phi, because only `%1` is assigned in the loop
   ([03 §3.2](03-conversion-and-passes.md)); `r` keeps 0 after `i` changes.
-  Constant operands that no `val` object holds (for example a
-  `static_val` folded into an operation by the tracer itself) may reference
-  `ConstPool` directly.
+  A constant operand that no `val` object holds references `ConstPool`
+  directly: a literal or a `static_val` in `x + 1`, `x < 1` or
+  `color == Color::Red` and the byte offset of `ptr + 1`
+  (`constantOperand`). It takes no record, snapshot or count of the live
+  values. If paths reach the operation with different constants
+  (`x + (c ? 1 : 2)` with a native `c`), their merge replaces the operand by
+  a `var` that each of them writes before it.
 - **Merge splits move the tail of one `u32` list and update `blockOf` for
   it;** `tagMap` is never rewritten. Op ids are global and stable. The
   split still walks the moved tail (O(tail), as today); the saving is the

@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <random>
+#include <vector>
 
 namespace nautilus::engine {
 
@@ -1013,6 +1015,36 @@ void vectorTests(engine::NautilusEngine& engine) {
 		for (size_t i = 0; i < IL; i++)
 			if (static_cast<int32_t>(i) > t)
 				REQUIRE(out[k++] == data[i]);
+	}
+
+	SECTION("padded compress-store compacts an array") {
+		// the elements of each type are random, so the stores see every combination of set lanes; the padded store
+		// may write the Lanes() elements past the kept ones, and nothing behind them
+		const auto check = [&]<typename T>(T) {
+			const size_t lanes = vec<T>::Lanes(), n = 64 * lanes;
+			std::vector<T> data(n), out(n + 2 * lanes, T(-7));
+			std::mt19937_64 random(42);
+			for (auto& x : data) {
+				x = static_cast<T>(random() % 1000);
+			}
+			auto f = engine.registerFunction(vectorCompactGtPadded<T>);
+			const int32_t kept = f(data.data(), static_cast<int32_t>(n), T(500), out.data());
+			std::vector<T> expected;
+			for (auto x : data) {
+				if (x > T(500)) {
+					expected.push_back(x);
+				}
+			}
+			REQUIRE(kept == static_cast<int32_t>(expected.size()));
+			REQUIRE(std::equal(expected.begin(), expected.end(), out.begin()));
+			for (size_t i = expected.size() + lanes; i < out.size(); ++i) {
+				REQUIRE(out[i] == T(-7));
+			}
+		};
+		check(int32_t {});
+		check(int64_t {});
+		check(float {});
+		check(double {});
 	}
 
 	// ================================================================

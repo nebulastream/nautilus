@@ -7,7 +7,8 @@ add_library(nautilus-lint-real-header-cases OBJECT
 		real-headers/jump-over-traced-destructor.cpp
 		real-headers/loop-without-static-iteration.cpp
 		real-headers/traced-branch-returns.cpp
-		real-headers/traced-branch-tail-collision.cpp)
+		real-headers/traced-branch-tail-collision.cpp
+		real-headers/noreturn-in-traced-branch.cpp)
 target_link_libraries(nautilus-lint-real-header-cases PRIVATE nautilus)
 set_target_properties(nautilus-lint-real-header-cases PROPERTIES EXPORT_COMPILE_COMMANDS ON)
 

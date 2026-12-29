@@ -43,13 +43,18 @@ public:
 	/// Trace a constant value of the given type.
 	virtual TypedValueRef& traceConstant(Type type, const ConstantLiteral& value) = 0;
 
+	/// A constant that is an operand of the binary operation traced next and that no `val` holds: it is part of the
+	/// operation, not a traced value of its own, and must not be assigned to, copied or held. @p type is not a
+	/// pointer, and @p bits are the `constantBits` of the value.
+	virtual TypedValueRef constantOperand(Type type, uint64_t bits) = 0;
+
 	/// Trace a stack allocation of @p size bytes with @p align byte alignment.
 	/// Each call appends a fresh entry to the function's alloca table on the
 	/// execution trace; the returned ref points to that entry's index.
 	virtual TypedValueRef& traceAlloca(size_t size, size_t align) = 0;
 
 	/// Trace a copy of an existing traced value.
-	virtual TypedValueRef& traceCopy(const TypedValueRef& ref) = 0;
+	virtual TypedValueRef& traceCopy(TypedValueRef ref) = 0;
 
 	/// The next traceCopy is a copy the library makes on purpose (`ptr + 0`), not a `val` copy construction. Only the
 	/// statistics tell the two apart.
@@ -57,21 +62,20 @@ public:
 	}
 
 	/// Trace a binary operation (e.g. ADD, MUL, EQ, ...).
-	virtual TypedValueRef& traceBinaryOp(Op op, Type resultType, const TypedValueRef& left,
-	                                     const TypedValueRef& right) = 0;
+	virtual TypedValueRef& traceBinaryOp(Op op, Type resultType, TypedValueRef left, TypedValueRef right) = 0;
 
 	/// Trace a unary operation (e.g. NEGATE, CAST, ...).
-	virtual TypedValueRef& traceUnaryOp(Op op, Type resultType, const TypedValueRef& input) = 0;
+	virtual TypedValueRef& traceUnaryOp(Op op, Type resultType, TypedValueRef input) = 0;
 
 	/// Trace a ternary operation (e.g. SELECT).
-	virtual TypedValueRef& traceTernaryOp(Op op, Type resultType, const TypedValueRef& first,
-	                                      const TypedValueRef& second, const TypedValueRef& third) = 0;
+	virtual TypedValueRef& traceTernaryOp(Op op, Type resultType, TypedValueRef first, TypedValueRef second,
+	                                      TypedValueRef third) = 0;
 
 	/// Trace a return statement.
-	virtual void traceReturnOperation(Type type, const TypedValueRef& ref) = 0;
+	virtual void traceReturnOperation(Type type, TypedValueRef ref) = 0;
 
 	/// Trace a value assignment from source to target.
-	virtual void traceAssignment(const TypedValueRef& target, const TypedValueRef& source, Type resultType) = 0;
+	virtual void traceAssignment(TypedValueRef target, TypedValueRef source, Type resultType) = 0;
 
 	/// Trace a runtime function call.
 	virtual TypedValueRef& traceCall(void* fptn, Type resultType, const std::vector<TypedValueRef>& arguments,
@@ -121,24 +125,36 @@ public:
 
 	/// Trace a call to a nested Nautilus function. Registers the function for later tracing.
 	virtual TypedValueRef& traceNautilusCall(const NautilusFunctionDefinition* definition,
-	                                         std::function<void()> fwrapper, Type resultType,
+	                                         const std::function<void()>& fwrapper, Type resultType,
 	                                         const std::vector<TypedValueRef>& arguments,
 	                                         FunctionAttributes fnAttrs) = 0;
 
 	/// Trace a potentially throwing call to a nested Nautilus function together with
 	/// the destructors that are live at this point in the traced function.
 	virtual TypedValueRef& traceNautilusCallWithExceptionHandling(const NautilusFunctionDefinition* definition,
-	                                                              std::function<void()> fwrapper, Type resultType,
+	                                                              const std::function<void()>& fwrapper,
+	                                                              Type resultType,
 	                                                              const std::vector<TypedValueRef>& arguments,
 	                                                              FunctionAttributes fnAttrs) = 0;
 
 	/// Get the address of a Nautilus function as a function pointer value.
 	/// Registers the function for later tracing and returns a ptr-typed value.
 	virtual TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
-	                                                std::function<void()> fwrapper) = 0;
+	                                                const std::function<void()>& fwrapper) = 0;
 
 	/// Trace a conditional branch. Returns the taken branch direction.
-	virtual bool traceBool(const TypedValueRef& value, double probability) = 0;
+	virtual bool traceBool(TypedValueRef value, double probability) = 0;
+
+	/// Trace the left operand @p left of a `&&` or `||` whose right operand is traced after it: a copy of it, the
+	/// marker, behind which the operations of the right operand are recorded. Without `tracing.shortCircuit`, which is
+	/// the default, the marker is @p left itself and the operator the `and` or `or` of both operands.
+	virtual TypedValueRef& traceShortCircuit(TypedValueRef left) = 0;
+	/// Trace the `&&` (@p op is `AND`) or `||` (`OR`) of the marker @p marker and the right operand @p right. If
+	/// what was recorded since the marker can fault, has an effect or is long, it is put under a branch on the left
+	/// operand, which is true with @p probability: the compiled code skips it as C++ skips the right operand. Otherwise
+	/// the result is the `and` or `or` of the two. Either way one pass records it.
+	virtual TypedValueRef& traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right,
+	                                            double probability) = 0;
 
 	/// Trace @p regionFunction as an isolated tracing region at the current call site,
 	/// described by @p attributes. See docs/region.md.
