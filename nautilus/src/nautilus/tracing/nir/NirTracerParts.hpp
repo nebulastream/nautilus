@@ -107,16 +107,30 @@ inline bool NirTracer::continueAfterMerge() {
 
 template <typename Operands>
 inline TypedValueRef& NirTracer::follow(Operands&& operands) {
-	if (state->explorer.mode() == PathExplorer::Mode::Continue && session_->checkOperands_ &&
-	    state->trace.atOperation()) {
-		checkOperands(state->trace.currentRecordId(), operands());
+	if (state->explorer.mode() != PathExplorer::Mode::Continue) {
+		return follow();
 	}
-	return follow();
+	const auto id = state->trace.operationAhead();
+	if (id != nir::NONE && session_->checkOperands_) {
+		const auto recorded = state->trace.meta[id].operands;
+		if (recorded != 0 && recorded != operands()) [[unlikely]] {
+			checkOperands(id, operands());
+		}
+	}
+	return followTo(id);
 }
 
 inline TypedValueRef& NirTracer::follow() {
-	if (state->explorer.mode() == PathExplorer::Mode::Continue &&
-	    !(state->explorer.spend() && state->trace.atOperation())) {
+	if (state->explorer.mode() == PathExplorer::Mode::Continue) {
+		return followTo(state->trace.operationAhead());
+	}
+	++session_->stats_.replayedOperations;
+	result_ = state->trace.consumeOperation();
+	return result_;
+}
+
+inline TypedValueRef& NirTracer::followTo(uint32_t operation) {
+	if (!state->explorer.spend() || operation == nir::NONE) {
 		// nothing to flip on the way, or the body left the recording: host state that no static_val tracks differs
 		// between the paths that merged. The pass ends here, as it would have at the merge.
 		pauseAndUnwind();

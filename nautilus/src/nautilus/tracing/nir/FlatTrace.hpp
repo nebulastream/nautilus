@@ -218,7 +218,11 @@ public:
 	}
 	/// Whether the cursor is at an operation that `consumeOperation` can step over: not at the branch or return that
 	/// ends the block. Passes through jumps.
-	[[nodiscard]] bool atOperation();
+	[[nodiscard]] bool atOperation() {
+		return operationAhead() != nir::NONE;
+	}
+	/// The first record of that operation, `NONE` if the cursor is not at one.
+	[[nodiscard]] uint32_t operationAhead();
 	/// Whether the cursor is at the `condbr` of a branch that native control flow made (not at the one of a `&&` or
 	/// `||`, which no pass decides). Passes through jumps.
 	[[nodiscard]] bool atBranch();
