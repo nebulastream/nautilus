@@ -29,6 +29,10 @@ std::vector<std::string> codegenFlags(int level) {
 	// A frame larger than the guard page must not reach past it. Not every compiler does this by default. On macOS it
 	// has no flag, and Clang always does it.
 	flags.emplace_back("-fstack-clash-protection");
+#ifdef __aarch64__
+	// GCC expects a guard of 64 KiB there, but that of a thread is one page. Clang ignores this: it expects 4 KiB.
+	flags.emplace_back("--param=stack-clash-protection-guard-size=12");
+#endif
 #endif
 	if (level == 0) {
 		flags.emplace_back("-g");
