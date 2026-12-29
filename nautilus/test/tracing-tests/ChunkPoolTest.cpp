@@ -35,7 +35,13 @@ struct FakeClock {
 	}
 };
 
+/// Gives back the chunks that this thread keeps, which it would hand over to the next pool.
+void forgetChunks() {
+	ChunkPool::create({}).trim();
+}
+
 ChunkPoolOptions options(std::size_t retained, FakeClock& clock) {
+	forgetChunks(); // of the test before
 	ChunkPoolOptions o;
 	o.retainedBytes = retained;
 	o.clock = clock.fn();
@@ -111,6 +117,54 @@ TEST_CASE("a released chunk is reused without asking the OS again", "[chunkpool]
 	CHECK(again.data == data);
 	CHECK(pool.stats().chunksAllocated == 1);
 	pool.release(again);
+}
+
+TEST_CASE("a thread hands its idle chunks over to the next pool", "[chunkpool]") {
+	FakeClock clock;
+	auto first = ChunkPool::create(options(8 * MiB, clock));
+	auto small = first.acquire(1), large = first.acquire(1, 256 * KiB);
+	auto* data = small.data;
+	first.release(large);
+	first.release(small);
+	ChunkPoolOptions o;
+	o.clock = clock.fn();
+	SECTION("which uses them") {
+		o.retainedBytes = 8 * MiB;
+		auto second = ChunkPool::create(o);
+		auto chunk = second.acquire(1);
+		CHECK(chunk.data == data);
+		CHECK(second.stats().chunksAllocated == 0);
+		CHECK(second.stats().retainedBytes == 256 * KiB);
+		CHECK(first.stats().heldBytes == 0);
+		second.release(chunk);
+	}
+	SECTION("as far as its budget goes") {
+		o.retainedBytes = 100 * KiB;
+		auto second = ChunkPool::create(o);
+		second.release(second.acquire(1));
+		CHECK(second.stats().retainedBytes == 64 * KiB);
+		CHECK(first.stats().heldBytes == 0);
+	}
+	SECTION("but not after a trim") {
+		first.trim();
+		auto second = ChunkPool::create({});
+		second.release(second.acquire(1));
+		CHECK(second.stats().chunksAllocated == 1);
+	}
+	SECTION("nor to a pool that is trimmed") {
+		auto second = ChunkPool::create({});
+		second.trim();
+		CHECK(second.stats().heldBytes == 0);
+		CHECK(first.stats().heldBytes == 0);
+	}
+	SECTION("nor to one with a provider") {
+		o.retainedBytes = 8 * MiB;
+		o.provider = std::make_shared<CountingProvider>();
+		auto second = ChunkPool::create(o);
+		second.release(second.acquire(1));
+		CHECK(second.stats().chunksAllocated == 1);
+		CHECK(first.stats().retainedBytes == 320 * KiB);
+	}
 }
 
 TEST_CASE("idle chunks stay under the byte budget", "[chunkpool]") {
