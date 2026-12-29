@@ -190,6 +190,13 @@ parts follow each other their includes are between `clang-format off` and `on`, 
   always the one it stands in, and a walk over the instructions of a block skips those that `isComputedAhead`. Each one
   holds a register for the whole loop, hence at most six per loop and no lone addition. Nothing that can trap moves: a
   loop may guard its division.
+- Branch threading (`analysis/BranchThreading.hpp`, on both architectures; `asmjit.enableBranchThreading`,
+  `asmjit.lowering.threadedBranches`): `if (a && b)` traces to a block that only tests a bool parameter. An edge into it
+  goes straight on where the bool is known, or does the test itself. The module does not change: whatever reads the
+  target of a `br` or `condbr` has to ask `isThreaded` first and `follow` the edge (loop rotation, if conversion,
+  compare fusion do). An edge still writes the parameters that are read behind a block it skips, so a block may read a
+  parameter that no block before it in the order has written. The cases that go wrong first are in
+  `nautilus/test/data/nir-run/threading.nir`; the fuzzer does not find all of them.
 - Intrinsics: the plugins' handlers get an `IntrinsicCallContext` (argument registers, result register) ; the
   handler is found by the address of the intrinsic's fallback. A handler that has a shorter form for a constant operand
   says so in `addIntrinsic` and finds its value in `ctx.immediate(i)`; no register is loaded for it (the rotations of
@@ -291,7 +298,7 @@ parts follow each other their includes are between `clang-format off` and `on`, 
   the effect: a loop variable that goes through the stack costs the latency of a store and a load per iteration.
 - `A64NirLowering.cpp` has the compare fusion, if conversion, constant division and the single read of the exception
   frame. An `and` / `or` of compares is a chain of `ccmp` / `fccmp` (`kChain`), of any compares, not only of ranges. The extension of an `i32` index belongs to the address there (`kExtendedIndex`: `[x0, w1, sxtw #3]`), which is
-  why it needs no extended loop counters. Not mirrored: block threading, the `lea` rule, constant add chains.
+  why it needs no extended loop counters. Not mirrored: the threading of blocks that only jump, the `lea` rule, constant add chains.
 - Conditions stay in the flags on AArch64 (`findChain`, `kIncrement`; `filterRanges` 20% faster, TPC-H Q19 7%): a chain
   takes a bool in a register, or a second chain, as one more `ccmp b, #0`, and adding a condition to a count is one
   `cinc`. A `cset` that is tested again costs three instructions, two of which need one of the few units that set flags:

@@ -41,7 +41,7 @@ TEST_CASE("Inlining plugin: linkable", "[inlining][smoke]") {
 TEST_CASE("Inlining plugin installs backend hooks", "[inlining][smoke]") {
 	const auto& hooks = nautilus::compiler::mlir::getLLVMBackendHooks();
 	REQUIRE(static_cast<bool>(hooks.preOptModuleTransform));
-	REQUIRE(static_cast<bool>(hooks.jitSymbolContributor));
+	REQUIRE(static_cast<bool>(hooks.jitSymbolAddress));
 	REQUIRE(static_cast<bool>(hooks.callNameOverride));
 }
 

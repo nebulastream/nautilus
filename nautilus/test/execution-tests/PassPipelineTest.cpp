@@ -61,6 +61,9 @@ TEST_CASE("Selected MLIR and LLVM pass pipelines compile correctly") {
 	SECTION("LLVM pass list") {
 		REQUIRE(compileAndRun("", "function(sroa,instcombine,simplifycfg),function(loop-mssa(licm))") == 100);
 	}
+	SECTION("the short LLVM pipeline") {
+		REQUIRE(compileAndRun("", "light") == 100);
+	}
 	SECTION("both together") {
 		REQUIRE(compileAndRun("inline,canonicalize", "default<O2>") == 100);
 	}

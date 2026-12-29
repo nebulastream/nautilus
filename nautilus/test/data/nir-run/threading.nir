@@ -1,0 +1,67 @@
+; Blocks that only test a bool which the edge passes to them (analysis/BranchThreading.hpp). A backend may skip such a
+; block, but has to write the parameters that are read behind it, and to read what they held before.
+nir 1.0
+
+; the edge back writes %2 and passes its old value to the block behind the test
+func export @oldValueBehindTest : (i64) -> i64 {
+^b0(%0: i64):
+  br ^b1(1:i64, 2:i64, true:bool)
+^b1(%2: i64, %3: i64, %4: bool):
+  condbr %4, ^b2(%3), ^b3
+^b2(%6: i64):
+  %7 = mul %2, 3:i64
+  %8 = add %7, %6
+  %9 = cmp.lt.s %8, %0
+  br ^b1(%8, %2, %9)
+^b3:
+  %11 = mul %2, 100:i64
+  %12 = add %11, %3
+  ret %12
+}
+; run @oldValueBehindTest(0) = 501
+; run @oldValueBehindTest(6) = 1605
+; run @oldValueBehindTest(50) = 5316
+; run @oldValueBehindTest(1000) = 191478
+
+; a test that leads to itself: the first round is known, the second one is not
+func export @testOfItself : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = cmp.lt.s %0, 5:i64
+  br ^b1(%0, 7:i64, true:bool, %1)
+^b1(%3: i64, %4: i64, %5: bool, %6: bool):
+  condbr %5, ^b1(%4, %3, %6, false:bool), ^b2
+^b2:
+  %8 = mul %3, 100:i64
+  %9 = add %8, %4
+  ret %9
+}
+; run @testOfItself(1) = 107
+; run @testOfItself(9) = 709
+
+; `a && b || c`, with the bool of the first half also passed on
+func export @passedOn : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = cmp.gt.s %0, 0:i64
+  condbr %2, ^b1, ^b2(false:bool)
+^b1:
+  %4 = cmp.gt.s %1, 0:i64
+  br ^b2(%4)
+^b2(%6: bool):
+  condbr %6, ^b4(%6), ^b3
+^b3:
+  %8 = cmp.eq %0, %1
+  br ^b4(%8)
+^b4(%10: bool):
+  condbr %10, ^b5, ^b6
+^b5:
+  %12 = cast.zext %6 : i64
+  %13 = add %12, 10:i64
+  ret %13
+^b6:
+  ret 0:i64
+}
+; run @passedOn(1, 2) = 11
+; run @passedOn(-1, 2) = 0
+; run @passedOn(-1, -1) = 10
+; run @passedOn(1, -1) = 0
+; run @passedOn(3, 3) = 11

@@ -1224,6 +1224,16 @@ TEST_CASE("Relink: modules that differ only in raw addresses share their code wi
 		CachedEngine cached(options);
 		auto a = cached.compile("", reads(&values[0]));
 		CHECK(statistic(a, "cache.level") == "miss");
+		// where the time of the compile went
+		const auto milliseconds = [&](const char* name) {
+			CAPTURE(name);
+			const auto* value = a.getStatistics()->find(name);
+			REQUIRE(value != nullptr);
+			return std::get<double>(*value);
+		};
+		CHECK(milliseconds("artifact.payloadLowering.ms") + milliseconds("artifact.payloadMlir.ms") +
+		          milliseconds("artifact.payloadOptimize.ms") + milliseconds("artifact.payloadCodegen.ms") <=
+		      milliseconds("artifact.payloadCompile.ms"));
 		auto b = cached.compile("", reads(&values[1]));
 		CHECK(statistic(b, "cache.level") == "L2");
 		CHECK(statistic(b, "artifact.payload") == "1");

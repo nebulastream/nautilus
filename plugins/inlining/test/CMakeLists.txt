@@ -4,8 +4,10 @@ nautilus_add_test(nautilus-inlining-tests INLINE LIBRARIES nautilus-inlining
         INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/common
         SOURCES
         FunctionPtrInliningTest.cpp
+        InlinedCodeTest.cpp
         InliningExecutionTest.cpp
         RegistryThreadSafetyTest.cpp
+        SplicedFunctionsTest.cpp
 )
 
 # The LLVM IR of inlined calls (data/llvm-ir), which must differ from the IR of the same functions without the plugin
