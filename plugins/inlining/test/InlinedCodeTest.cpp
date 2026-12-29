@@ -183,18 +183,22 @@ bool contains(const std::string& text, const std::string& part) {
 
 } // namespace
 
-#if defined(__x86_64__)
 TEST_CASE("A loop of an inlined function is vectorized for the CPU of the JIT", "[inlining][code]") {
-	// the tests are compiled for x86-64 without extensions, which has vectors of four
-	auto engine = inliningEngine([](Options& options) { options.setOption("mlir.targetCpu", "x86-64-v3"); });
+	auto engine = inliningEngine([]([[maybe_unused]] Options& options) {
+#if defined(__x86_64__)
+		// the tests are compiled for x86-64 without extensions, which has vectors of four
+		options.setOption("mlir.targetCpu", "x86-64-v3");
+#endif
+	});
 	auto function = engine.registerFunction(callSumOfSquares);
 	std::vector<int32_t> values(1003, 2);
 	CHECK(function(values.data(), static_cast<int64_t>(values.size())) == 4012);
+#if defined(__x86_64__)
 	const auto ir = optimizedIr(function);
 	INFO(ir);
 	CHECK((!PLAIN_CODE || contains(ir, "mul nsw <8 x i32>")));
-}
 #endif
+}
 
 TEST_CASE("The optimizer knows the constants of an inlined function", "[inlining][code]") {
 	SECTION("a value is folded") {
