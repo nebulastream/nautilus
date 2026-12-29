@@ -29,6 +29,10 @@ impl<T: HostReturn, E: Into<Box<dyn StdError + Send + Sync>>> NativeReturn for R
     }
 }
 
+mod sealed {
+    pub trait NativeFn<Args> {}
+}
+
 /// A Rust function that compiled code can call: a function, or a closure that captures nothing. `Args` is the tuple of
 /// its parameters, which are [`Scalar`]s.
 ///
@@ -39,11 +43,13 @@ impl<T: HostReturn, E: Into<Box<dyn StdError + Send + Sync>>> NativeReturn for R
 /// // the compiled code cannot hold `offset`: pass it as an argument
 /// engine.compile_fn(|x: Val<i64>| invoke(move |x: i64| x + offset, (x,)));
 /// ```
+///
+/// The trait is sealed: the compiled code jumps to the address that it gives.
 #[diagnostic::on_unimplemented(
     message = "compiled code cannot call `{Self}` with the parameters `{Args}`",
     note = "the parameters are numbers, `bool` and raw pointers; the result is one of them, nothing, or a `Result`"
 )]
-pub trait NativeFn<Args>: Copy + Send + Sync + 'static {
+pub trait NativeFn<Args>: sealed::NativeFn<Args> + Copy + Send + Sync + 'static {
     /// What it returns.
     type Output: NativeReturn;
     /// Catches errors and panics.
@@ -92,6 +98,11 @@ struct Plain<F>(std::marker::PhantomData<F>);
 
 macro_rules! native_function {
     ($($name:ident $x:ident $argument:ident),*) => {
+        impl<$($name: Scalar,)* R: NativeReturn + 'static, F> sealed::NativeFn<($($name,)*)> for F
+        where
+            F: Fn($($name),*) -> R + Copy + Send + Sync + 'static,
+        {
+        }
         impl<$($name: Scalar,)* R: NativeReturn + 'static, F> NativeFn<($($name,)*)> for F
         where
             F: Fn($($name),*) -> R + Copy + Send + Sync + 'static,

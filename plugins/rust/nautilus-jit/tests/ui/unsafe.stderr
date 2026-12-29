@@ -1,7 +1,23 @@
 error[E0133]: call to unsafe function `nautilus_jit::ptr::<impl Val<*mut T>>::load` is unsafe and requires unsafe function or block
- --> tests/ui/unsafe.rs:5:45
+ --> tests/ui/unsafe.rs:6:45
   |
-5 |     let _ = engine.compile_fn(|p: Ptr<i64>| p.load());
+6 |     let _ = engine.compile_fn(|p: Ptr<i64>| p.load());
   |                                             ^^^^^^^^ call to unsafe function
   |
   = note: consult the function's documentation for information on how to avoid undefined behavior
+
+error[E0133]: call to unsafe function `nautilus_jit::Staged::parameter` is unsafe and requires unsafe function or block
+ --> tests/ui/unsafe.rs:9:9
+  |
+9 |         SliceMut::<u64>::parameter(&mut 0).set(7, 1u64);
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
+  |
+  = note: consult the function's documentation for information on how to avoid undefined behavior
+
+error[E0133]: call to unsafe function `nautilus_jit::StagedFunction::build` is unsafe and requires unsafe function or block
+  --> tests/ui/unsafe.rs:12:9
+   |
+12 |         StagedFunction::build(&|words: SliceMut<u64>| words.set(7, 1u64));
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
+   |
+   = note: consult the function's documentation for information on how to avoid undefined behavior

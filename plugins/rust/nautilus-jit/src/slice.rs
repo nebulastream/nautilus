@@ -85,7 +85,7 @@ macro_rules! slice {
         impl<T> SafeParam for $name<T> {}
         impl<T> Staged for $name<T> {
             type Param = Self;
-            fn parameter(index: &mut u32) -> Self {
+            unsafe fn parameter(index: &mut u32) -> Self {
                 $name { pointer: next_parameter(index), length: next_parameter(index) }
             }
         }
