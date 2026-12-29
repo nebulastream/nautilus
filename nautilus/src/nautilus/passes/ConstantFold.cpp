@@ -1,5 +1,6 @@
 #include "nautilus/passes/ConstantFold.hpp"
 #include "nautilus/nir/Semantics.hpp"
+#include "nautilus/passes/Cfg.hpp"
 #include <algorithm>
 #include <iterator>
 #include <optional>
@@ -63,6 +64,10 @@ public:
 		}
 		if (report_.changed()) {
 			removeDeadValues();
+		}
+		if (report_.branches != 0) {
+			// a block that left a loop (an early return that is now taken for sure) must not stay between its blocks
+			layoutBlocks(fn_);
 		}
 		return report_;
 	}

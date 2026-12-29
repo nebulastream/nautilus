@@ -26,8 +26,46 @@ uint64_t bitsOf(nir::TypeId type, int64_t value) {
 	}
 }
 
+/// Whether a call or a function address in @p in names function @p root from the root itself or from a function it
+/// reaches. Such a call arrives in the code of the root without passing the guard of a handle.
+bool reachesItself(const nir::Module& in, uint32_t root) {
+	bool named = false;
+	for (const auto& callee : in.callees) {
+		named = named || (callee.kind == static_cast<uint8_t>(nir::CalleeKind::Internal) && callee.target == root);
+	}
+	if (!named) {
+		return false; // the usual case, without a look at the code
+	}
+	std::vector<char> seen(in.functions.size(), 0);
+	std::vector<uint32_t> work {root};
+	while (!work.empty()) {
+		const auto function = decode(in, work.back());
+		work.pop_back();
+		for (const auto& block : function.blocks) {
+			for (const auto& mi : block.insts) {
+				const auto op = static_cast<nir::Op>(mi.inst.op);
+				if (op != nir::Op::Call && op != nir::Op::FuncAddr) {
+					continue;
+				}
+				const auto& callee = in.callees[mi.inst.a];
+				if (callee.kind != static_cast<uint8_t>(nir::CalleeKind::Internal)) {
+					continue;
+				}
+				if (callee.target == root) {
+					return true;
+				}
+				if (seen[callee.target] == 0) {
+					seen[callee.target] = 1;
+					work.push_back(callee.target);
+				}
+			}
+		}
+	}
+	return false;
+}
+
 /// Specializes @p function, function @p root of @p in, for @p constraints; @p out has the tables.
-FoldReport specialize(MutableFunction& function, const nir::Module& in, nir::Module& out,
+FoldReport specialize(MutableFunction& function, const nir::Module& in, uint32_t root, nir::Module& out,
                       std::span<const ParameterConstraint> constraints) {
 	FoldReport report;
 	if (constraints.empty()) {
@@ -67,6 +105,11 @@ FoldReport specialize(MutableFunction& function, const nir::Module& in, nir::Mod
 		if (entryIsTarget) {
 			return report;
 		}
+	}
+	// A function that calls itself, directly or through others, or whose address is taken on the way, would enter the
+	// specialized code with arguments that no guard has checked: the slice has one copy of the root.
+	if (reachesItself(in, root)) {
+		return report;
 	}
 	if (constants) {
 		substitute(function, replacement);
@@ -113,7 +156,7 @@ uint32_t decisiveConstraints(const nir::Module& in, uint32_t root, std::span<con
 	const MutableFunction decoded = decode(in, root);
 	const auto decisionsOf = [&](std::span<const ParameterConstraint> subset) {
 		MutableFunction function = decoded;
-		return specialize(function, in, out, subset).decisions;
+		return specialize(function, in, root, out, subset).decisions;
 	};
 	const auto all = decisionsOf(constraints);
 	uint32_t decisive = 0;
@@ -137,7 +180,7 @@ nir::Module sliceFunction(const nir::Module& in, uint32_t root, std::span<const 
 	for (uint32_t f = 0; f < in.functions.size(); ++f) {
 		functions.push_back(decode(in, f));
 	}
-	const FoldReport folded = specialize(functions[root], in, out, constraints);
+	const FoldReport folded = specialize(functions[root], in, root, out, constraints);
 
 	// Only the root stays exported, so that the functions it does not reach go; if nothing can go (the module has
 	// debug sections, or the root reaches everything) the module keeps the functions it has, as they are.
