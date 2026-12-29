@@ -63,6 +63,10 @@ public:
   //! Temporary work_to_phys_map that can be used freely by the allocator.
   WorkToPhysMap* _tmp_work_to_phys_map {};
 
+  //! [Nautilus] What it costs to spill each work register while it is clean, `kSpillKeyShift` bits to the left; filled by
+  //! the first `decide_on_spill_for()` that has a choice.
+  uint64_t* _spill_keys {};
+
   //! \name Construction & Destruction
   //! \{
 
@@ -208,15 +212,12 @@ public:
     return uint32_t(int32_t(axl::min(freq, 1024.0f) * float(kCostOfFrequency)));
   }
 
+  //! [Nautilus] The bits of a physical register id below the cost, see `decide_on_spill_for()`.
+  static inline constexpr uint32_t kSpillKeyShift = 5;
+
+  //! [Nautilus] Fills `_spill_keys`, returns false if there is no memory for them.
   [[nodiscard]]
-  ASMJIT_INLINE uint32_t calc_spill_cost(RegGroup group, RAWorkReg* work_reg, uint32_t assigned_id) const noexcept {
-    uint32_t cost = cost_by_frequency(work_reg->live_stats().freq());
-
-    if (_cur_assignment.is_phys_dirty(group, assigned_id))
-      cost += kCostOfDirtyFlag;
-
-    return cost;
-  }
+  bool calc_spill_keys() noexcept;
 
   [[nodiscard]]
   ASMJIT_INLINE uint32_t pick_best_suitable_register(RegGroup group, RegMask allocable_regs) const noexcept {
@@ -246,7 +247,7 @@ public:
 
   //! Decides on best spill given a register mask `spillable_regs`
   [[nodiscard]]
-  uint32_t decide_on_spill_for(RegGroup group, RAWorkReg* work_reg, RegMask spillable_regs, RAWorkId* spill_work_id) const noexcept;
+  uint32_t decide_on_spill_for(RegGroup group, RAWorkReg* work_reg, RegMask spillable_regs, RAWorkId* spill_work_id) noexcept;
 
   //! \}
 

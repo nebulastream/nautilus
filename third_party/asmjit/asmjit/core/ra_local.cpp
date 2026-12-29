@@ -1419,32 +1419,52 @@ uint32_t RALocalAllocator::decide_on_reassignment(RegGroup group, RAWorkReg* wor
   return RAAssignment::kPhysNone;
 }
 
-uint32_t RALocalAllocator::decide_on_spill_for(RegGroup group, RAWorkReg* work_reg, RegMask spillable_regs, RAWorkId* spill_work_id) const noexcept {
+bool RALocalAllocator::calc_spill_keys() noexcept {
+  Span<RAWorkReg*> work_regs = _pass.work_regs();
+  _spill_keys = _pass.arena().alloc_oneshot<uint64_t>(axl::Arena::aligned_size(work_regs.size() * sizeof(uint64_t)));
+  if (ASMJIT_UNLIKELY(!_spill_keys)) {
+    return false;
+  }
+
+  for (size_t i = 0; i < work_regs.size(); i++) {
+    _spill_keys[i] = uint64_t(cost_by_frequency(work_regs[i]->live_stats().freq())) << kSpillKeyShift;
+  }
+  return true;
+}
+
+// [Nautilus] With more live values than registers this runs for most operands, over all registers. So the cost of a work
+// register is calculated once, and the lowest one is found as a single number, together with its register: of equal
+// costs, the lowest register.
+uint32_t RALocalAllocator::decide_on_spill_for(RegGroup group, RAWorkReg* work_reg, RegMask spillable_regs, RAWorkId* spill_work_id) noexcept {
   // May be used in the future to decide which register would be best to spill so `work_id` can be assigned.
   axl::maybe_unused(work_reg);
   ASMJIT_ASSERT(spillable_regs != 0);
 
-  axl::BitWordIterator<RegMask> it(spillable_regs);
-  uint32_t best_phys_id = it.next();
-  RAWorkId best_work_id = _cur_assignment.phys_to_work_id(group, best_phys_id);
+  uint32_t best_phys_id = axl::ctz(spillable_regs);
 
-  // Avoid calculating the cost model if there is only one spillable register.
-  if (it.has_next()) {
-    uint32_t best_cost = calc_spill_cost(group, work_reg_by_id(best_work_id), best_phys_id);
-    do {
-      uint32_t local_phys_id = it.next();
-      RAWorkId local_work_id = _cur_assignment.phys_to_work_id(group, local_phys_id);
-      uint32_t local_cost = calc_spill_cost(group, work_reg_by_id(local_work_id), local_phys_id);
-
-      if (local_cost < best_cost) {
-        best_cost = local_cost;
-        best_phys_id = local_phys_id;
-        best_work_id = local_work_id;
+  // Avoid calculating the cost model if there is only one spillable register. (Without memory for the costs any choice
+  // is correct.)
+  if (!axl::is_power_of_2(spillable_regs) && ASMJIT_LIKELY(_spill_keys || calc_spill_keys())) {
+    const uint64_t* spill_keys = _spill_keys;
+    auto cheapest_of = [&](RegMask regs) noexcept {
+      uint64_t best = ~uint64_t(0);
+      axl::BitWordIterator<RegMask> it(regs);
+      while (it.has_next()) {
+        uint32_t phys_id = it.next();
+        best = axl::min(best, spill_keys[uint32_t(_cur_assignment.phys_to_work_id(group, phys_id))] | phys_id);
       }
-    } while (it.has_next());
+      return best;
+    };
+
+    RegMask dirty_regs = spillable_regs & _cur_assignment.dirty(group);
+    uint64_t best = cheapest_of(spillable_regs & ~dirty_regs);
+    if (dirty_regs) {
+      best = axl::min(best, cheapest_of(dirty_regs) + (uint64_t(kCostOfDirtyFlag) << kSpillKeyShift));
+    }
+    best_phys_id = uint32_t(best) & ((1u << kSpillKeyShift) - 1u);
   }
 
-  *spill_work_id = best_work_id;
+  *spill_work_id = _cur_assignment.phys_to_work_id(group, best_phys_id);
   return best_phys_id;
 }
 
