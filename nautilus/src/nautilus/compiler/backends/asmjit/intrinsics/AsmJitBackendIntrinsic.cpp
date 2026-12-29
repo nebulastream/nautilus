@@ -1,4 +1,5 @@
 #include "nautilus/compiler/backends/asmjit/intrinsics/AsmJitBackendIntrinsic.hpp"
+#include "nautilus/compiler/backends/asmjit/intrinsics/AsmJitCopyIntrinsics.hpp"
 
 namespace nautilus::compiler::asmjit {
 
@@ -21,6 +22,12 @@ void AsmJitIntrinsicManager::merge(const AsmJitIntrinsicManager& other) {
 	for (const auto& [target, entry] : other.intrinsicMap) {
 		intrinsicMap[target] = entry;
 	}
+}
+
+AsmJitIntrinsicPluginRegistry::AsmJitIntrinsicPluginRegistry() {
+	auto core = std::make_shared<AsmJitIntrinsicManager>();
+	registerCopyIntrinsics(*core);
+	harvested_ = std::move(core);
 }
 
 void AsmJitIntrinsicPluginRegistry::addPlugin(std::shared_ptr<AsmJitIntrinsicPlugin> plugin) {

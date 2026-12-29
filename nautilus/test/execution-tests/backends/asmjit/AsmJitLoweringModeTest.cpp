@@ -8,19 +8,24 @@
 #include "nautilus/select.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
+#include "nautilus/val_memcpy.hpp"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <catch2/catch_all.hpp>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <map>
 #include <numeric>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Tests for the optional instruction-selection optimizations in the AsmJit
@@ -1576,6 +1581,97 @@ TEST_CASE("AsmJit calls: the epilog restores every callee-saved register that th
 	const auto restored = calleeSavedRegisters(code.substr(exit));
 	CHECK(!used.empty());
 	CHECK(restored == used);
+}
+
+// ---- copies of a constant size ------------------------------------------------------------------------------------
+
+template <size_t Size, bool Move>
+val<void*> copyOf(val<void*> to, val<const void*> from) {
+	return Move ? nautilus::memmove(to, from, Size) : nautilus::memcpy(to, from, Size);
+}
+
+/// @p function compiled with `asmjit`, and the number of calls in its code.
+template <typename Function>
+auto compileAndCountCalls(Function* function, bool intrinsics = true) {
+	auto engine = nautilus::testing::makeEngine("asmjit", [&](engine::Options& options) {
+		options.setOption("asmjit.enableIntrinsics", intrinsics);
+		options.setOption("dump.after_asmjit_assembly", true);
+		options.setOption("dump.console", false);
+	});
+	auto fn = engine.registerFunction(function);
+	std::ifstream file(std::string(fn.getExecutable()->getGeneratedFile("after_asmjit_assembly")));
+	size_t calls = 0;
+	for (std::string line; std::getline(file, line);) {
+		std::istringstream words(line);
+		std::string mnemonic;
+		words >> mnemonic;
+		calls += mnemonic == "blr" || mnemonic == "bl" || mnemonic == "call" ? 1 : 0;
+	}
+	return std::pair(std::move(fn), calls);
+}
+
+template <size_t Size, bool Move>
+void checkCopyOfSize() {
+	CAPTURE(Size, Move);
+	auto [copy, calls] = compileAndCountCalls(copyOf<Size, Move>);
+	CHECK(calls == (Size <= 64 ? 0 : 1));
+	std::array<uint8_t, 160> source;
+	std::iota(source.begin(), source.end(), uint8_t {1});
+	auto target = source;
+	std::reverse(target.begin(), target.end());
+	auto expected = target;
+	std::memcpy(expected.data() + 3, source.data() + 5, Size);
+	CHECK(copy(target.data() + 3, source.data() + 5) == target.data() + 3);
+	CHECK(target == expected);
+	if constexpr (Move) {
+		for (const auto& [to, from] : {std::pair {9, 5}, std::pair {5, 9}, std::pair {5, 5}}) {
+			CAPTURE(to, from);
+			target = source;
+			expected = source;
+			std::memmove(expected.data() + to, expected.data() + from, Size);
+			CHECK(copy(target.data() + to, target.data() + from) == target.data() + to);
+			CHECK(target == expected);
+		}
+	}
+}
+
+TEST_CASE("AsmJit copies: up to 64 bytes of a constant size are no call") {
+	[]<size_t... Size>(std::index_sequence<Size...>) {
+		(checkCopyOfSize<Size, false>(), ...);
+		(checkCopyOfSize<Size, true>(), ...);
+	}(std::make_index_sequence<67> {});
+}
+
+TEST_CASE("AsmJit copies: a traced size and disabled intrinsics stay calls") {
+	auto [copy, calls] = compileAndCountCalls(
+	    +[](val<void*> to, val<const void*> from, val<size_t> size) { return nautilus::memcpy(to, from, size); });
+	CHECK(calls == 1);
+	int64_t from = 7, to = 0;
+	CHECK(copy(&to, &from, sizeof(to)) == &to);
+	CHECK(to == 7);
+	CHECK(compileAndCountCalls(copyOf<8, false>, false).second == 1);
+}
+
+// The only user of the result computes in place, which must not change `to`.
+val<int64_t> usesResultAndTarget(val<int8_t*> to, val<int8_t*> from) {
+	val<int8_t*> copied = static_cast<val<int8_t*>>(nautilus::memcpy(to, from, 16));
+	copied = copied + 8;
+	val<int64_t> behind = *static_cast<val<int64_t*>>(static_cast<val<void*>>(copied));
+	val<int64_t> first = *static_cast<val<int64_t*>>(static_cast<val<void*>>(to));
+	return behind * 100 + first;
+}
+
+// (without address fusion the sum gets a register, the one of the result)
+TEST_CASE("AsmJit copies: the result has a register of its own") {
+	for (const bool fusion : {true, false}) {
+		CAPTURE(fusion);
+		auto engine = nautilus::testing::makeEngine(
+		    "asmjit", [&](engine::Options& options) { options.setOption("asmjit.enableAddressFusion", fusion); });
+		auto fn = engine.registerFunction(usesResultAndTarget);
+		std::array<int64_t, 2> from {3, 4}, to {0, 0};
+		CHECK(fn(reinterpret_cast<int8_t*>(to.data()), reinterpret_cast<int8_t*>(from.data())) == 403);
+		CHECK(to == from);
+	}
 }
 
 // ---- if conversion of an operation on what a loop carries, and of sides that load ---------------------------------

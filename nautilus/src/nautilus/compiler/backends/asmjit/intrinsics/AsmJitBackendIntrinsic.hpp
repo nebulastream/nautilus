@@ -28,6 +28,8 @@ struct IntrinsicCallContext {
 	/// The value of each argument that is a constant and that the handler takes as an immediate (`addIntrinsic`). No
 	/// register was loaded for it: its entry in `args` is not to be used.
 	std::span<const std::optional<int64_t>> immediates = {};
+	/// Whether anything reads the result. If not, a handler need not set it.
+	bool resultIsUsed = true;
 
 	[[nodiscard]] std::optional<int64_t> immediate(size_t index) const {
 		return index < immediates.size() ? immediates[index] : std::nullopt;
@@ -93,11 +95,12 @@ public:
 	static AsmJitIntrinsicPluginRegistry& instance();
 
 private:
-	AsmJitIntrinsicPluginRegistry() = default;
+	/// Starts with the handlers of the backend itself, which a plugin may replace.
+	AsmJitIntrinsicPluginRegistry();
 	mutable std::mutex mutex_;
 	std::vector<std::shared_ptr<AsmJitIntrinsicPlugin>> plugins_;
 	/// Harvested as each plugin is added, so that a compile does not run every plugin's registration.
-	std::shared_ptr<const AsmJitIntrinsicManager> harvested_ = std::make_shared<const AsmJitIntrinsicManager>();
+	std::shared_ptr<const AsmJitIntrinsicManager> harvested_;
 };
 
 } // namespace nautilus::compiler::asmjit
