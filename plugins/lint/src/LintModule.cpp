@@ -11,6 +11,7 @@ public:
 		registerTracedBranchReturnsCheck(factories);
 		registerTracedBranchTailCollisionCheck(factories);
 		registerNoreturnInTracedBranchCheck(factories);
+		registerUntracedStateInTracedBranchCheck(factories);
 	}
 };
 }} // namespace nautilus::lint
