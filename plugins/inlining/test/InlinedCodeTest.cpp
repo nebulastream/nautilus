@@ -270,8 +270,7 @@ TEST_CASE("A function with destructors is inlined into one with destructors", "[
 }
 
 TEST_CASE("A function that uses a thread_local variable is called", "[inlining][code]") {
-	CHECK_FALSE(
-	    InlineFunctionRegistry::instance().containsFunctionBitcode(reinterpret_cast<void*>(&addPerThread)));
+	CHECK_FALSE(InlineFunctionRegistry::instance().containsFunctionBitcode(reinterpret_cast<void*>(&addPerThread)));
 	auto engine = inliningEngine();
 	auto function = engine.registerFunction(callAddPerThread);
 	perThread = 10;
