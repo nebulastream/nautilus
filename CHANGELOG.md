@@ -24,6 +24,8 @@
   `engine.tiered.promotion=eager` or `promote()` promote the module as before.
 - An installed Nautilus with the `mlir` backend looks for MLIR and warns if it is missing.
 - `engine.compilation=false` works in the documented spelling, not only as `engine.Compilation`.
+- Compiled code touches every page of a large stack frame, so that one that does not fit ends at the guard page of the
+  stack and not in other memory. Stack objects of more than 1 GiB in one function are refused (`asmjit` on AArch64: 16 MiB).
 
 - A `val<T>` is smaller, 8 bytes for a `val<int32_t>` and 16 for a pointer (24 before), and has no virtual functions:
   `val_base` is gone. `nautilus/any_val.hpp` has `val_view` and `any_val` for vals of several types behind one, with `isa`,

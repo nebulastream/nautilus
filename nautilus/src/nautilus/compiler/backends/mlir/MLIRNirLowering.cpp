@@ -1509,6 +1509,7 @@ private:
 		}
 
 		// the static stack slots, in the prologue
+		nirbackend::checkStackSlots(m_.functionAllocas(f), "mlir");
 		builder_.setInsertionPointToStart(entry);
 		auto i8 = builder_.getI8Type();
 		for (const auto& slot : m_.functionAllocas(f)) {

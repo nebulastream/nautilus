@@ -334,6 +334,14 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 			return llvmIRString;
 		});
 
+		// A frame larger than the guard page below the stack must not reach past it: its pages are touched from the top
+		// down. That is a matter of code generation alone, so the dumps are without the attribute.
+		for (auto& function : *llvmIRModule) {
+			if (!function.isDeclaration()) {
+				function.addFnAttr("probe-stack", "inline-asm");
+			}
+		}
+
 		return optimizedModule;
 	};
 }
