@@ -13,6 +13,7 @@ add_source_files(nautilus
         ${ASMJIT_LOWERING_SRC}
         AsmJitExecutable.cpp
         intrinsics/AsmJitBackendIntrinsic.cpp
+        intrinsics/AsmJitCopyIntrinsics.cpp
 )
 
 target_link_libraries(nautilus PRIVATE asmjit)

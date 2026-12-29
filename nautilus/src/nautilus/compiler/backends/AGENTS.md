@@ -24,7 +24,10 @@ parts follow each other their includes are between `clang-format off` and `on`, 
 
 - **Intrinsics:** a backend looks up the handler of a call by the address of its native function
   (`AsmJitIntrinsicManager`, `MLIRIntrinsicManager`). It may replace the call with inline code (`asmjit/intrinsics/`,
-  `mlir/intrinsics/`). The native function must stay a correct fallback.
+  `mlir/intrinsics/`). The native function must stay a correct fallback. A handler of `asmjit` that returns a value
+  returns it in a register of its own, never in one of its arguments: the user of the result may overwrite it. `asmjit`
+  itself brings the handlers of `memcpy` and `memmove` (`asmjit/intrinsics/AsmJitCopyIntrinsics.cpp`): up to 64 bytes
+  of a constant size become loads and stores, all loads ahead of the stores, since the two areas may overlap.
 - **Exceptions:** backends without unwind tables (`asmjit`, `tbc`) catch
   through capture thunks (`CapturedExceptionTransport`); MLIR code unwinds
   natively.
