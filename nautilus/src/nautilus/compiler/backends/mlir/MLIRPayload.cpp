@@ -249,7 +249,7 @@ void* resolveImport(const nir::Module& module, const nir::PayloadImport& import,
 bool transformsModule(const engine::Options& options) {
 	const auto& hooks = getLLVMBackendHooks();
 	return options.getOptionOrDefault("mlir.inline_invoke_calls", false) &&
-	       (hooks.preOptModuleTransform || hooks.jitSymbolContributor || hooks.callNameOverride);
+	       (hooks.preOptModuleTransform || hooks.jitSymbolAddress || hooks.callNameOverride);
 }
 
 /// Whether the plugin behind the transform can say what it put into a module (LLVMBackendHooks.hpp).
