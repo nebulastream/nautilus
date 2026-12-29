@@ -171,7 +171,9 @@ A module can refer to things outside of it in ways that survive a restart of the
 | memory that changes with every compile or load | `nautilus_build_binding` | `nautilus_options_set_binding` |
 
 `nautilus_engine_set_namer` and `nautilus_engine_set_resolver` install the callbacks before the engine compiles for the
-first time. `nautilus_options_set_resolver` replaces the resolver for one compile or load.
+first time. `nautilus_options_set_resolver` replaces the resolver for one compile or load. What the callback is given as
+`user` must outlive the engine, because a second tier may still be compiled when the executable is disposed of already;
+`nautilus_options_set_owned_resolver` takes it over instead, and releases it when nothing needs it any more.
 
 <!-- example-context
 #include <nautilus/c/engine.h>

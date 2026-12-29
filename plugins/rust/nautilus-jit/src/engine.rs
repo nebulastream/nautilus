@@ -6,7 +6,7 @@ use crate::executable::{Executable, Loaded};
 use crate::function::{Function, StagedFunction};
 use crate::image::Image;
 use crate::module::{check_version, Declared, Module};
-use crate::symbols::{namer, resolver, Symbols};
+use crate::symbols::{namer, release, resolver, Symbols};
 use crate::sys;
 use std::fmt;
 use std::sync::Arc;
@@ -101,13 +101,15 @@ impl Options {
 
     /// Looks names up in `symbols` instead of those of the engine.
     pub fn symbols(&mut self, symbols: &Symbols) -> &mut Self {
-        let table = symbols.share();
-        // SAFETY: `keep` holds the table for as long as the options and the executables
-        let status = unsafe { sys::nautilus_options_set_resolver(self.raw, Some(resolver), table.address()) };
+        // The library owns the table: a tier that is compiled in the background looks names up when the options and the
+        // executable may be gone.
+        let table = symbols.share().into_raw();
+        // SAFETY: the options are alive, and `release` gives back what `into_raw` took
+        let status =
+            unsafe { sys::nautilus_options_set_owned_resolver(self.raw, Some(resolver), table, Some(release)) };
         if let Err(error) = check(status) {
             panic!("cannot set the symbols: {error}");
         }
-        self.keep.push(table.into_any());
         self
     }
 
