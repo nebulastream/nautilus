@@ -1,0 +1,190 @@
+rows per configuration and status
+  sc=off -O0       OK=132  DEVIATION=0  MISMATCH=88  TRACE-HANG=0  FAILS=0
+  sc=off -O2       OK=128  DEVIATION=0  MISMATCH=92  TRACE-HANG=0  FAILS=0
+
+cases that are not OK everywhere
+  src_boolSumOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_calleeOpFirstOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_clampCopy
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_clampLocalRefHeldOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_clampRefHeldOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_derefCmpOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_directInitOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_helperBoolOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_helperOpInsideOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_helperSignOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_liveValAssignOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_loopCountOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_minRefHeldOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_outParamOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_pairSameValOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           4 rows  e.g. sc=off -O2 S1=0 S2=0
+  src_staticCastOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_staticLoopFoundOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_structFlagOnlyOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_ternEnumOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_ternFnPtrOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_ternIntOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_ternStdFunctionOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_ternValRefHeldOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+
+== src_boolSumOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct -1002|0,1,0,1,0,1,0,1  mlir 98|0,1,0,1,0,1,0,1
+   cpp: input #0: direct -1002|0,1,0,1,0,1,0,1  cpp 98|0,1,0,1,0,1,0,1
+   bc: input #0: direct -1002|0,1,0,1,0,1,0,1  bc 98|0,1,0,1,0,1,0,1
+   tbc: input #0: direct -1002|0,1,0,1,0,1,0,1  tbc 98|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct -1002|0,1,0,1,0,1,0,1  asmjit 98|0,1,0,1,0,1,0,1
+== src_calleeOpFirstOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,1,0,2,0,1,0,1  mlir -20|0,1,0,2,0,1,0,1
+   cpp: input #0: direct 98|0,1,0,2,0,1,0,1  cpp -20|0,1,0,2,0,1,0,1
+   bc: input #0: direct 98|0,1,0,2,0,1,0,1  bc -20|0,1,0,2,0,1,0,1
+   tbc: input #0: direct 98|0,1,0,2,0,1,0,1  tbc -20|0,1,0,2,0,1,0,1
+   asmjit: input #0: direct 98|0,1,0,2,0,1,0,1  asmjit -20|0,1,0,2,0,1,0,1
+== src_clampCopy MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct -12|0,1,0,1,0,1,0,1  mlir CRASH:Aborted
+   cpp: input #0: direct -12|0,1,0,1,0,1,0,1  cpp CRASH:Aborted
+   bc: input #0: direct -12|0,1,0,1,0,1,0,1  bc CRASH:Aborted
+   tbc: input #0: direct -12|0,1,0,1,0,1,0,1  tbc CRASH:Aborted
+   asmjit: input #0: direct -12|0,1,0,1,0,1,0,1  asmjit CRASH:Aborted
+== src_clampLocalRefHeldOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #10: direct -1|0,1,0,1,0,1,0,1  mlir -11|0,1,0,1,0,1,0,1
+   cpp: input #10: direct -1|0,1,0,1,0,1,0,1  cpp -11|0,1,0,1,0,1,0,1
+   bc: input #10: direct -1|0,1,0,1,0,1,0,1  bc -11|0,1,0,1,0,1,0,1
+   tbc: input #10: direct -1|0,1,0,1,0,1,0,1  tbc -11|0,1,0,1,0,1,0,1
+   asmjit: input #10: direct -1|0,1,0,1,0,1,0,1  asmjit -11|0,1,0,1,0,1,0,1
+== src_clampRefHeldOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct -11|0,1,0,1,0,1,0,1  mlir CRASH:Aborted
+   cpp: input #0: direct -11|0,1,0,1,0,1,0,1  cpp CRASH:Aborted
+   bc: input #0: direct -11|0,1,0,1,0,1,0,1  bc CRASH:Aborted
+   tbc: input #0: direct -11|0,1,0,1,0,1,0,1  tbc CRASH:Aborted
+   asmjit: input #0: direct -11|0,1,0,1,0,1,0,1  asmjit CRASH:Aborted
+== src_derefCmpOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,2,0,1,0,1,0,1  mlir -20|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 98|0,2,0,1,0,1,0,1  cpp -20|0,2,0,1,0,1,0,1
+   bc: input #0: direct 98|0,2,0,1,0,1,0,1  bc -20|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 98|0,2,0,1,0,1,0,1  tbc -20|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 98|0,2,0,1,0,1,0,1  asmjit -20|0,2,0,1,0,1,0,1
+== src_directInitOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 99|0,1,0,1,0,1,0,1  mlir -10|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 99|0,1,0,1,0,1,0,1  cpp -10|0,1,0,1,0,1,0,1
+   bc: input #0: direct 99|0,1,0,1,0,1,0,1  bc -10|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 99|0,1,0,1,0,1,0,1  tbc -10|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 99|0,1,0,1,0,1,0,1  asmjit -10|0,1,0,1,0,1,0,1
+== src_helperBoolOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,2,0,1,0,1,0,1  mlir -20|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 98|0,2,0,1,0,1,0,1  cpp -20|0,2,0,1,0,1,0,1
+   bc: input #0: direct 98|0,2,0,1,0,1,0,1  bc -20|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 98|0,2,0,1,0,1,0,1  tbc -20|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 98|0,2,0,1,0,1,0,1  asmjit -20|0,2,0,1,0,1,0,1
+== src_helperOpInsideOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,1,1,1,0,1,0,1  mlir -20|0,1,1,1,0,1,0,1
+   cpp: input #0: direct 98|0,1,1,1,0,1,0,1  cpp -20|0,1,1,1,0,1,0,1
+   bc: input #0: direct 98|0,1,1,1,0,1,0,1  bc -20|0,1,1,1,0,1,0,1
+   tbc: input #0: direct 98|0,1,1,1,0,1,0,1  tbc -20|0,1,1,1,0,1,0,1
+   asmjit: input #0: direct 98|0,1,1,1,0,1,0,1  asmjit -20|0,1,1,1,0,1,0,1
+== src_helperSignOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 1|0,1,0,1,0,1,0,1  mlir -1|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 1|0,1,0,1,0,1,0,1  cpp -1|0,1,0,1,0,1,0,1
+   bc: input #0: direct 1|0,1,0,1,0,1,0,1  bc -1|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 1|0,1,0,1,0,1,0,1  tbc -1|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 1|0,1,0,1,0,1,0,1  asmjit -1|0,1,0,1,0,1,0,1
+== src_liveValAssignOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct -1|0,1,0,1,0,1,0,1  mlir -3|0,1,0,1,0,1,0,1
+   cpp: input #0: direct -1|0,1,0,1,0,1,0,1  cpp -3|0,1,0,1,0,1,0,1
+   bc: input #0: direct -1|0,1,0,1,0,1,0,1  bc -3|0,1,0,1,0,1,0,1
+   tbc: input #0: direct -1|0,1,0,1,0,1,0,1  tbc -3|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct -1|0,1,0,1,0,1,0,1  asmjit -3|0,1,0,1,0,1,0,1
+== src_loopCountOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #5: direct 1|0,2,0,1,0,1,0,1  mlir 0|0,2,0,1,0,1,0,1
+   cpp: input #5: direct 1|0,2,0,1,0,1,0,1  cpp 0|0,2,0,1,0,1,0,1
+   bc: input #5: direct 1|0,2,0,1,0,1,0,1  bc 0|0,2,0,1,0,1,0,1
+   tbc: input #5: direct 1|0,2,0,1,0,1,0,1  tbc 0|0,2,0,1,0,1,0,1
+   asmjit: input #5: direct 1|0,2,0,1,0,1,0,1  asmjit 0|0,2,0,1,0,1,0,1
+== src_minRefHeldOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #1: direct 2|0,1,0,1,0,1,0,1  mlir 1|0,1,0,1,0,1,0,1
+   cpp: input #1: direct 2|0,1,0,1,0,1,0,1  cpp 1|0,1,0,1,0,1,0,1
+   bc: input #1: direct 2|0,1,0,1,0,1,0,1  bc 1|0,1,0,1,0,1,0,1
+   tbc: input #1: direct 2|0,1,0,1,0,1,0,1  tbc 1|0,1,0,1,0,1,0,1
+   asmjit: input #1: direct 2|0,1,0,1,0,1,0,1  asmjit 1|0,1,0,1,0,1,0,1
+== src_outParamOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,2,0,1,0,1,0,1  mlir -20|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 98|0,2,0,1,0,1,0,1  cpp -20|0,2,0,1,0,1,0,1
+   bc: input #0: direct 98|0,2,0,1,0,1,0,1  bc -20|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 98|0,2,0,1,0,1,0,1  tbc -20|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 98|0,2,0,1,0,1,0,1  asmjit -20|0,2,0,1,0,1,0,1
+== src_pairSameValOp MISMATCH sc=off -O2 S1=0 S2=0
+   mlir: input #0: direct 99|0,1,0,1,0,1,0,1  mlir -1|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 99|0,1,0,1,0,1,0,1  cpp -1|0,1,0,1,0,1,0,1
+   bc: input #0: direct 99|0,1,0,1,0,1,0,1  bc -1|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 99|0,1,0,1,0,1,0,1  tbc -1|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 99|0,1,0,1,0,1,0,1  asmjit -1|0,1,0,1,0,1,0,1
+== src_staticCastOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 99|0,1,0,1,0,1,0,1  mlir -10|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 99|0,1,0,1,0,1,0,1  cpp -10|0,1,0,1,0,1,0,1
+   bc: input #0: direct 99|0,1,0,1,0,1,0,1  bc -10|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 99|0,1,0,1,0,1,0,1  tbc -10|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 99|0,1,0,1,0,1,0,1  asmjit -10|0,1,0,1,0,1,0,1
+== src_staticLoopFoundOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct -3|0,1,0,1,0,1,0,1  mlir -1|0,1,0,1,0,1,0,1
+   cpp: input #0: direct -3|0,1,0,1,0,1,0,1  cpp -1|0,1,0,1,0,1,0,1
+   bc: input #0: direct -3|0,1,0,1,0,1,0,1  bc -1|0,1,0,1,0,1,0,1
+   tbc: input #0: direct -3|0,1,0,1,0,1,0,1  tbc -1|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct -3|0,1,0,1,0,1,0,1  asmjit -1|0,1,0,1,0,1,0,1
+== src_structFlagOnlyOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,2,0,1,0,1,0,1  mlir -20|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 98|0,2,0,1,0,1,0,1  cpp -20|0,2,0,1,0,1,0,1
+   bc: input #0: direct 98|0,2,0,1,0,1,0,1  bc -20|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 98|0,2,0,1,0,1,0,1  tbc -20|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 98|0,2,0,1,0,1,0,1  asmjit -20|0,2,0,1,0,1,0,1
+== src_ternEnumOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,2,0,1,0,1,0,1  mlir -20|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 98|0,2,0,1,0,1,0,1  cpp -20|0,2,0,1,0,1,0,1
+   bc: input #0: direct 98|0,2,0,1,0,1,0,1  bc -20|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 98|0,2,0,1,0,1,0,1  tbc -20|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 98|0,2,0,1,0,1,0,1  asmjit -20|0,2,0,1,0,1,0,1
+== src_ternFnPtrOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 99|0,1,0,1,0,1,0,1  mlir -10|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 99|0,1,0,1,0,1,0,1  cpp -10|0,1,0,1,0,1,0,1
+   bc: input #0: direct 99|0,1,0,1,0,1,0,1  bc -10|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 99|0,1,0,1,0,1,0,1  tbc -10|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 99|0,1,0,1,0,1,0,1  asmjit -10|0,1,0,1,0,1,0,1
+== src_ternIntOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct -100|0,1,0,1,0,1,0,1  mlir -10|0,1,0,1,0,1,0,1
+   cpp: input #0: direct -100|0,1,0,1,0,1,0,1  cpp -10|0,1,0,1,0,1,0,1
+   bc: input #0: direct -100|0,1,0,1,0,1,0,1  bc -10|0,1,0,1,0,1,0,1
+   tbc: input #0: direct -100|0,1,0,1,0,1,0,1  tbc -10|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct -100|0,1,0,1,0,1,0,1  asmjit -10|0,1,0,1,0,1,0,1
+== src_ternStdFunctionOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 99|0,1,0,1,0,1,0,1  mlir -10|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 99|0,1,0,1,0,1,0,1  cpp -10|0,1,0,1,0,1,0,1
+   bc: input #0: direct 99|0,1,0,1,0,1,0,1  bc -10|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 99|0,1,0,1,0,1,0,1  tbc -10|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 99|0,1,0,1,0,1,0,1  asmjit -10|0,1,0,1,0,1,0,1
+== src_ternValRefHeldOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #1: direct 1|0,1,0,1,0,1,0,1  mlir 2|0,1,0,1,0,1,0,1
+   cpp: input #1: direct 1|0,1,0,1,0,1,0,1  cpp 2|0,1,0,1,0,1,0,1
+   bc: input #1: direct 1|0,1,0,1,0,1,0,1  bc 2|0,1,0,1,0,1,0,1
+   tbc: input #1: direct 1|0,1,0,1,0,1,0,1  tbc 2|0,1,0,1,0,1,0,1
+   asmjit: input #1: direct 1|0,1,0,1,0,1,0,1  asmjit 2|0,1,0,1,0,1,0,1

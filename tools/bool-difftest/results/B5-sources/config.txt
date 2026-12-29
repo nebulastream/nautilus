@@ -1,0 +1,9 @@
+harness commit (base) c805c5e1e3769eae4b8f02c2bb86eb86d2d35622 (claude/bool-semantics-difftest), cases in tools/bool-difftest/HostSources.hpp (filter src_)
+nautilus installation /data-ssd/lukas/nautilus-booltest/inst-sc-off (Nautilus fbab708e92efc884974f2231e80dea41dc38084b, ENABLE_SHORT_CIRCUIT_BOOL off, implicit val<bool>::operator bool)
+compiler Ubuntu clang version 22.1.2 (1ubuntu1)
+host optimization -O0 and -O2 (build-O0, build-O2), CMAKE_BUILD_TYPE empty
+modes direct, mlir, cpp, bc, tbc, asmjit; timeout 20 s per mode, inputs a,b in -2..2, out = {0,1,0,1,0,1,0,1}
+command: bool-difftest --filter src_ --timeout 20 (4 shards per build, then 5 added cases one by one)
+explicit operator bool check: -fsyntax-only against a copy of the headers with explicit val<bool>::operator bool
+  (and val<T&> comparisons returning val<bool>, which Nautilus needs itself): all src_ cases compile
+clamp-assert.txt: libstdc++ assertion that aborts tracing in src_clampCopy / src_clampRefHeldOp

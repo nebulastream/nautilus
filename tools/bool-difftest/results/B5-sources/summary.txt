@@ -1,0 +1,51 @@
+rows per configuration and status
+  sc=off -O0       OK=132  DEVIATION=0  MISMATCH=88  TRACE-HANG=0  FAILS=0
+  sc=off -O2       OK=128  DEVIATION=0  MISMATCH=92  TRACE-HANG=0  FAILS=0
+
+cases that are not OK everywhere
+  src_boolSumOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_calleeOpFirstOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_clampCopy
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_clampLocalRefHeldOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_clampRefHeldOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_derefCmpOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_directInitOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_helperBoolOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_helperOpInsideOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_helperSignOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_liveValAssignOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_loopCountOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_minRefHeldOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_outParamOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_pairSameValOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           4 rows  e.g. sc=off -O2 S1=0 S2=0
+  src_staticCastOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_staticLoopFoundOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_structFlagOnlyOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_ternEnumOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_ternFnPtrOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_ternIntOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_ternStdFunctionOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  src_ternValRefHeldOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
