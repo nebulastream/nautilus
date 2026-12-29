@@ -1,0 +1,1 @@
+harness 0ba08dee, Nautilus nautilus-0.4 f6e07cdd (inst-04, explicit operator bool), clang++-22 -O0, modes direct,mlir,cpp,tbc,asmjit, timeout 20 s, generated 300 cases seed 1 cxx (static_cast); run 'default' and run 'nocheck' with BDT_OPTIONS=tracing.checkOperands=false
