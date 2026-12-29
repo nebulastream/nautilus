@@ -1,0 +1,1 @@
+cases: nautilus claude/lint-noreturn 22dc061a; Nautilus main a52b3c6d + verify prototype 7a24a6a6 (inst-verify, verification off), clang++-22 -O0, mlir backend; values: x=5, n=5, plain flags true

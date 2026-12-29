@@ -1,0 +1,22 @@
+assertTraced [WARN]                  direct    5
+assertTraced [WARN]                  compiled  CRASH: Aborted
+assertPlain                          direct    8
+assertPlain                          compiled  8
+abortOnTracedCondition [WARN]        direct    5
+abortOnTracedCondition [WARN]        compiled  CRASH: Aborted
+throwOnTracedCondition [WARN]        direct    5
+throwOnTracedCondition [WARN]        compiled  EXCEPTION: negative
+throwInsideInvoke                    direct    5
+throwInsideInvoke                    compiled  5
+throwOnPlainCondition                direct    5
+throwOnPlainCondition                compiled  5
+throwOnPlainConditionInTracedLoop    direct    10
+throwOnPlainConditionInTracedLoop    compiled  10
+exitInTracedLoop [WARN]              direct    10
+exitInTracedLoop [WARN]              compiled  EXIT 1
+clampOnVals [WARN]                   direct    1
+clampOnVals [WARN]                   compiled  CRASH: Aborted
+clampInsideInvoke                    direct    1
+clampInsideInvoke                    compiled  1
+callsCheckPositive [WARN]            direct    5
+callsCheckPositive [WARN]            compiled  CRASH: Aborted
