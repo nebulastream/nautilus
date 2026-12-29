@@ -890,7 +890,7 @@ void FunctionConverter::reset(uint32_t function) {
 	edgeSlot_.clear();
 	frames_.clear();
 	chainWords_.clear();
-	currentDef_.reset(rec_->blockCount);
+	currentDef_.reset(size_t(rec_->blockCount) * 4);
 	availEntries_.clear();
 	availHead_.assign(std::bit_ceil(std::max<size_t>(insts_.size() / 2, 16)), NONE);
 }

@@ -449,3 +449,56 @@ func export @remainder32 : (f32, f32) -> f32 {
 ; run @remainder32(-5.5, 2.0) = -7.0
 ; run @remainder32(5.5, -2.0) = 7.0
 ; run @remainder32(0.5, 3.0) = 1.0
+
+; a condition that the branch at the end of its block does not test, but passes on: the edge needs its value
+func export @comparisonOnEdge : (i64, i64, bool zext) -> i64 {
+^b0(%0: i64, %1: i64, %2: bool):
+  %3 = cmp.lt.s %0, %1
+  condbr %2, ^b1, ^b2(%3)
+^b1:
+  br ^b2(false:bool)
+^b2(%6: bool):
+  %7 = cast.zext %6 : i64
+  ret %7
+}
+; run @comparisonOnEdge(1, 2, false) = 1
+; run @comparisonOnEdge(2, 1, false) = 0
+; run @comparisonOnEdge(1, 2, true) = 0
+
+func export @rangeOnEdge : (i64, bool zext) -> i64 {
+^b0(%0: i64, %1: bool):
+  %2 = cmp.ge.s %0, 10:i64
+  %3 = cmp.lt.s %0, 20:i64
+  %4 = and %2, %3
+  condbr %1, ^b1, ^b2(%4)
+^b1:
+  br ^b2(false:bool)
+^b2(%7: bool):
+  %8 = cast.zext %7 : i64
+  ret %8
+}
+; run @rangeOnEdge(10, false) = 1
+; run @rangeOnEdge(19, false) = 1
+; run @rangeOnEdge(20, false) = 0
+; run @rangeOnEdge(9, false) = 0
+; run @rangeOnEdge(15, true) = 0
+
+; the same at the end of a loop, where a branch on two conditions may jump once for each
+func export @conditionAroundLoop : (i64, i64, i64) -> i64 {
+^b0(%0: i64, %1: i64, %2: i64):
+  br ^b1(0:i64, false:bool, 0:i64)
+^b1(%4: i64, %5: bool, %6: i64):
+  %7 = cast.zext %5 : i64
+  %8 = add %6, %7
+  %9 = add %4, 1:i64
+  %10 = cmp.ne %4, %1
+  %11 = cmp.ne %4, %2
+  %12 = and %10, %11
+  %13 = cmp.lt.s %9, %0
+  condbr %13, ^b1(%9, %12, %8), ^b2
+^b2:
+  ret %8
+}
+; run @conditionAroundLoop(5, 1, 2) = 2
+; run @conditionAroundLoop(5, 7, 7) = 4
+; run @conditionAroundLoop(1, 0, 0) = 0

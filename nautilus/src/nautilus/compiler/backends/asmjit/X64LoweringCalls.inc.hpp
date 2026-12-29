@@ -133,7 +133,7 @@ bool tryHandler(void* target, const nir::SignatureRecord& sig, const CallRecord&
 		}
 	}
 	const auto regs = argumentRegisters(sig, record.args, immediates);
-	IntrinsicCallContext ctx {cc, regs, std::nullopt, immediates};
+	IntrinsicCallContext ctx {cc, regs, std::nullopt, immediates, F().useCount[id] != 0};
 	if (!(*handler)(ctx)) {
 		return false;
 	}

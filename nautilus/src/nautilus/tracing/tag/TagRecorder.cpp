@@ -9,7 +9,7 @@ namespace nautilus::tracing {
 
 #pragma GCC diagnostic ignored "-Wframe-address"
 
-TagRecorder::TagRecorder(common::Arena& arena) : arena(arena) {
+TagRecorder::TagRecorder(common::Arena& arena, uint32_t id) : arena(arena), id(id) {
 #ifdef __EMSCRIPTEN__
 	useBuiltinTagCreation = false;
 #else
@@ -42,7 +42,7 @@ const Tag* TagRecorder::createTag() {
 			}
 		}
 	}
-	tag = find(first);
+	tag = makeTag(first);
 	if (last != nullptr) {
 		last->next = tag;
 	}
@@ -74,66 +74,36 @@ size_t TagRecorder::backtraceStack(TagAddress* stack) const {
 }
 #endif
 
-__attribute__((noinline)) Tag* TagRecorder::find(void** frame) {
-	TagAddress stack[MAX_TAG_SIZE + 1];
-	size_t depth = 0;
-	uint64_t hash = 0;
+__attribute__((noinline)) Tag* TagRecorder::makeTag(void** frame) {
+	// written in place: the depth is known only at the end of the walk
+	constexpr size_t MAX_SIZE = sizeof(Tag) + (MAX_TAG_SIZE + 1) * sizeof(TagAddress);
+	auto* tag = static_cast<Tag*>(arena.allocate(MAX_SIZE, alignof(Tag)));
+	auto* const stack = reinterpret_cast<TagAddress*>(tag + 1);
+	auto* end = stack;
+	uint64_t hash = id;
 	const auto mix = [&](TagAddress address) {
 		hash = (hash ^ address) * 0x9E3779B97F4A7C15ull;
 	};
 	if (useBuiltinTagCreation) [[likely]] {
+		const auto* const root = rootFrame;
 		do {
-			if (depth == MAX_TAG_SIZE || frame == nullptr) {
+			if (end == stack + MAX_TAG_SIZE || frame == nullptr) {
+				arena.endAt(tag);
 				stackTooDeep();
 			}
 			const auto address = reinterpret_cast<TagAddress>(frame[1]);
 			mix(address);
-			stack[depth++] = address;
+			*end++ = address;
 			frame = static_cast<void**>(frame[0]);
-		} while (frame != rootFrame);
+		} while (static_cast<const void*>(frame) != root);
 	} else {
-		depth = backtraceStack(stack);
-		std::for_each(stack, stack + depth, mix);
+		end = stack + backtraceStack(stack);
+		std::for_each(stack, end, mix);
 	}
-	stack[depth] = 0;
-
-	if (size * 2 >= capacity) {
-		grow();
-	}
-	size_t slot = (hash >> 32) & (capacity - 1);
-	for (; table[slot] != nullptr; slot = (slot + 1) & (capacity - 1)) {
-		auto* tag = table[slot];
-		if (tag->hash == hash && tag->depth == depth && std::equal(stack, stack + depth, tag->stack())) {
-			return tag;
-		}
-	}
-	// aligned to 16 bytes for the TagMap, which hashes the address without its last four bits
-	auto* tag = static_cast<Tag*>(arena.allocate(sizeof(Tag) + (depth + 1) * sizeof(TagAddress), 16));
-	*tag = Tag {hash, depth, nullptr};
-	auto* copy = reinterpret_cast<TagAddress*>(tag + 1);
-	for (size_t i = 0; i <= depth; ++i) {
-		copy[i] = stack[i];
-	}
-	table[slot] = tag;
-	++size;
+	*end = 0;
+	arena.endAt(end + 1);
+	*tag = Tag {hash, static_cast<uint32_t>(end - stack), id, nullptr};
 	return tag;
-}
-
-void TagRecorder::grow() {
-	const std::span<Tag*> old(table, capacity);
-	const auto grown = std::max<size_t>(64, capacity * 4);
-	table = static_cast<Tag**>(arena.allocate(grown * sizeof(Tag*), alignof(Tag*)));
-	capacity = grown; // only now, since the arena may throw
-	std::fill_n(table, capacity, nullptr);
-	for (auto* tag : old) {
-		if (tag != nullptr) {
-			size_t slot = (tag->hash >> 32) & (capacity - 1);
-			while (table[slot] != nullptr) {
-				slot = (slot + 1) & (capacity - 1);
-			}
-			table[slot] = tag;
-		}
-	}
 }
 
 } // namespace nautilus::tracing

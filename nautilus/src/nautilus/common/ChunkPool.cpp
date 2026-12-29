@@ -155,8 +155,8 @@ struct ChunkPool::State {
 namespace {
 
 /// A few chunks a thread keeps for itself, so that the steady state takes no lock. A cache does not keep its pool
-/// alive: when the pool is gone, its chunks (plain page-backed memory; caches are not used with a provider) are
-/// unmapped without accounting.
+/// alive: when the pool is gone, its chunks (plain page-backed memory; caches are not used with a provider) go to the
+/// next pool that the thread uses, or are unmapped without accounting when the thread ends.
 struct ThreadCache {
 	static constexpr std::size_t CAPACITY = 4;
 
@@ -188,10 +188,35 @@ struct ThreadCache {
 		count = 0;
 	}
 
-	/// Binds the cache to `s`, dropping what it held for another pool or before a trim.
+	/// Makes the chunks of another pool idle chunks of `s`, as far as its budget goes: an application with an engine
+	/// per function would otherwise unmap and map a chunk, and fault its pages in again, for every compile.
+	void handOver(ChunkPool::State& s) noexcept {
+		auto from = pool.lock();
+		if (from && epoch != from->epoch.load(std::memory_order_acquire)) {
+			flush(); // its owner asked for the memory back
+			return;
+		}
+		std::size_t kept = 0;
+		for (std::size_t i = 0; i < count; ++i) {
+			const Chunk chunk = items[i];
+			if (from) {
+				from->retained.fetch_sub(chunk.size, std::memory_order_relaxed);
+				from->trimmed.fetch_add(1, std::memory_order_relaxed);
+			}
+			if (s.retained.load(std::memory_order_relaxed) + chunk.size > s.budget.load(std::memory_order_relaxed)) {
+				s.osFree(chunk);
+				continue;
+			}
+			s.retained.fetch_add(chunk.size, std::memory_order_relaxed);
+			items[kept++] = chunk;
+		}
+		count = kept;
+	}
+
+	/// Binds the cache to `s`: takes over what it held for another pool, and drops what it held before a trim.
 	void attach(const std::shared_ptr<ChunkPool::State>& s) noexcept {
 		if (poolId != s->id) {
-			flush();
+			handOver(*s);
 			pool = s;
 			poolId = s->id;
 			epoch = s->epoch.load(std::memory_order_acquire);
@@ -294,7 +319,10 @@ void ChunkPool::trim() noexcept {
 	auto& s = *state_;
 	s.epoch.fetch_add(1, std::memory_order_release);
 	if (!s.options.provider) {
-		threadCache().attach(state_); // drops this thread's cache now, other threads' on their next use
+		// drops this thread's cache now, with what it took from another pool, and other threads' on their next use
+		auto& cache = threadCache();
+		cache.attach(state_);
+		cache.flush();
 	}
 	std::lock_guard<std::mutex> lock(s.mutex);
 	for (auto& list : s.idle) {
