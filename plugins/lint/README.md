@@ -15,6 +15,7 @@ paths and assumes they continue the same way. Each check finds a pattern that br
 | `nautilus-loop-without-static-iteration` | a loop with a plain C++ condition (unrolled while tracing) whose body traces operations, without `static_iterable` or a `static_val` counter | "Invalid trace" errors, or a silently wrong merge, when two iterations end up with the same snapshot | iterate with `static_iterable` or a `static_val` counter |
 | `nautilus-traced-branch-returns` | a function that returns different traced values from paths chosen by a traced condition | trace explosion: the paths keep different values alive, never merge again, and everything after the call is traced once per path (2^N for N calls) | assign one variable on every path and return it once |
 | `nautilus-traced-branch-tail-collision` | two paths of a traced condition end in the same traced operation (after inlining) with different arguments that exist before the branch, also any two paths of an `if` / `else if` / `else` chain ([#487](https://github.com/nebulastream/nautilus/issues/487)) | wrong results at host `-O1` and higher: the compiler merges the two calls into one call site, and tracing runs one path's arguments on both | choose the arguments first and call once, pass by value, or call separate functions |
+| `nautilus-noreturn-in-traced-branch` | a call of a `[[noreturn]]` function (`abort`, `exit`, `std::terminate`, the failure handler of `assert`) or a `throw` on one path of a traced condition, also inside a standard library function called with `val`s (e.g. the `!(hi < lo)` assertion of `std::clamp` with `_GLIBCXX_ASSERTIONS`) | the program aborts or throws while the function is traced, whatever the data: tracing follows both paths of the condition, also one that cannot happen at run time | call or throw inside `nautilus::invoke`, which runs when the compiled code runs; call a standard library function on plain values inside `nautilus::invoke` |
 
 A condition is *traced* when its value is a `val` or holds one, or when it comes from a Nautilus function that converts a traced
 value to `bool` (e.g. `*ptr == x` on a `val<T&>`). A plain C++ condition is decided while tracing, so each trace contains only one
@@ -25,8 +26,16 @@ computed in the branch, or a variable declared in it, is a new value on each pat
 differing plain argument counts unless it is a constant (a number or a literal becomes a new traced constant on each path);
 function pointers, closures and `std::function` objects count.
 
+`nautilus-noreturn-in-traced-branch` reports a call or throw only when the traced condition is the innermost branch around
+it: inside a branch on a plain C++ condition, plain data decides, also when the function runs directly. A call that a
+macro expands to (`assert`) is reported where the macro is used. Which assertions exist depends on the build (`NDEBUG`,
+`_GLIBCXX_ASSERTIONS`), and the check sees what the build compiles.
+
 ## How the checks were validated
 
+- **Trace-time aborts:** every case of `test/real-headers/noreturn-in-traced-branch.cpp` ran directly and compiled with the
+  mlir backend, with valid data. Every reported case aborted, threw or exited while it was traced; direct execution was
+  correct. Every case without a finding was correct in both modes.
 - **Standalone programs** against Nautilus `bee5f272` with clang 22, at host `-O0` and `-O2`, with the `mlir` and `asmjit`
   backends. Every pattern the checks report gave wrong compiled results or an exploding trace there. Every variant they accept
   was correct. `test/real-headers/` keeps these cases, with a comment on how each one behaved.
