@@ -86,8 +86,8 @@ public:
 				});
 				e_.location = mi.location;
 				e_.region = mi.region;
-				if (mi.inst.op == simd::opcodeOf(VOp::Cmp) && (mi.inst.flags & 7) == 1 && isZero(mi.inst.b) &&
-				    isMask(mi.inst.a, 0)) {
+				if (mi.inst.op == simd::opcodeOf(VOp::Cmp) && nir::cmpPredicate(mi.inst.flags) == nir::CMP_NE &&
+				    isZero(mi.inst.b) && isMask(mi.inst.a, 0)) {
 					replaced.emplace(mi.uid, maskOf(mi.inst.a));
 					++folded;
 					continue;
@@ -460,8 +460,8 @@ private:
 			const uint32_t yes = mi.list[1];
 			list.push_back(mi.list[0]);
 			expandList(mi.list.data() + 2, yes, list);
-			list.push_back(mi.list[2 + yes]);
-			expandList(mi.list.data() + 4 + yes, mi.list[3 + yes], list);
+			list.push_back(nir::condBrList(mi.list).falseBlock());
+			expandList(mi.list.data() + 4 + yes, nir::condBrList(mi.list).falseArgc(), list);
 		}
 		mi.list = std::move(list);
 	}

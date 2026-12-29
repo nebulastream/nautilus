@@ -99,7 +99,7 @@ public:
 			if (op == VOp::Shl) {
 				return M::arith::ShLIOp::create(b_, loc_, v_[0], amount);
 			}
-			if ((inst_.flags & 1) != 0) {
+			if (nir::hasUnsignedBit(inst_.flags)) {
 				return M::arith::ShRUIOp::create(b_, loc_, v_[0], amount);
 			}
 			return M::arith::ShRSIOp::create(b_, loc_, v_[0], amount);
@@ -216,7 +216,7 @@ private:
 	}
 
 	M::Value compare() {
-		const unsigned predicate = inst_.flags & 7;
+		const unsigned predicate = nir::cmpPredicate(inst_.flags);
 		if (M::isa<M::FloatType>(typeOf(v_[0]).getElementType())) {
 			// ordered comparisons are false for NaN; `!=` is true for it, as in C++
 			using P = M::arith::CmpFPredicate;
@@ -226,30 +226,31 @@ private:
 		using P = M::arith::CmpIPredicate;
 		static constexpr P SIGNED[] = {P::eq, P::ne, P::slt, P::sle, P::sgt, P::sge};
 		static constexpr P UNSIGNED[] = {P::eq, P::ne, P::ult, P::ule, P::ugt, P::uge};
-		return M::arith::CmpIOp::create(b_, loc_, ((inst_.flags & 8) != 0 ? UNSIGNED : SIGNED)[predicate], v_[0],
-		                                v_[1]);
+		return M::arith::CmpIOp::create(b_, loc_, (nir::cmpIsUnsigned(inst_.flags) ? UNSIGNED : SIGNED)[predicate],
+		                                v_[0], v_[1]);
 	}
 
 	M::Value cast(M::VectorType type) {
-		const unsigned kind = inst_.flags & 15;
+		const auto kind = nir::castKind(inst_.flags);
 		switch (kind) {
-		case 0:
+		case nir::CastKind::Sext:
 			return M::arith::ExtSIOp::create(b_, loc_, type, v_[0]);
-		case 1:
+		case nir::CastKind::Zext:
 			return M::arith::ExtUIOp::create(b_, loc_, type, v_[0]);
-		case 2:
+		case nir::CastKind::Trunc:
 			return M::arith::TruncIOp::create(b_, loc_, type, v_[0]);
-		case 3:
+		case nir::CastKind::SiToFp:
 			return M::arith::SIToFPOp::create(b_, loc_, type, v_[0]);
-		case 4:
+		case nir::CastKind::UiToFp:
 			return M::arith::UIToFPOp::create(b_, loc_, type, v_[0]);
-		case 5:
-		case 6: // these saturate, and NaN is 0 (D11)
-			return intrinsic((kind == 5 ? "llvm.fptosi.sat" : "llvm.fptoui.sat") + suffix(type) + suffix(typeOf(v_[0])),
+		case nir::CastKind::FpToSi:
+		case nir::CastKind::FpToUi: // these saturate, and NaN is 0 (D11)
+			return intrinsic((kind == nir::CastKind::FpToSi ? "llvm.fptosi.sat" : "llvm.fptoui.sat") + suffix(type) +
+			                     suffix(typeOf(v_[0])),
 			                 type, M::ValueRange {v_[0]});
-		case 7:
+		case nir::CastKind::FpExt:
 			return M::arith::ExtFOp::create(b_, loc_, type, v_[0]);
-		case 8:
+		case nir::CastKind::FpTrunc:
 			return M::arith::TruncFOp::create(b_, loc_, type, v_[0]);
 		default:
 			return M::arith::BitcastOp::create(b_, loc_, type, v_[0]);

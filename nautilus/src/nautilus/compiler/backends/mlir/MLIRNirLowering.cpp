@@ -856,6 +856,11 @@ private:
 		const nir::Inst& inst = insts_[id];
 		const auto op = static_cast<N>(inst.op);
 		const auto type = static_cast<TypeId>(inst.type);
+		// an extension operation; the switch below names every core operation, so that a new one does not compile
+		// until it is lowered here
+		if (!nir::isCoreOp(inst.op)) {
+			return lowerExtension(id, inst);
+		}
 		switch (op) {
 		case N::Add:
 			return bindBinary<M::arith::AddIOp, M::arith::AddFOp>(id, inst);
@@ -910,7 +915,7 @@ private:
 			const auto& sig = m_.signatures[inst.b];
 			const auto callee = val(inst.a);
 			const auto args = argumentValues(list, 1, list[0]);
-			const auto result = emitIndirectCall(callee, sig, args, list[1 + list[0]]);
+			const auto result = emitIndirectCall(callee, sig, args, nir::callList(list).unwind());
 			if (result) {
 				bind(id, result);
 			}
@@ -959,8 +964,11 @@ private:
 		case N::Resume:
 			M::LLVM::ResumeOp::create(builder_, loc_, currentException());
 			return;
-		default:
-			return lowerExtension(id, inst);
+		case N::BlockArg:
+		case N::Assign:
+		case N::Var:
+			throw NotImplementedException("mlir: the operation " + std::string(nir::coreOpInfo(inst.op)->name) +
+			                              " is not lowered as an instruction");
 		}
 	}
 
@@ -1012,7 +1020,7 @@ private:
 		auto amount = M::arith::AndIOp::create(builder_, loc_, val(inst.b), intConstant(type, bitWidth(type) - 1));
 		if (static_cast<N>(inst.op) == N::Shl) {
 			bind(id, M::arith::ShLIOp::create(builder_, loc_, val(inst.a), amount));
-		} else if ((inst.flags & 1) != 0) {
+		} else if (nir::hasUnsignedBit(inst.flags)) {
 			bind(id, M::arith::ShRUIOp::create(builder_, loc_, val(inst.a), amount));
 		} else {
 			bind(id, M::arith::ShRSIOp::create(builder_, loc_, val(inst.a), amount));
@@ -1020,12 +1028,12 @@ private:
 	}
 
 	void lowerCompare(uint32_t id, const nir::Inst& inst) {
-		const unsigned predicate = inst.flags & 7;
-		if (predicate > 5) {
+		const unsigned predicate = nir::cmpPredicate(inst.flags);
+		if (predicate > nir::CMP_GE) {
 			throw RuntimeException("mlir: an invalid compare predicate");
 		}
 		const auto type = typeOfRef(inst.a);
-		const bool isUnsigned = (inst.flags & 8) != 0;
+		const bool isUnsigned = nir::cmpIsUnsigned(inst.flags);
 		if (nir::isFloat(type)) {
 			// ordered comparisons are false for NaN; `!=` is true for it, as in C++
 			static const M::arith::CmpFPredicate floatPredicates[] = {
@@ -1125,8 +1133,8 @@ private:
 			}
 			return;
 		}
-		const bool isUnsigned = (inst.flags & 1) != 0;
-		const bool checked = (inst.flags & 2) != 0;
+		const bool isUnsigned = nir::hasUnsignedBit(inst.flags);
+		const bool checked = nir::isChecked(inst.flags);
 		if (checked) {
 			// the divisor is zero, or the signed minimum is divided by -1 (D10)
 			M::Value failed =
@@ -1193,44 +1201,44 @@ private:
 	}
 
 	void lowerCast(uint32_t id, const nir::Inst& inst) {
-		const auto kind = inst.flags & 15;
+		const auto kind = nir::castKind(inst.flags);
 		const auto from = typeOfRef(inst.a);
 		const auto to = static_cast<TypeId>(inst.type);
 		const auto source = val(inst.a);
 		const auto target = mlirType(to);
 		switch (kind) {
-		case 0: // sext
+		case nir::CastKind::Sext:
 			bind(id, M::arith::ExtSIOp::create(builder_, loc_, target, source));
 			return;
-		case 1: // zext
+		case nir::CastKind::Zext:
 			bind(id, M::arith::ExtUIOp::create(builder_, loc_, target, source));
 			return;
-		case 2: // trunc
+		case nir::CastKind::Trunc:
 			bind(id, M::arith::TruncIOp::create(builder_, loc_, target, source));
 			return;
-		case 3: // sitofp
+		case nir::CastKind::SiToFp:
 			bind(id, M::arith::SIToFPOp::create(builder_, loc_, target, source));
 			return;
-		case 4: // uitofp
+		case nir::CastKind::UiToFp:
 			bind(id, M::arith::UIToFPOp::create(builder_, loc_, target, source));
 			return;
-		case 5: // fptosi
-		case 6: // fptoui
-			bind(id, saturatingConversion(kind == 5, to, from, source));
+		case nir::CastKind::FpToSi:
+		case nir::CastKind::FpToUi:
+			bind(id, saturatingConversion(kind == nir::CastKind::FpToSi, to, from, source));
 			return;
-		case 7: // fpext
+		case nir::CastKind::FpExt:
 			bind(id, M::arith::ExtFOp::create(builder_, loc_, target, source));
 			return;
-		case 8: // fptrunc
+		case nir::CastKind::FpTrunc:
 			bind(id, M::arith::TruncFOp::create(builder_, loc_, target, source));
 			return;
-		case 9: // bitcast
+		case nir::CastKind::Bitcast:
 			bind(id, M::arith::BitcastOp::create(builder_, loc_, target, source));
 			return;
-		case 10: // ptrtoint
+		case nir::CastKind::PtrToInt:
 			bind(id, M::LLVM::PtrToIntOp::create(builder_, loc_, target, source));
 			return;
-		case 11: // inttoptr
+		case nir::CastKind::IntToPtr:
 			bind(id, M::LLVM::IntToPtrOp::create(builder_, loc_, target, source));
 			return;
 		default:
@@ -1242,7 +1250,7 @@ private:
 	/// core type the natural alignment is LLVM's (the result 0). An extension type has its own, which may be smaller:
 	/// the slots of builtin.i128 are aligned to 8 bytes, but LLVM assumes 16 for an i128.
 	static uint64_t alignmentOf(unsigned flags, TypeId type) {
-		const auto code = flags & 15;
+		const auto code = nir::alignmentCode(flags);
 		if (code != 0) {
 			return uint64_t {1} << (code - 1);
 		}
@@ -1285,8 +1293,8 @@ private:
 		const uint32_t* list = m_.extra.data() + inst.c;
 		const uint32_t probability = list[0];
 		const uint32_t trueArgc = list[1];
-		const uint32_t falseBlock = list[2 + trueArgc];
-		const uint32_t falseArgc = list[3 + trueArgc];
+		const uint32_t falseBlock = nir::condBrList(list).falseBlock();
+		const uint32_t falseArgc = nir::condBrList(list).falseArgc();
 		const auto condition = val(inst.a);
 		const auto trueArgs = argumentValues(list, 2, trueArgc);
 		const auto falseArgs = argumentValues(list, 4 + trueArgc, falseArgc);
@@ -1373,7 +1381,7 @@ private:
 		const auto& sig = m_.signatures[callee.signature];
 		const uint32_t* list = m_.extra.data() + inst.c;
 		const uint32_t argc = list[0];
-		const uint32_t unwind = list[1 + argc];
+		const uint32_t unwind = nir::callList(list).unwind();
 		const auto args = argumentValues(list, 1, argc);
 		const auto results = resultTypes(sig);
 		std::string symbol;

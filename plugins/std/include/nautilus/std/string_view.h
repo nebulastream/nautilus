@@ -26,7 +26,8 @@ public:
 	}
 
 	val(const val<const CharT*>& s, const val<size_type>& count) : data_ptr(nullptr) {
-		data_ptr = invoke(+[](const CharT* s, size_type count) -> base_type* { return new base_type(s, count); }, s, count);
+		data_ptr =
+		    invoke(+[](const CharT* s, size_type count) -> base_type* { return new base_type(s, count); }, s, count);
 	}
 
 	val(const val<const CharT*>& s) : data_ptr(nullptr) {
@@ -174,15 +175,17 @@ public:
 		    data_ptr, v.data_ptr);
 	}
 
-	val<int> compare(const val<size_type>& pos1, const val<size_type>& count1, val<std::basic_string_view<CharT, Traits>>& v) {
+	val<int> compare(const val<size_type>& pos1, const val<size_type>& count1,
+	                 val<std::basic_string_view<CharT, Traits>>& v) {
 		return invoke(
 		    +[](std::basic_string_view<CharT, Traits>* ptr, size_type pos1, size_t count1,
 		        std::basic_string_view<CharT, Traits>* v) -> int { return ptr->compare(pos1, count1, *v); },
 		    data_ptr, pos1, count1, v.data_ptr);
 	}
 
-	val<int> compare(const val<size_type>& pos1, const val<size_type>& count1, val<std::basic_string_view<CharT, Traits>>& v,
-	                 const val<size_type>& pos2, const val<size_type>& count2) {
+	val<int> compare(const val<size_type>& pos1, const val<size_type>& count1,
+	                 val<std::basic_string_view<CharT, Traits>>& v, const val<size_type>& pos2,
+	                 const val<size_type>& count2) {
 		return invoke(
 		    +[](std::basic_string_view<CharT, Traits>* ptr, size_type pos1, size_t count1,
 		        std::basic_string_view<CharT, Traits>* v, size_type pos2,
@@ -204,8 +207,8 @@ public:
 		    data_ptr, pos1, count1, s);
 	}
 
-	val<int> compare(const val<size_type>& pos1, const val<size_type>& count1, const val<const CharT*>& s, const val<size_type>& pos2,
-	                 const val<size_type>& count2) {
+	val<int> compare(const val<size_type>& pos1, const val<size_type>& count1, const val<const CharT*>& s,
+	                 const val<size_type>& pos2, const val<size_type>& count2) {
 		return invoke(
 		    +[](std::basic_string_view<CharT, Traits>* ptr, size_type pos1, size_t count1, const CharT* s,
 		        size_type pos2, size_t count2) -> int { return ptr->compare(pos1, count1, s, pos2, count2); },

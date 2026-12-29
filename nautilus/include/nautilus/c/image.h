@@ -1,9 +1,9 @@
 /*
  * Nautilus C API: saving, inspecting and loading compiled modules.
  *
- * An image holds a compiled module in a form that does not depend on the backend. Loading it compiles it again, but skips
- * the building and the conversion of the module. It contains the functions of other modules that the module calls, but not
- * the memory of its runtime bindings, which every load provides (nautilus_options_set_binding()).
+ * An image holds a compiled module in a form that does not depend on the backend. Loading it compiles it again, but
+ * skips the building and the conversion of the module. It contains the functions of other modules that the module
+ * calls, but not the memory of its runtime bindings, which every load provides (nautilus_options_set_binding()).
  *
  *     NautilusBytes image;
  *     if (nautilus_executable_save(exe, NULL, NULL, &image) == NAUTILUS_OK) { ... write image.data ... }
@@ -32,8 +32,8 @@ extern "C" {
 NAUTILUS_C_API NautilusStatus nautilus_executable_save(NautilusExecutableRef executable, NautilusSymbolNamer namer,
                                                        void* user, NautilusBytes* out);
 
-/* Compiles an image. `overrides` (may be NULL) are layered on the options of the engine for this load, and give the image
- * its runtime bindings. Fails with NAUTILUS_ERROR_INVALID_IMAGE for bytes that are no loadable image, and with
+/* Compiles an image. `overrides` (may be NULL) are layered on the options of the engine for this load, and give the
+ * image its runtime bindings. Fails with NAUTILUS_ERROR_INVALID_IMAGE for bytes that are no loadable image, and with
  * NAUTILUS_ERROR_LINK_FAILED for a missing binding or name.
  *
  * An image does not record whether a 64-bit integer is signed: nautilus_executable_call() takes an I64 and a U64 for

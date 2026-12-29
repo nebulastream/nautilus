@@ -83,7 +83,7 @@ void forEachRef(InstT& inst, ExtraT* extra, Level level, F&& f) {
 	switch (static_cast<Op>(inst.op)) {
 	case Op::Div:
 	case Op::Rem:
-		if (inst.flags & 2) {
+		if (isChecked(inst.flags)) {
 			cleanup(inst.c);
 		}
 		break;
@@ -94,7 +94,7 @@ void forEachRef(InstT& inst, ExtraT* extra, Level level, F&& f) {
 		for (uint32_t i = 0; i < argc; ++i) {
 			visit(list[1 + i]);
 		}
-		cleanup(list[1 + argc]);
+		cleanup(callList(list).unwind());
 		break;
 	}
 	case Op::Br: {
@@ -110,7 +110,7 @@ void forEachRef(InstT& inst, ExtraT* extra, Level level, F&& f) {
 		for (uint32_t i = 0; i < tc; ++i) {
 			visit(list[2 + i]);
 		}
-		uint32_t fc = list[3 + tc];
+		uint32_t fc = condBrList(list).falseArgc();
 		for (uint32_t i = 0; i < fc; ++i) {
 			visit(list[4 + tc + i]);
 		}

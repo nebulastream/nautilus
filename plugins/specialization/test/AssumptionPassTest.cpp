@@ -597,7 +597,7 @@ std::optional<uint64_t> evaluate(const nir::Module& m, const std::vector<uint64_
 				if ((get(i.a) & 1) != 0) {
 					jump(i.b, 2, mi.list[1]);
 				} else {
-					jump(mi.list[2 + mi.list[1]], 4 + mi.list[1], mi.list[3 + mi.list[1]]);
+					jump(nir::condBrList(mi.list).falseBlock(), 4 + mi.list[1], nir::condBrList(mi.list).falseArgc());
 				}
 				break;
 			default: {

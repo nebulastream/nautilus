@@ -94,15 +94,15 @@ void forEachBlock(InstT& inst, WordT* list, F&& f) {
 		break;
 	case nir::Op::CondBr:
 		f(inst.b);
-		f(list[2 + list[1]]);
+		f(nir::condBrList(list).falseBlock());
 		break;
 	case nir::Op::Call:
 	case nir::Op::CallIndirect:
-		unwind(list[1 + list[0]]);
+		unwind(nir::callList(list).unwind());
 		break;
 	case nir::Op::Div:
 	case nir::Op::Rem:
-		if (inst.flags & 2) {
+		if (nir::isChecked(inst.flags)) {
 			unwind(inst.c);
 		}
 		break;
@@ -144,7 +144,7 @@ void forEachSuccessor(const MBlock& block, F&& f) {
 		f(t.inst.a);
 	} else if (t.inst.op == static_cast<uint16_t>(nir::Op::CondBr)) {
 		f(t.inst.b);
-		f(t.list[2 + t.list[1]]);
+		f(nir::condBrList(t.list).falseBlock());
 	}
 }
 

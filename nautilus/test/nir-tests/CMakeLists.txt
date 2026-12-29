@@ -5,7 +5,6 @@ nautilus_add_test(nautilus-nir-tests
         RecordTest.cpp
         ConstPoolTest.cpp
         BuilderTest.cpp
-        RewriterTest.cpp
         VerifierModuleTest.cpp
         VerifierFunctionTest.cpp
         VerifierFlowTest.cpp

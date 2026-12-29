@@ -635,7 +635,7 @@ BaseReg X64VectorLowering::bitwise(VOp op, const nir::Inst& inst, Shape s) {
 BaseReg X64VectorLowering::shift(bool left, const nir::Inst& inst, Shape s) {
 	// the amount is taken modulo the bit width (D10); the instructions do not
 	const uint32_t size = sizeOf(s.elem);
-	const bool wide = size == 8, isUnsigned = (inst.flags & 1) != 0;
+	const bool wide = size == 8, isUnsigned = nir::hasUnsignedBit(inst.flags);
 	const Vec a = vec(inst.a), d = newVec(s.bytes()), amount = newVec(s.bytes()), limit = newVec(s.bytes());
 	broadcastConstant(limit, size * 8 - 1, size);
 	avx512_ ? cc.vpandd(amount, vec(inst.b), limit) : cc.vpand(amount, vec(inst.b), limit);
@@ -655,7 +655,7 @@ BaseReg X64VectorLowering::shift(bool left, const nir::Inst& inst, Shape s) {
 BaseReg X64VectorLowering::compare(const nir::Inst& inst) {
 	const auto s = shapeOf(inst.a);
 	const uint32_t size = sizeOf(s.elem);
-	const unsigned predicate = inst.flags & 7;
+	const unsigned predicate = nir::cmpPredicate(inst.flags);
 	const Vec a = vec(inst.a), b = vec(inst.b);
 	if (isFloat(s.elem)) {
 		// ordered and quiet or signalling as in C++: false for NaN, except `!=`
@@ -682,7 +682,7 @@ BaseReg X64VectorLowering::compare(const nir::Inst& inst) {
 	if (avx512_) {
 		static constexpr std::array<uint8_t, 6> IMMEDIATE {0, 4, 1, 2, 6, 5};
 		const Imm imm(IMMEDIATE[predicate]);
-		const bool isUnsigned = (inst.flags & 8) != 0;
+		const bool isUnsigned = nir::cmpIsUnsigned(inst.flags);
 		const KReg d = cc.newKw();
 		switch (size) {
 		case 1:
@@ -717,9 +717,9 @@ BaseReg X64VectorLowering::compare(const nir::Inst& inst) {
 /// AVX2 has `==` and signed `>` only.
 void X64VectorLowering::compareIntegers(const Vec& dst, const Vec& left, const Vec& right, uint8_t flags,
                                         uint32_t elemBytes) {
-	const unsigned predicate = flags & 7;
+	const unsigned predicate = nir::cmpPredicate(flags);
 	Vec a = left, b = right;
-	if (predicate < 2) {
+	if (predicate < nir::CMP_LT) {
 		switch (elemBytes) {
 		case 1:
 			cc.vpcmpeqb(dst, a, b);
@@ -735,7 +735,7 @@ void X64VectorLowering::compareIntegers(const Vec& dst, const Vec& left, const V
 			break;
 		}
 	} else {
-		if ((flags & 8) != 0) {
+		if (nir::cmpIsUnsigned(flags)) {
 			const Vec sign = newVec(dst.size()), x = newVec(dst.size()), y = newVec(dst.size());
 			broadcastConstant(sign, uint64_t(1) << (elemBytes * 8 - 1), elemBytes);
 			cc.vpxor(x, a, sign);
@@ -912,38 +912,38 @@ BaseReg X64VectorLowering::cast(const nir::Inst& inst, Shape to) {
 		return d;
 	}
 	const Vec src = vec(inst.a);
-	const unsigned kind = inst.flags & 15;
+	const auto kind = nir::castKind(inst.flags);
 	const uint32_t fromSize = sizeOf(from.elem), toSize = sizeOf(to.elem);
-	if (kind == 5 || kind == 6) {
-		return floatToInt(src, from, to, kind == 5);
+	if (kind == nir::CastKind::FpToSi || kind == nir::CastKind::FpToUi) {
+		return floatToInt(src, from, to, kind == nir::CastKind::FpToSi);
 	}
 	const Vec d = newVec(to.bytes());
 	switch (kind) {
-	case 0:
-	case 1:
-		extend(d, src, fromSize, toSize, kind == 0);
+	case nir::CastKind::Sext:
+	case nir::CastKind::Zext:
+		extend(d, src, fromSize, toSize, kind == nir::CastKind::Sext);
 		break;
-	case 2:
+	case nir::CastKind::Trunc:
 		truncate(d, src, fromSize, toSize, to.lanes);
 		break;
-	case 3:
+	case nir::CastKind::SiToFp:
 		if (fromSize == 4) {
 			toSize == 4 ? cc.vcvtdq2ps(d, src) : cc.vcvtdq2pd(d, src);
 		} else {
 			toSize == 4 ? cc.vcvtqq2ps(d, src) : cc.vcvtqq2pd(d, src);
 		}
 		break;
-	case 4:
+	case nir::CastKind::UiToFp:
 		if (fromSize == 4) {
 			toSize == 4 ? cc.vcvtudq2ps(d, src) : cc.vcvtudq2pd(d, src);
 		} else {
 			toSize == 4 ? cc.vcvtuqq2ps(d, src) : cc.vcvtuqq2pd(d, src);
 		}
 		break;
-	case 7:
+	case nir::CastKind::FpExt:
 		cc.vcvtps2pd(d, src);
 		break;
-	case 8:
+	case nir::CastKind::FpTrunc:
 		cc.vcvtpd2ps(d, src);
 		break;
 	default:

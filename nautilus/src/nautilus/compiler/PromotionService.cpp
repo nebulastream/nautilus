@@ -302,10 +302,7 @@ bool PromotionService::install(PromotionJob& job, std::unique_ptr<Executable> ex
 	// this same lock, so the two never overwrite each other in the wrong order (11 §4.5)
 	{
 		const std::unique_lock<std::shared_mutex> lock(module->mutex);
-		superseded = std::move(module->executable);
-		module->executable = std::move(executable);
-		module->tier.store(tier, std::memory_order_relaxed);
-		module->version.fetch_add(1, std::memory_order_release);
+		superseded = module->installExecutable(std::move(executable), tier);
 	}
 	// `superseded` and `module` are released after the lock: freeing an executable can take a while
 	return true;

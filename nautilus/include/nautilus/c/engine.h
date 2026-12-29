@@ -37,9 +37,9 @@ NAUTILUS_C_API void nautilus_engine_dispose(NautilusEngineRef engine);
 /* The backend ("asmjit", "mlir", ..., or "tiered(<tier0>,<tier1>)"). Borrowed from the engine. */
 NAUTILUS_C_API NautilusStringRef nautilus_engine_backend_name(NautilusEngineRef engine);
 
-/* Installs the function that gives native addresses their names (nautilus/c/common.h), and the one that finds them again.
- * Both must be set before the engine compiles or loads its first module, else NAUTILUS_ERROR_INVALID_STATE. `user` is
- * passed on to the function, and must stay valid for as long as the engine and its executables. */
+/* Installs the function that gives native addresses their names (nautilus/c/common.h), and the one that finds them
+ * again. Both must be set before the engine compiles or loads its first module, else NAUTILUS_ERROR_INVALID_STATE.
+ * `user` is passed on to the function, and must stay valid for as long as the engine and its executables. */
 NAUTILUS_C_API NautilusStatus nautilus_engine_set_namer(NautilusEngineRef engine, NautilusSymbolNamer namer,
                                                         void* user);
 NAUTILUS_C_API NautilusStatus nautilus_engine_set_resolver(NautilusEngineRef engine, NautilusSymbolResolver resolver,
@@ -97,15 +97,15 @@ static inline NautilusScalar nautilus_scalar_ptr(void* value) {
 	return scalar;
 }
 
-/* Calls an exported function. The arguments must have the types of its parameters. `result` receives the result with its
- * type; it may be NULL if the function returns nothing or the result is not wanted. If the function throws, the call
- * returns NAUTILUS_ERROR_EXCEPTION with the message of the exception as the last error. */
+/* Calls an exported function. The arguments must have the types of its parameters. `result` receives the result with
+ * its type; it may be NULL if the function returns nothing or the result is not wanted. If the function throws, the
+ * call returns NAUTILUS_ERROR_EXCEPTION with the message of the exception as the last error. */
 NAUTILUS_C_API NautilusStatus nautilus_executable_call(NautilusExecutableRef executable, NautilusStringRef name,
                                                        const NautilusScalar* args, size_t arg_count,
                                                        NautilusScalar* result);
 
-/* An exported function of an executable. It is borrowed from the executable, and calling it saves the lookup of the name.
- * It moves to the optimized tier as calls by name do. */
+/* An exported function of an executable. It is borrowed from the executable, and calling it saves the lookup of the
+ * name. It moves to the optimized tier as calls by name do. */
 typedef const struct NautilusOpaqueCallable* NautilusCallableRef;
 
 /* The exported function `name`, or NULL with NAUTILUS_ERROR_NOT_FOUND. */
@@ -126,18 +126,18 @@ NAUTILUS_C_API bool nautilus_callable_any_sign(NautilusCallableRef callable);
 NAUTILUS_C_API NautilusStatus nautilus_callable_call(NautilusCallableRef callable, const NautilusScalar* args,
                                                      size_t arg_count, NautilusScalar* result);
 
-/* The entry point of an exported function, to be cast to its C signature: the fast way to call it. It is valid while the
- * executable is alive, and keeps the tier the function had when it was asked for. Fails with NAUTILUS_ERROR_MAY_THROW
- * for a function that may throw, because an exception cannot unwind through C frames: one with an integer division whose
- * divisor is not a constant that rules it out, or one that calls such a function. */
+/* The entry point of an exported function, to be cast to its C signature: the fast way to call it. It is valid while
+ * the executable is alive, and keeps the tier the function had when it was asked for. Fails with
+ * NAUTILUS_ERROR_MAY_THROW for a function that may throw, because an exception cannot unwind through C frames: one with
+ * an integer division whose divisor is not a constant that rules it out, or one that calls such a function. */
 NAUTILUS_C_API NautilusStatus nautilus_executable_function_pointer(NautilusExecutableRef executable,
                                                                    NautilusStringRef name,
                                                                    NautilusFunctionPointer* out);
 
 /* -- Tiers ---------------------------------------------------------------- */
 
-/* An engine with two tiers compiles a module with a fast backend first, and again with an optimizing one, which replaces
- * the code when it is ready ("engine.tiered.promotion" in docs/options.md). */
+/* An engine with two tiers compiles a module with a fast backend first, and again with an optimizing one, which
+ * replaces the code when it is ready ("engine.tiered.promotion" in docs/options.md). */
 
 /* 0 while the code of the first of two tiers runs, otherwise 1. */
 NAUTILUS_C_API int32_t nautilus_executable_tier(NautilusExecutableRef executable);
@@ -169,8 +169,8 @@ NAUTILUS_C_API NautilusStatus nautilus_executable_explain(NautilusExecutableRef 
 
 /* -- Errors of native functions ------------------------------------------ */
 
-/* Reports an error from a native function that compiled code called. The function then returns normally, with any result.
- * The error takes effect at the next nautilus_build_check_raised() in the compiled code, or, without one, when
+/* Reports an error from a native function that compiled code called. The function then returns normally, with any
+ * result. The error takes effect at the next nautilus_build_check_raised() in the compiled code, or, without one, when
  * nautilus_executable_call() returns. Until then further errors of the thread are dropped. */
 NAUTILUS_C_API void nautilus_raise(NautilusStringRef message);
 

@@ -8,6 +8,13 @@ plugins call `CompilationBackendRegistry::registerBackend`.
 GPUs are not backends: the GPU plugin moves kernels out of the module in a pass, and the backend compiles the rest
 (`plugins/AGENTS.md`).
 
+**Parts.** The lowerings and the stitcher are one class in an anonymous namespace each, and their files are split
+into parts: `X64LoweringArithmetic.inc.hpp` and its like, which the one `.cpp` includes in the middle of the class.
+A part is not a header: no other file includes it, and it has no includes of its own. It is one translation unit on
+purpose: as files of their own the parts cost compile time (`docs/plans/nautilus-0.4/19-code-quality.md` §4). Where
+parts follow each other their includes are between `clang-format off` and `on`, in the order of the declarations.
+`conversion/Conversion.cpp` is split the same way.
+
 | Backend | Directory | Notes |
 |---|---|---|
 | `asmjit` | `asmjit/` | `X64NirLowering`, `A64NirLowering` over AsmJit's `Compiler`; register allocation is AsmJit's (`third_party/asmjit`, Nautilus patches marked `[Nautilus]`); post-RA peepholes. Check generated code with `dump.after_asmjit_assembly` |
@@ -58,7 +65,7 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
 - `TBCProgram::forJit` separates the two modes of `tbc`: the interpreter pays per dispatch, stitched code per machine
   instruction. `MOV2`, `LOOP_*` and `CALLN_*` are for the interpreter only; the multiplications that replace a division
   and the counters that are kept sign-extended (`findCounters`, the same idea as `analyzeCounters` of `asmjit`; the walk
-  over the edges is shared in `ControlFlowEdges.hpp`) are for stitched code only. Measure both modes after a change.
+  over the edges is shared in `analysis/ControlFlowEdges.hpp`) are for stitched code only. Measure both modes after a change.
 - The stitcher (`jit/TBCStitcher.cpp`) keeps the most used slots in machine registers for the whole function, and gives
   a loop an assignment of its own (`assignLoopPins`) if a slot that it uses got none. What costs
   it a register or a write-back matters more than the number of instructions; look at it with `perf` (docs/profiling.md) or a
@@ -172,7 +179,7 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
 - Instruction selection (one option and one `asmjit.lowering.*` counter each): compare and branch
   fusion, loop rotation, address fusion, cmov/csel, immediates, small-callee inlining; AArch64 also tail duplication
   (a block that is lowered twice defines its values into the same registers and reuses none).
-- Loop invariants (`LoopInvariants.hpp`, also used by `tbc`; `asmjit.enableInvariantHoisting`,
+- Loop invariants (`analysis/LoopInvariants.hpp`, also used by `tbc`; `asmjit.enableInvariantHoisting`,
   `asmjit.lowering.hoistedInvariants`): before
   the analyses of a function, `find` picks the expensive operations that do not vary in a loop, and what computes with
   their results alone, and points their `blockOf` at the block that enters the loop; the lowering emits them at the end
@@ -223,7 +230,7 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
     value, and the allocator keeps that value alive, around a loop with a spill and a reload. Zero it (sumToF64 2.1x).
   - Small `if`s are `cmov`/`csel` (`tryConvertIf`; countRandom 14x on random data, 2x on constant data, and a quarter
     off the backend's compile time on code full of them, since the allocator works per block).
-  - A division by a constant is a multiplication (`backends/ConstantDivision.hpp`, for both targets and stitched `tbc`;
+  - A division by a constant is a multiplication (`backends/analysis/ConstantDivision.hpp`, for both targets and stitched `tbc`;
     divConstI32 3.3x).
   - A load with one user is that user's memory operand (`foldsIntoUser`): deferred, and if the user takes another path
     after all, `regOf` emits it right there. Whoever adds an instruction that writes memory adds it to the scan.

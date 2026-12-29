@@ -1,6 +1,7 @@
 #include "nautilus/Module.hpp"
 #include "nautilus/link/ModuleRegistry.hpp"
 #include "nautilus/nir/Module.hpp"
+#include "nautilus/nir/Names.hpp"
 #include "nautilus/nir/Records.hpp"
 #include "nautilus/persist/Persistence.hpp"
 #include <fmt/format.h>
@@ -48,14 +49,10 @@ const char* promotionName(PromotionState state) {
 
 std::vector<std::string> attributeNames(uint32_t bits) {
 	std::vector<std::string> names;
-	const std::pair<uint32_t, const char*> table[] = {
-	    {nir::AttrNoArgRead, "noArgRead"},     {nir::AttrNoArgWrite, "noArgWrite"},
-	    {nir::AttrNoOtherRead, "noOtherRead"}, {nir::AttrNoOtherWrite, "noOtherWrite"},
-	    {nir::AttrNoUnwind, "noUnwind"},       {nir::AttrWillReturn, "willReturn"},
-	};
-	for (const auto& [bit, name] : table) {
-		if ((bits & bit) != 0) {
-			names.emplace_back(name);
+	// the guarantees, without the mark that a user declared them
+	for (uint32_t bit = 0; (nir::GUARANTEE_MASK >> bit) != 0; ++bit) {
+		if ((bits & nir::GUARANTEE_MASK & (1u << bit)) != 0) {
+			names.emplace_back(nir::ATTRIBUTE_NAMES[bit]);
 		}
 	}
 	return names;
@@ -137,8 +134,6 @@ void appendJsonStrings(std::string& out, const std::vector<std::string>& values)
 void appendJsonPending(std::string& out, const ModuleExplanation::Pending& pending) {
 	out += fmt::format("{{\"available\":{},\"status\":", pending.available ? "true" : "false");
 	appendJsonString(out, pending.status);
-	out += ",\"milestone\":";
-	appendJsonString(out, pending.milestone);
 	out += ",\"details\":[";
 	for (size_t i = 0; i < pending.details.size(); ++i) {
 		out += i == 0 ? "" : ",";
@@ -197,7 +192,6 @@ ModuleExplanation CompiledModule::explain() const {
 	if (const auto& persistence = state_->persistence; persistence != nullptr) {
 		auto& p = report.persistability;
 		p.available = true;
-		p.milestone = "M5.3";
 		if (persistence->eligibility().eligible()) {
 			p.status = "eligible";
 		} else {
@@ -294,11 +288,11 @@ std::string ModuleExplanation::toString() const {
 		}
 		out += '\n';
 	}
-	out += fmt::format("persistability = {} ({})\n", persistability.status, persistability.milestone);
+	out += fmt::format("persistability = {}\n", persistability.status);
 	for (const auto& d : persistability.details) {
 		out += "  " + d + "\n";
 	}
-	out += fmt::format("inlining = {} ({})\n", inlining.status, inlining.milestone);
+	out += fmt::format("inlining = {}\n", inlining.status);
 	for (const auto& d : inlining.details) {
 		out += "  " + d + "\n";
 	}

@@ -79,7 +79,7 @@ void appendEdgeArg(MInst& term, uint32_t target, Ref value) {
 		term.list.insert(term.list.begin() + 2 + tc, value);
 		++term.list[1];
 	} else {
-		++term.list[3 + tc];
+		++nir::condBrList(term.list).falseArgc();
 		term.list.push_back(value);
 	}
 }

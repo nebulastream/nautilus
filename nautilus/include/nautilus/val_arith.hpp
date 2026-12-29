@@ -705,3 +705,9 @@ auto inline operator~(LHS left) {
 }
 
 } // namespace nautilus
+
+// the macros that generate the operators above are not for the code that includes this header
+#undef DEFINE_ARITHMETIC_OPERATOR
+#undef DEFINE_BINARY_OPERATOR_HELPER
+#undef DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION
+#undef COMMON_RETURN_TYPE

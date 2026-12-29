@@ -1,51 +1,41 @@
-Checks: '-*,clang-diagnostic-*,bugprone-*,performance-*,google-explicit-constructor,google-build-using-namespace,google-runtime-int,misc-definitions-in-headers,modernize-use-nullptr,modernize-use-override,-bugprone-macro-parentheses,readability-braces-around-statements,-bugprone-branch-clone,readability-identifier-naming,hicpp-exception-baseclass,misc-throw-by-value-catch-by-reference,-bugprone-signed-char-misuse,-bugprone-misplaced-widening-cast,-bugprone-sizeof-expression,-bugprone-narrowing-conversions,-bugprone-easily-swappable-parameters,google-global-names-in-headers,llvm-header-guard,misc-definitions-in-headers,modernize-use-emplace,modernize-use-bool-literals,-performance-inefficient-string-concatenation,-performance-no-int-to-ptr,readability-container-size-empty,cppcoreguidelines-pro-type-cstyle-cast'
+# Checks that hold for the code as it is, so that a finding is news. CI runs them on the lines a pull request changes
+# (tools/ci/clang-tidy-changed.sh); names are not checked here, AGENTS.md §4 has the conventions.
+#
+# Left out on purpose:
+# - performance-noexcept-move-constructor, performance-unnecessary-value-param: `val<T>` and the value references
+#   record their copies and moves while tracing.
+# - bugprone-casting-through-void, bugprone-throw-keyword-missing: false positives on the type-erased call path
+#   and on the exception classes.
+# - bugprone-exception-escape, bugprone-unchecked-optional-access: slow, and noisy on generated-code paths.
+Checks: >-
+  -*,
+  bugprone-*,
+  -bugprone-branch-clone,
+  -bugprone-casting-through-void,
+  -bugprone-crtp-constructor-accessibility,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-empty-catch,
+  -bugprone-exception-escape,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-macro-parentheses,
+  -bugprone-misplaced-widening-cast,
+  -bugprone-narrowing-conversions,
+  -bugprone-reserved-identifier,
+  -bugprone-signed-char-misuse,
+  -bugprone-sizeof-expression,
+  -bugprone-switch-missing-default-case,
+  -bugprone-throw-keyword-missing,
+  -bugprone-unchecked-optional-access,
+  performance-*,
+  -performance-avoid-endl,
+  -performance-enum-size,
+  -performance-inefficient-string-concatenation,
+  -performance-no-int-to-ptr,
+  -performance-noexcept-move-constructor,
+  -performance-unnecessary-value-param,
+  misc-throw-by-value-catch-by-reference,
+  modernize-use-nullptr,
+  modernize-use-override
 WarningsAsErrors: '*'
-HeaderFilterRegex: '.*^(re2.h)'
-AnalyzeTemporaryDtors: false
+HeaderFilterRegex: '(nautilus/(include|src)|plugins/[a-z]+/(include|src))/'
 FormatStyle: none
-CheckOptions:
-  - key: readability-identifier-naming.ClassCase
-    value: CamelCase
-  - key: readability-identifier-naming.EnumCase
-    value: CamelCase
-  - key: readability-identifier-naming.TypedefCase
-    value: lower_case
-  - key: readability-identifier-naming.TypedefSuffix
-    value: _t
-  - key: readability-identifier-naming.FunctionCase
-    value: CamelCase
-  - key: readability-identifier-naming.MemberCase
-    value: lower_case
-  - key: readability-identifier-naming.ParameterCase
-    value: lower_case
-  - key: readability-identifier-naming.ConstantCase
-    value: aNy_CasE
-  - key: readability-identifier-naming.ConstantParameterCase
-    value: lower_case
-  - key: readability-identifier-naming.NamespaceCase
-    value: lower_case
-  - key: readability-identifier-naming.MacroDefinitionCase
-    value: UPPER_CASE
-  - key: readability-identifier-naming.StaticConstantCase
-    value: UPPER_CASE
-  - key: readability-identifier-naming.ConstantMemberCase
-    value: aNy_CasE
-  - key: readability-identifier-naming.StaticVariableCase
-    value: UPPER_CASE
-  - key: readability-identifier-naming.ClassConstantCase
-    value: UPPER_CASE
-  - key: readability-identifier-naming.EnumConstantCase
-    value: UPPER_CASE
-  - key: readability-identifier-naming.ConstexprVariableCase
-    value: UPPER_CASE
-  - key: readability-identifier-naming.StaticConstantCase
-    value: UPPER_CASE
-  - key: readability-identifier-naming.TemplateTemplateParameterCase
-    value: UPPER_CASE
-  - key: readability-identifier-naming.TypeTemplateParameterCase
-    value: UPPER_CASE
-  - key: readability-identifier-naming.VariableCase
-    value: lower_case
-  - key: modernize-use-emplace.SmartPointers
-    value: '::std::shared_ptr;::duckdb::unique_ptr;::std::auto_ptr;::std::weak_ptr'
-

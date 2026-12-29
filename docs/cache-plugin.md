@@ -80,6 +80,8 @@ integer was computed from the address or the backend expands calls of the functi
 functions names with `NautilusEngine::setSymbolNamer`, or, on Linux, set `engine.pointers.buildId=true` and link
 with `-Wl,--build-id`; pass objects as arguments or as [runtime bindings](engine.md) instead of capturing their addresses. A
 module that cannot be stored compiles as usual, and the statistics say why (`cache.payloadIneligible`).
+Build ids exist in ELF objects only. The levels on disk are supported on Linux: on macOS, 0.4 does not test them, and a
+module that calls a native function is stored there only if a `SymbolNamer` names it.
 A module with GPU launches is found by its key without tracing it, but its host code and its kernels are compiled in every
 process.
 

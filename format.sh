@@ -81,7 +81,7 @@ then
     # The GPU codegen references are generated host sources that
     # GPUCodegenTest compares byte for byte -- reformatting them fails the
     # test rather than the check.
-    git ls-files -- '*.cpp' '*.hpp' \
+    git ls-files -- '*.cpp' '*.hpp' '*.h' '*.c' \
       | grep --invert-match --extended-regexp "(^|/)third_party/" \
       | grep --invert-match "^tools/playground/server/src/examples/" \
       | grep --invert-match "^plugins/gpu/test/data/" \
@@ -109,7 +109,7 @@ then
 
 else
     # clang-format
-    git ls-files -- '*.cpp' '*.hpp' \
+    git ls-files -- '*.cpp' '*.hpp' '*.h' '*.c' \
       | grep --invert-match --extended-regexp "(^|/)third_party/" \
       | grep --invert-match "^tools/playground/server/src/examples/" \
       | grep --invert-match "^plugins/gpu/test/data/" \

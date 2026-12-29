@@ -468,12 +468,12 @@ void* signedOperation(VOp op, uint8_t flags) {
 	case VOp::Max:
 		return address(&F::template max<X>);
 	case VOp::Cmp:
-		switch (flags & 7) {
-		case 0:
+		switch (nir::cmpPredicate(flags)) {
+		case nir::CMP_EQ:
 			return address(&F::template equal<X>);
-		case 2:
+		case nir::CMP_LT:
 			return address(&F::template less<X>);
-		case 3:
+		case nir::CMP_LE:
 			return address(&F::template lessEqual<X>);
 		default:
 			return nullptr;
@@ -541,7 +541,7 @@ void* operation(VOp op, uint8_t flags, TypeId from) {
 	case VOp::Max:
 	case VOp::Shr:
 		if constexpr (!F::FLOAT) {
-			if (op == VOp::Cmp ? (flags & 8) != 0 : (flags & 1) != 0) {
+			if (op == VOp::Cmp ? nir::cmpIsUnsigned(flags) : nir::hasUnsignedBit(flags)) {
 				return signedOperation<T, N, Unsigned<sizeof(T)>>(op, flags);
 			}
 		}

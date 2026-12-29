@@ -46,11 +46,6 @@ uint8_t alignmentCode(uint32_t align, uint32_t natural) {
 	return code;
 }
 
-/// The bytes an access with this code guarantees.
-uint32_t alignmentOf(uint8_t code, uint32_t natural) {
-	return code == 0 ? natural : 1u << (code - 1);
-}
-
 class Legalizer {
 public:
 	Legalizer(const nir::Module& in, const ExtensionTarget& target)
@@ -531,8 +526,7 @@ private:
 		switch (static_cast<Op>(mi.inst.op)) {
 		case Op::Load:
 			if (!kept(type)) {
-				const auto code = static_cast<uint8_t>(mi.inst.flags & 0xF);
-				const auto align = alignmentOf(code, typeInfo(type).align);
+				const auto align = nir::alignmentOf(mi.inst.flags, typeInfo(type).align);
 				if (inParts(type)) {
 					setParts(mi.uid, loadParts(mi.inst.a, typeInfo(type).parts, alignmentCode(align, 8)));
 				} else {
@@ -544,8 +538,7 @@ private:
 		case Op::Store: {
 			const auto stored = typeOf(mi.inst.b);
 			if (!kept(stored)) {
-				const auto code = static_cast<uint8_t>(mi.inst.flags & 0xF);
-				const auto align = alignmentOf(code, typeInfo(stored).align);
+				const auto align = nir::alignmentOf(mi.inst.flags, typeInfo(stored).align);
 				if (inParts(stored)) {
 					storeParts(mi.inst.a, partsOf(mi.inst.b), alignmentCode(align, 8));
 				} else {
@@ -717,7 +710,7 @@ private:
 		case Op::CondBr: {
 			const uint32_t probability = mi.list[0], trueCount = mi.list[1];
 			const std::vector<Ref> trueArgs(mi.list.begin() + 2, mi.list.begin() + 2 + trueCount);
-			uint32_t falseBlock = mi.list[2 + trueCount];
+			uint32_t falseBlock = nir::condBrList(mi.list).falseBlock();
 			const std::vector<Ref> falseArgs(mi.list.begin() + 4 + trueCount, mi.list.end());
 			auto* here = code_;
 			std::vector<MBlock> splits;

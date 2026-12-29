@@ -246,13 +246,13 @@ private:
 		switch (static_cast<Op>(mi.inst.op)) {
 		case Op::Call:
 			mi.inst.a = callee(source, mi.inst.a);
-			if (uint32_t& thunk = mi.list[2 + mi.list[0]]; thunk != NONE) {
+			if (uint32_t& thunk = nir::callList(mi.list).thunk(); thunk != NONE) {
 				thunk = pointer(e, thunk);
 			}
 			break;
 		case Op::CallIndirect:
 			mi.inst.b = signature(e, mi.inst.b);
-			if (uint32_t& thunk = mi.list[2 + mi.list[0]]; thunk != NONE) {
+			if (uint32_t& thunk = nir::callList(mi.list).thunk(); thunk != NONE) {
 				thunk = pointer(e, thunk);
 			}
 			break;

@@ -83,7 +83,8 @@ typedef struct {
 	double share; /* percent */
 	NautilusSampleOrigin origin;
 } NautilusSampleSite;
-/* The functions that samples were taken in, the hottest first. Borrowed until the next call that changes the sampler. */
+/* The functions that samples were taken in, the hottest first. Borrowed until the next call that changes the sampler.
+ */
 NAUTILUS_C_API size_t nautilus_sampler_site_count(NautilusSamplerRef sampler);
 NAUTILUS_C_API NautilusStatus nautilus_sampler_site(NautilusSamplerRef sampler, size_t index, NautilusSampleSite* out);
 

@@ -53,7 +53,7 @@ size_t listLength(const Inst& inst, const uint32_t* extra) {
 	case Op::Br:
 		return 1 + l[0];
 	case Op::CondBr:
-		return 4 + l[1] + l[3 + l[1]];
+		return nir::condBrList(l).size();
 	default:
 		return 0;
 	}
@@ -155,7 +155,7 @@ bool hasBackEdge(const nir::Module& m, uint32_t f) {
 		}
 		if (t.op == static_cast<uint16_t>(Op::CondBr)) {
 			const uint32_t* l = m.extra.data() + t.c;
-			if (t.b <= b || l[2 + l[1]] <= b) {
+			if (t.b <= b || nir::condBrList(l).falseBlock() <= b) {
 				return true;
 			}
 		}

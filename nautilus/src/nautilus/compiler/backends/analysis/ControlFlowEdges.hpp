@@ -30,7 +30,7 @@ inline std::vector<ControlFlowEdge> collectEdges(const nir::Module& module, std:
 		} else if (static_cast<nir::Op>(last.op) == nir::Op::CondBr) {
 			const uint32_t argc = list[1];
 			edges.push_back({b, last.b, {list + 2, argc}});
-			edges.push_back({b, list[2 + argc], {list + 4 + argc, list[3 + argc]}});
+			edges.push_back({b, nir::condBrList(list).falseBlock(), nir::condBrList(list).falseArgs()});
 		}
 	}
 	std::stable_sort(edges.begin(), edges.end(),
