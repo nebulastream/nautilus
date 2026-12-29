@@ -62,7 +62,7 @@ bool replaceWithMemsetIntrinsic(NirIntrinsicCall& call) {
 
 	// Create memset intrinsic: llvm.memset(dest, val, len, isVolatile)
 	::mlir::LLVM::MemsetOp::create(*builder, builder->getUnknownLoc(), dest, truncatedValue, count,
-	                                 /*isVolatile=*/false);
+	                               /*isVolatile=*/false);
 
 	// memset returns the destination pointer
 	call.result = dest;
