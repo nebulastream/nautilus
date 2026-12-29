@@ -199,7 +199,8 @@ impl Module {
             id: self.id,
             raw: self.raw,
         };
-        let built = build(function.raw, within, || body.build());
+        // SAFETY: the type of the reference is the signature that the function was added with
+        let built = build(function.raw, within, || unsafe { body.build() });
         let at = built.failed_at;
         if let Some(message) = built.error {
             // it stays unfinished: the module cannot be compiled
