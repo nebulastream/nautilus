@@ -462,6 +462,10 @@ uint32_t fusedCondBrOf(uint32_t id) const {
 	if (static_cast<N>(next.op) == N::CondBr) {
 		return next.a == id ? id + 1 : nir::NONE;
 	}
+	if (f.threading.endsInTest(f.blockOf[id], 0)) {
+		const auto path = f.threading.follow(f.blockOf[id], 0);
+		return path.condition == id && !path.passesCondition() ? id + 1 : nir::NONE;
+	}
 	if (static_cast<N>(next.op) != N::Br || m_.extra[next.c] != 0) {
 		return nir::NONE;
 	}
@@ -485,7 +489,8 @@ void markFusedCompares() {
 		if (const auto branch = fusedCondBrOf(id); branch != nir::NONE) {
 			f.fusedCompare[branch] = kEmitsCompare;
 			f.fusedCompare[id] |= kNotEmitted;
-			if (static_cast<N>(f.insts[id].op) != N::Cmp && leavesLoop(id, branch)) {
+			if (static_cast<N>(f.insts[id].op) != N::Cmp && static_cast<N>(f.insts[branch].op) == N::CondBr &&
+			    leavesLoop(id, branch)) {
 				splitCondition(id);
 			}
 		} else if (branchFusion_ && selectCmov_ && isOneCondition(f.insts[id])) {

@@ -1,6 +1,7 @@
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/compiler/DumpHandler.hpp"
+#include "nautilus/compiler/backends/analysis/BranchThreading.hpp"
 #include "nautilus/compiler/backends/analysis/ConstantDivision.hpp"
 #include "nautilus/compiler/backends/analysis/ControlFlowEdges.hpp"
 #include "nautilus/compiler/backends/analysis/LoopInvariants.hpp"
@@ -193,6 +194,7 @@ struct Fn {
 	std::vector<uint32_t> useCount;
 	std::vector<uint8_t> lastUse;      ///< bit 0 / bit 1: operand a / b is not used again later in the block; kEscapes
 	std::vector<uint32_t> blockOf;     ///< the block that computes the instruction: its own, or see `invariants`
+	BranchThreading threading;         ///< the edges that pass blocks
 	LoopInvariants invariants;         ///< the instructions that are computed ahead of a loop
 	std::vector<uint32_t> addressUses; ///< uses as the address of a load or store that can fold it
 	std::vector<uint32_t> scaledUses;  ///< uses as the scaled index of a foldable address add
@@ -256,6 +258,7 @@ public:
 		loadFolding_ = options.getOptionOrDefault<bool>("asmjit.enableLoadFolding", true);
 		constantDivision_ = options.getOptionOrDefault<bool>("asmjit.enableConstantDivision", true);
 		ifConversion_ = options.getOptionOrDefault<bool>("asmjit.enableIfConversion", true);
+		branchThreading_ = options.getOptionOrDefault<bool>("asmjit.enableBranchThreading", true);
 		counterWidening_ = options.getOptionOrDefault<bool>("asmjit.enableCounterWidening", true);
 		inliningMaxOperations_ =
 		    static_cast<size_t>(options.getOptionOrDefault<int>("asmjit.inliningMaxOperations", 24));
@@ -315,6 +318,9 @@ public:
 		if (statistics_ != nullptr && constantDivision_) {
 			statistics_->add("asmjit.lowering.constantDivisions", constantDivisions_);
 		}
+		if (statistics_ != nullptr && threadedBranches_ != 0) {
+			statistics_->add("asmjit.lowering.threadedBranches", threadedBranches_);
+		}
 		if (statistics_ != nullptr && ifConversion_) {
 			statistics_->add("asmjit.lowering.convertedIfs", convertedIfs_);
 		}
@@ -370,13 +376,13 @@ private:
 
 	bool branchFusion_ = true, constFolding_ = true, selectCmov_ = true, lazyNarrowing_ = true, addressFusion_ = true,
 	     inlining_ = true, loopRotation_ = true, invariantHoisting_ = true, loadFolding_ = true,
-	     counterWidening_ = true, constantDivision_ = true, ifConversion_ = true;
+	     counterWidening_ = true, constantDivision_ = true, ifConversion_ = true, branchThreading_ = true;
 	size_t inliningMaxOperations_ = 24;
 	int64_t factoredSelects_ = 0, branchedSelects_ = 0;
 	int64_t foldedUpdates_ = 0, rangeChecks_ = 0, bitTests_ = 0, rotations_ = 0;
 	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
 	        hoistedInvariants_ = 0, fusedSelects_ = 0, foldedLoads_ = 0, wideCounters_ = 0, constantDivisions_ = 0,
-	        convertedIfs_ = 0;
+	        convertedIfs_ = 0, threadedBranches_ = 0;
 
 	Fn& F() {
 		return *f_;
@@ -608,6 +614,7 @@ private:
 		f_ = &fn;
 		analyzeUses();
 		analyzeCounters();
+		threadBranches();
 		markFusedCompares();
 		markFloatSelects();
 		const auto& record = m_.functions[function];
@@ -688,6 +695,14 @@ private:
 		}
 		cc.bind(f.labels[b]);
 		const auto& block = f.blocks[b];
+		if (!f.threading.empty()) {
+			// (an edge that comes later may be the first that writes them)
+			for (uint32_t k = 0; k < block.argCount; ++k) {
+				if (!isConstantArgument(b, k)) {
+					argRegOf(b, k);
+				}
+			}
+		}
 		const uint32_t last = block.first + block.count - 1;
 		for (uint32_t id = block.first + block.argCount; id < last; ++id) {
 			if (!isComputedAhead(id)) {
@@ -794,7 +809,7 @@ private:
 		case N::PtrConst:
 			return; // a constant since the analysis (deferAddressConstant)
 		case N::Br:
-			return lowerBr(inst);
+			return lowerBr(id, inst);
 		case N::CondBr:
 			return lowerCondBr(id, inst);
 		case N::Ret:

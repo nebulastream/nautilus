@@ -4,6 +4,33 @@
 
 // ---- analysis ---------------------------------------------------------------------------------------------
 
+/// A block without arguments that holds nothing but a jump without arguments is skipped: branches go to the block that
+/// it jumps to (`if (c) {...}` without else leaves such a block on the false edge).
+void resolveJumps(Fn& f) const {
+	f.resolved.resize(f.blocks.size());
+	f.threaded.assign(f.blocks.size(), 0);
+	const auto onlyJumps = [&](uint32_t b) {
+		const auto& block = f.blocks[b];
+		if (b == 0 || block.argCount != 0 || block.count != 1 || (block.flags & nir::BLOCK_LANDING_PAD) != 0) {
+			return false;
+		}
+		const auto& only = f.insts[block.first];
+		return static_cast<N>(only.op) == N::Br && m_.extra[only.c] == 0 && f.invariants.at(b).empty() &&
+		       !f.threading.isThreaded(b, 0);
+	};
+	for (uint32_t b = 0; b < f.blocks.size(); ++b) {
+		uint32_t target = b;
+		for (int steps = 0; steps < 16 && onlyJumps(target); ++steps) {
+			target = f.insts[f.blocks[target].first].a;
+			if (steps == 15) {
+				target = b; // a cycle of empty blocks: leave it alone
+			}
+		}
+		f.resolved[b] = onlyJumps(target) ? b : target;
+		f.threaded[b] = f.resolved[b] != b ? 1 : 0;
+	}
+}
+
 void prepare(Fn& f, uint32_t function) {
 	f.index = function;
 	f.insts = m_.functionInsts(function);
@@ -49,29 +76,8 @@ void prepare(Fn& f, uint32_t function) {
 		f.invariants.find(m_, f.insts, f.blocks, f.blockOf);
 		hoistedInvariants_ += static_cast<int64_t>(f.invariants.size());
 	}
-	// a block without arguments that holds nothing but a jump without arguments is skipped: branches go to the
-	// block that it jumps to (`if (c) {...}` without else leaves such a block on the false edge)
-	f.resolved.resize(f.blocks.size());
-	f.threaded.assign(f.blocks.size(), 0);
-	const auto onlyJumps = [&](uint32_t b) {
-		const auto& block = f.blocks[b];
-		if (b == 0 || block.argCount != 0 || block.count != 1 || (block.flags & nir::BLOCK_LANDING_PAD) != 0) {
-			return false;
-		}
-		const auto& only = f.insts[block.first];
-		return static_cast<N>(only.op) == N::Br && m_.extra[only.c] == 0 && f.invariants.at(b).empty();
-	};
-	for (uint32_t b = 0; b < f.blocks.size(); ++b) {
-		uint32_t target = b;
-		for (int steps = 0; steps < 16 && onlyJumps(target); ++steps) {
-			target = f.insts[f.blocks[target].first].a;
-			if (steps == 15) {
-				target = b; // a cycle of empty blocks: leave it alone
-			}
-		}
-		f.resolved[b] = onlyJumps(target) ? b : target;
-		f.threaded[b] = f.resolved[b] != b ? 1 : 0;
-	}
+	f.threading.clear();
+	resolveJumps(f);
 	// per block, from the end: the operands that are not used again later in the block
 	std::vector<uint32_t> seenIn(n, nir::NONE);
 	for (uint32_t b = 0; b < f.blocks.size(); ++b) {
