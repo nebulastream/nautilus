@@ -5,8 +5,8 @@
 #include <cstdint>
 #include <string>
 
-/// The names in an object that does not depend on the process that compiled it: how the lowering calls what lies outside
-/// the module, and what the module exports. Who resolves the names decides what they are.
+/// The names in an object that does not depend on the process that compiled it: how the lowering calls what lies
+/// outside the module, and what the module exports. Who resolves the names decides what they are.
 namespace nautilus::compiler::mlir {
 
 /// What an external symbol of the lowered module stands for.
