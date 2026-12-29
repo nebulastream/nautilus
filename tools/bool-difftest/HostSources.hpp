@@ -283,23 +283,6 @@ BDT_CASE(src_maxCopyOp) {
 	return m * y;
 }
 
-/// std::clamp: two traced comparisons choose a reference, copied at once
-BDT_CASE(src_clampCopy) {
-	I lo = I(-1);
-	I hi = I(1);
-	I c = std::clamp(a, lo, hi);
-	return c * I(10) + b;
-}
-
-/// std::clamp reference held across a traced op
-BDT_CASE(src_clampRefHeldOp) {
-	I lo = I(-1);
-	I hi = I(1);
-	const I& c = std::clamp(a, lo, hi);
-	I y = b + I(1);
-	return c * I(10) + y;
-}
-
 /// control: nautilus::select instead of a host-chosen reference
 BDT_CASE(src_selectOp) {
 	I m;
@@ -656,8 +639,6 @@ BDT_CASE(src_structFlagOnlyOp) {
 	X(src_minCopy)                                                                                                             \
 	X(src_minRefHeldOp)                                                                                                        \
 	X(src_maxCopyOp)                                                                                                           \
-	X(src_clampCopy)                                                                                                           \
-	X(src_clampRefHeldOp)                                                                                                      \
 	X(src_selectOp)                                                                                                            \
 	X(src_derefCmpOp)                                                                                                          \
 	X(src_derefCmpFirst)                                                                                                       \

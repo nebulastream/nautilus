@@ -1,0 +1,9 @@
+cases evaluated: 38
+  wrong and reported        16
+  wrong, NOT reported        1
+  correct, reported          0
+  correct, not reported     21
+
+wrong, not reported: orResultEqTraced
+
+correct, reported: 
