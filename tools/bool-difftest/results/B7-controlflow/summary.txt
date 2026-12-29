@@ -1,0 +1,57 @@
+rows per configuration and status
+  sc=off -O0       OK=104  DEVIATION=0  MISMATCH=96  TRACE-HANG=8  FAILS=0
+  sc=off -O2       OK=104  DEVIATION=0  MISMATCH=96  TRACE-HANG=8  FAILS=0
+
+cases that are not OK everywhere
+  cf_calleeReadsAfterOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_castFlagThenOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_cmpOrFlag
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_continueAfterWrite
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_copiedFlagThenOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_differentIntsBothArms
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_doWhileFlag
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_elseIfEnumThenOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_flagAndCmpAfterOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_flagAndCmpReadFirst
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_gotoOverOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_helperReturnsStructThenOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_hostWhileDone
+      TRACE-HANG                                 8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_hostWhileGuard
+      TRACE-HANG                                 8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_lambdaCopyCapture
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_lambdaRefCapture
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_memberThenOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_nestedInnerWriteReadAfterOuter
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_opAndFlagSameExpr
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_readTwice
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_staticIterableNoBreak
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_switchThenOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_tracedLoopCounter
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_tracedLoopFlag
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_writeAfterOpInArm
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_writeInElseArm
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0

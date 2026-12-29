@@ -1,0 +1,11 @@
+case file commit: base c805c5e1e3769eae4b8f02c2bb86eb86d2d35622 (claude/bool-semantics-difftest) + HostControlFlow.hpp (this commit)
+nautilus: /data-ssd/lukas/nautilus-booltest/inst-sc-off (fbab708e, ENABLE_SHORT_CIRCUIT_BOOL off, implicit val<bool>::operator bool)
+compiler Ubuntu clang version 22.1.2 (1ubuntu1)
+host optimization -O0 and -O2 (build-O0, build-O2), CMAKE_BUILD_TYPE empty
+run: bool-difftest --filter cf_ --timeout 20 --shard i/4, 4 shards per level, modes direct,mlir,cpp,bc,tbc,asmjit
+inputs a,b in -2..2, out = {0,1,0,1,0,1,0,1}
+hang analysis (gdb backtrace of the bc child at the timeout):
+  cf_hostWhileDone  hangs in tracing (cf_hostWhileDone -> val<long>::val -> traceConstant under TraceContext::startTrace)
+  cf_hostWhileGuard tracing ends; the compiled code loops forever (BCInterpreter::execute under CompiledFunction::operator())
+explicit operator bool: HostControlFlow.hpp passes -fsyntax-only against a header copy with explicit operator bool;
+  the only error is in nautilus/val_ptr.hpp:885 (library header, not a case)

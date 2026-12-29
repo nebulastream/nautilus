@@ -1,0 +1,214 @@
+rows per configuration and status
+  sc=off -O0       OK=104  DEVIATION=0  MISMATCH=96  TRACE-HANG=8  FAILS=0
+  sc=off -O2       OK=104  DEVIATION=0  MISMATCH=96  TRACE-HANG=8  FAILS=0
+
+cases that are not OK everywhere
+  cf_calleeReadsAfterOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_castFlagThenOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_cmpOrFlag
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_continueAfterWrite
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_copiedFlagThenOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_differentIntsBothArms
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_doWhileFlag
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_elseIfEnumThenOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_flagAndCmpAfterOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_flagAndCmpReadFirst
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_gotoOverOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_helperReturnsStructThenOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_hostWhileDone
+      TRACE-HANG                                 8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_hostWhileGuard
+      TRACE-HANG                                 8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_lambdaCopyCapture
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_lambdaRefCapture
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_memberThenOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_nestedInnerWriteReadAfterOuter
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_opAndFlagSameExpr
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_readTwice
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_staticIterableNoBreak
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_switchThenOp
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_tracedLoopCounter
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_tracedLoopFlag
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_writeAfterOpInArm
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+  cf_writeInElseArm
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=off -O0 S1=0 S2=0
+
+== cf_calleeReadsAfterOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 99|0,1,0,1,0,1,0,1  mlir -10|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 99|0,1,0,1,0,1,0,1  cpp -10|0,1,0,1,0,1,0,1
+   bc: input #0: direct 99|0,1,0,1,0,1,0,1  bc -10|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 99|0,1,0,1,0,1,0,1  tbc -10|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 99|0,1,0,1,0,1,0,1  asmjit -10|0,1,0,1,0,1,0,1
+== cf_castFlagThenOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,2,0,1,0,1,0,1  mlir -20|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 98|0,2,0,1,0,1,0,1  cpp -20|0,2,0,1,0,1,0,1
+   bc: input #0: direct 98|0,2,0,1,0,1,0,1  bc -20|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 98|0,2,0,1,0,1,0,1  tbc -20|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 98|0,2,0,1,0,1,0,1  asmjit -20|0,2,0,1,0,1,0,1
+== cf_cmpOrFlag MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,1,0,1,0,1,0,1  mlir -20|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 98|0,1,0,1,0,1,0,1  cpp -20|0,1,0,1,0,1,0,1
+   bc: input #0: direct 98|0,1,0,1,0,1,0,1  bc -20|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 98|0,1,0,1,0,1,0,1  tbc -20|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 98|0,1,0,1,0,1,0,1  asmjit -20|0,1,0,1,0,1,0,1
+== cf_continueAfterWrite MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,4,0,1,0,1,0,1  mlir -20|0,4,0,1,0,1,0,1
+   cpp: input #0: direct 98|0,4,0,1,0,1,0,1  cpp -20|0,4,0,1,0,1,0,1
+   bc: input #0: direct 98|0,4,0,1,0,1,0,1  bc -20|0,4,0,1,0,1,0,1
+   tbc: input #0: direct 98|0,4,0,1,0,1,0,1  tbc -20|0,4,0,1,0,1,0,1
+   asmjit: input #0: direct 98|0,4,0,1,0,1,0,1  asmjit -20|0,4,0,1,0,1,0,1
+== cf_copiedFlagThenOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,2,0,1,0,1,0,1  mlir -20|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 98|0,2,0,1,0,1,0,1  cpp -20|0,2,0,1,0,1,0,1
+   bc: input #0: direct 98|0,2,0,1,0,1,0,1  bc -20|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 98|0,2,0,1,0,1,0,1  tbc -20|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 98|0,2,0,1,0,1,0,1  asmjit -20|0,2,0,1,0,1,0,1
+== cf_differentIntsBothArms MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct -10|0,2,0,1,0,1,0,1  mlir -6|0,2,0,1,0,1,0,1
+   cpp: input #0: direct -10|0,2,0,1,0,1,0,1  cpp -6|0,2,0,1,0,1,0,1
+   bc: input #0: direct -10|0,2,0,1,0,1,0,1  bc -6|0,2,0,1,0,1,0,1
+   tbc: input #0: direct -10|0,2,0,1,0,1,0,1  tbc -6|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct -10|0,2,0,1,0,1,0,1  asmjit -6|0,2,0,1,0,1,0,1
+== cf_doWhileFlag MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,1,0,1,0,1,0,1  mlir -20|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 98|0,1,0,1,0,1,0,1  cpp -20|0,1,0,1,0,1,0,1
+   bc: input #0: direct 98|0,1,0,1,0,1,0,1  bc -20|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 98|0,1,0,1,0,1,0,1  tbc -20|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 98|0,1,0,1,0,1,0,1  asmjit -20|0,1,0,1,0,1,0,1
+== cf_elseIfEnumThenOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct -9|0,2,0,1,0,1,0,1  mlir -20|0,2,0,1,0,1,0,1
+   cpp: input #0: direct -9|0,2,0,1,0,1,0,1  cpp -20|0,2,0,1,0,1,0,1
+   bc: input #0: direct -9|0,2,0,1,0,1,0,1  bc -20|0,2,0,1,0,1,0,1
+   tbc: input #0: direct -9|0,2,0,1,0,1,0,1  tbc -20|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct -9|0,2,0,1,0,1,0,1  asmjit -20|0,2,0,1,0,1,0,1
+== cf_flagAndCmpAfterOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #18: direct 101|0,2,0,1,0,1,0,1  mlir 10|0,2,0,1,0,1,0,1
+   cpp: input #18: direct 101|0,2,0,1,0,1,0,1  cpp 10|0,2,0,1,0,1,0,1
+   bc: input #18: direct 101|0,2,0,1,0,1,0,1  bc 10|0,2,0,1,0,1,0,1
+   tbc: input #18: direct 101|0,2,0,1,0,1,0,1  tbc 10|0,2,0,1,0,1,0,1
+   asmjit: input #18: direct 101|0,2,0,1,0,1,0,1  asmjit 10|0,2,0,1,0,1,0,1
+== cf_flagAndCmpReadFirst MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #18: direct 101|0,1,0,1,0,1,0,1  mlir 10|0,1,0,1,0,1,0,1
+   cpp: input #18: direct 101|0,1,0,1,0,1,0,1  cpp 10|0,1,0,1,0,1,0,1
+   bc: input #18: direct 101|0,1,0,1,0,1,0,1  bc 10|0,1,0,1,0,1,0,1
+   tbc: input #18: direct 101|0,1,0,1,0,1,0,1  tbc 10|0,1,0,1,0,1,0,1
+   asmjit: input #18: direct 101|0,1,0,1,0,1,0,1  asmjit 10|0,1,0,1,0,1,0,1
+== cf_gotoOverOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,1,1,2,0,1,0,1  mlir -20|0,1,1,2,0,1,0,1
+   cpp: input #0: direct 98|0,1,1,2,0,1,0,1  cpp -20|0,1,1,2,0,1,0,1
+   bc: input #0: direct 98|0,1,1,2,0,1,0,1  bc -20|0,1,1,2,0,1,0,1
+   tbc: input #0: direct 98|0,1,1,2,0,1,0,1  tbc -20|0,1,1,2,0,1,0,1
+   asmjit: input #0: direct 98|0,1,1,2,0,1,0,1  asmjit -20|0,1,1,2,0,1,0,1
+== cf_helperReturnsStructThenOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 99|0,1,0,1,0,1,0,1  mlir -10|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 99|0,1,0,1,0,1,0,1  cpp -10|0,1,0,1,0,1,0,1
+   bc: input #0: direct 99|0,1,0,1,0,1,0,1  bc -10|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 99|0,1,0,1,0,1,0,1  tbc -10|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 99|0,1,0,1,0,1,0,1  asmjit -10|0,1,0,1,0,1,0,1
+== cf_hostWhileDone TRACE-HANG sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 1|0,1,0,1,0,1,0,1  mlir TIMEOUT
+   cpp: input #0: direct 1|0,1,0,1,0,1,0,1  cpp TIMEOUT
+   bc: input #0: direct 1|0,1,0,1,0,1,0,1  bc TIMEOUT
+   tbc: input #0: direct 1|0,1,0,1,0,1,0,1  tbc TIMEOUT
+   asmjit: input #0: direct 1|0,1,0,1,0,1,0,1  asmjit TIMEOUT
+== cf_hostWhileGuard TRACE-HANG sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 1|0,1,0,1,0,1,0,1  mlir TIMEOUT
+   cpp: input #0: direct 1|0,1,0,1,0,1,0,1  cpp TIMEOUT
+   bc: input #0: direct 1|0,1,0,1,0,1,0,1  bc TIMEOUT
+   tbc: input #0: direct 1|0,1,0,1,0,1,0,1  tbc TIMEOUT
+   asmjit: input #0: direct 1|0,1,0,1,0,1,0,1  asmjit TIMEOUT
+== cf_lambdaCopyCapture MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 99|0,1,0,1,0,1,0,1  mlir -10|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 99|0,1,0,1,0,1,0,1  cpp -10|0,1,0,1,0,1,0,1
+   bc: input #0: direct 99|0,1,0,1,0,1,0,1  bc -10|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 99|0,1,0,1,0,1,0,1  tbc -10|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 99|0,1,0,1,0,1,0,1  asmjit -10|0,1,0,1,0,1,0,1
+== cf_lambdaRefCapture MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 99|0,1,0,1,0,1,0,1  mlir -10|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 99|0,1,0,1,0,1,0,1  cpp -10|0,1,0,1,0,1,0,1
+   bc: input #0: direct 99|0,1,0,1,0,1,0,1  bc -10|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 99|0,1,0,1,0,1,0,1  tbc -10|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 99|0,1,0,1,0,1,0,1  asmjit -10|0,1,0,1,0,1,0,1
+== cf_memberThenOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 99|0,1,0,1,0,1,0,1  mlir -10|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 99|0,1,0,1,0,1,0,1  cpp -10|0,1,0,1,0,1,0,1
+   bc: input #0: direct 99|0,1,0,1,0,1,0,1  bc -10|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 99|0,1,0,1,0,1,0,1  tbc -10|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 99|0,1,0,1,0,1,0,1  asmjit -10|0,1,0,1,0,1,0,1
+== cf_nestedInnerWriteReadAfterOuter MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 99|0,1,0,1,0,1,0,1  mlir -10|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 99|0,1,0,1,0,1,0,1  cpp -10|0,1,0,1,0,1,0,1
+   bc: input #0: direct 99|0,1,0,1,0,1,0,1  bc -10|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 99|0,1,0,1,0,1,0,1  tbc -10|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 99|0,1,0,1,0,1,0,1  asmjit -10|0,1,0,1,0,1,0,1
+== cf_opAndFlagSameExpr MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct -1|0,1,0,1,0,1,0,1  mlir -10|0,1,0,1,0,1,0,1
+   cpp: input #0: direct -1|0,1,0,1,0,1,0,1  cpp -10|0,1,0,1,0,1,0,1
+   bc: input #0: direct -1|0,1,0,1,0,1,0,1  bc -10|0,1,0,1,0,1,0,1
+   tbc: input #0: direct -1|0,1,0,1,0,1,0,1  tbc -10|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct -1|0,1,0,1,0,1,0,1  asmjit -10|0,1,0,1,0,1,0,1
+== cf_readTwice MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 99|0,1,0,1,0,1,0,1  mlir -10|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 99|0,1,0,1,0,1,0,1  cpp -10|0,1,0,1,0,1,0,1
+   bc: input #0: direct 99|0,1,0,1,0,1,0,1  bc -10|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 99|0,1,0,1,0,1,0,1  tbc -10|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 99|0,1,0,1,0,1,0,1  asmjit -10|0,1,0,1,0,1,0,1
+== cf_staticIterableNoBreak MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,1,0,1,0,1,0,1  mlir -20|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 98|0,1,0,1,0,1,0,1  cpp -20|0,1,0,1,0,1,0,1
+   bc: input #0: direct 98|0,1,0,1,0,1,0,1  bc -20|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 98|0,1,0,1,0,1,0,1  tbc -20|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 98|0,1,0,1,0,1,0,1  asmjit -20|0,1,0,1,0,1,0,1
+== cf_switchThenOp MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 98|0,2,0,1,0,1,0,1  mlir -20|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 98|0,2,0,1,0,1,0,1  cpp -20|0,2,0,1,0,1,0,1
+   bc: input #0: direct 98|0,2,0,1,0,1,0,1  bc -20|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 98|0,2,0,1,0,1,0,1  tbc -20|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 98|0,2,0,1,0,1,0,1  asmjit -20|0,2,0,1,0,1,0,1
+== cf_tracedLoopCounter MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #15: direct 1|0,1,0,1,0,1,0,1  mlir 0|0,1,0,1,0,1,0,1
+   cpp: input #15: direct 1|0,1,0,1,0,1,0,1  cpp 0|0,1,0,1,0,1,0,1
+   bc: input #15: direct 1|0,1,0,1,0,1,0,1  bc 0|0,1,0,1,0,1,0,1
+   tbc: input #15: direct 1|0,1,0,1,0,1,0,1  tbc 0|0,1,0,1,0,1,0,1
+   asmjit: input #15: direct 1|0,1,0,1,0,1,0,1  asmjit 0|0,1,0,1,0,1,0,1
+== cf_tracedLoopFlag MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #10: direct 0|0,1,0,1,0,1,0,1  mlir 100|0,1,0,1,0,1,0,1
+   cpp: input #10: direct 0|0,1,0,1,0,1,0,1  cpp 100|0,1,0,1,0,1,0,1
+   bc: input #10: direct 0|0,1,0,1,0,1,0,1  bc 100|0,1,0,1,0,1,0,1
+   tbc: input #10: direct 0|0,1,0,1,0,1,0,1  tbc 100|0,1,0,1,0,1,0,1
+   asmjit: input #10: direct 0|0,1,0,1,0,1,0,1  asmjit 100|0,1,0,1,0,1,0,1
+== cf_writeAfterOpInArm MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 99|0,1,0,1,0,1,0,1  mlir -10|0,1,0,1,0,1,0,1
+   cpp: input #0: direct 99|0,1,0,1,0,1,0,1  cpp -10|0,1,0,1,0,1,0,1
+   bc: input #0: direct 99|0,1,0,1,0,1,0,1  bc -10|0,1,0,1,0,1,0,1
+   tbc: input #0: direct 99|0,1,0,1,0,1,0,1  tbc -10|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct 99|0,1,0,1,0,1,0,1  asmjit -10|0,1,0,1,0,1,0,1
+== cf_writeInElseArm MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct -10|0,1,0,1,0,1,0,1  mlir 99|0,1,0,1,0,1,0,1
+   cpp: input #0: direct -10|0,1,0,1,0,1,0,1  cpp 99|0,1,0,1,0,1,0,1
+   bc: input #0: direct -10|0,1,0,1,0,1,0,1  bc 99|0,1,0,1,0,1,0,1
+   tbc: input #0: direct -10|0,1,0,1,0,1,0,1  tbc 99|0,1,0,1,0,1,0,1
+   asmjit: input #0: direct -10|0,1,0,1,0,1,0,1  asmjit 99|0,1,0,1,0,1,0,1
