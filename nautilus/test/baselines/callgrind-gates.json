@@ -1057,7 +1057,7 @@
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.3792,
+    "threshold": 0.3908,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
