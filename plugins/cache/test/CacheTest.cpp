@@ -1818,6 +1818,8 @@ TEST_CASE("Tiering: with relink modules of one shape that come together are prom
 	std::array<int64_t, 8> values {0, 1, 2, 3, 4, 5, 6, 7};
 	auto options = optionsFor("");
 	options.setOption("engine.cache.relink", true);
+	// the promotions that come together are those that `compile()` queues, not those of functions that got hot
+	options.setOption("engine.tiered.promotion", std::string("eager"));
 	CachedEngine cached(options);
 	std::vector<CompiledModule> modules;
 	for (const auto& value : values) {
