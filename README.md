@@ -175,6 +175,7 @@ The [`docs/`](docs) directory has in-depth guides:
 | [Specialization](docs/specialization.md) | The specialization plugin: assumptions, profiles, and functions that specialize themselves speculatively |
 | [GPU](docs/gpu.md) | The GPU plugin: kernels, launches, device memory, CUDA and Metal |
 | [Cache Plugin](docs/cache-plugin.md) | Reusing compiled modules in memory and between processes |
+| [WebAssembly](docs/wasm.md) | WebAssembly modules from compiled modules |
 | [Standard Library Plugin](docs/std-plugin.md) | Wrapping C++ standard library functions |
 
 ## Project Layout
