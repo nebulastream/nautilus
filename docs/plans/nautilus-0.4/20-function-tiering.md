@@ -270,7 +270,10 @@ function table too: a function is counted and promoted once for all of them,
 and the status of each module is read from the state that owns the
 promotion. A module whose tier-1 payload comes from an artifact has no tier
 0 and no table. Function slices and variants are not stored: they are cheap
-relative to a module and depend on a profile.
+relative to a module and depend on a profile. The native payload of a module
+(L2) is written by the module's own promotion, so under `hot` by `promote()`
+and for a module with one exported function; a service that wants every
+module's tier-1 code in the cache runs `eager`.
 
 ## 7. Status, statistics, `explain()`
 

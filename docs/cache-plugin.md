@@ -51,8 +51,11 @@ takes a few microseconds, whatever the size of the module. Threads that compile 
 once; the others wait, at most `engine.cache.waitMs`. The key vouches for the code, not for the addresses in it, so this
 holds for modules that [can be stored](#which-modules-are-stored) only. The others are traced each time.
 
-**L2** needs no key. It holds the native code of the `mlir` backend. With tiered compilation the promotion fills it, and
-a later compile of an equal module starts at tier 1 without a tier-0 compile. Modules that differ only in addresses
+**L2** needs no key. It holds the native code of the `mlir` backend. With tiered compilation the promotion of the module fills it, and
+a later compile of an equal module starts at tier 1 without a tier-0 compile. The promotion of a module is that of the
+policy `eager`, of `promote()`, and with the default policy `hot` that of a module with one function, when it is hot;
+the code of single functions of a larger module is not stored
+([engine.md](engine.md#policy)). Modules that differ only in addresses
 (a captured object, an operator state on the heap, the native functions they call) are equal for L2: the stored code
 imports every address, and each module is linked with its own. Two functions are told apart where the code depends on
 more than the address: the `inlining` plugin inlines a function, so the hash of its bitcode is part of the key.
