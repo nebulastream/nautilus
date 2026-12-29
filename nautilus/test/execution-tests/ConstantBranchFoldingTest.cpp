@@ -438,10 +438,19 @@ TEST_CASE("Constant branch edge cases are traced as expected") {
 		CHECK(branches(helperCalledWithDifferentConstants, true) == 0);
 		CHECK(traceShape(helperCalledWithDifferentConstants, true).blocks == 1);
 	}
+#ifdef ENABLE_SHORT_CIRCUIT_BOOL
+	SECTION("a short-circuit operator branches on each operand, and the constant ones are folded") {
+		// What is left are the three comparisons with the argument that are reached: `off && x > 3` never
+		// evaluates its right-hand side.
+		CHECK(branches(logicalOperatorsOnConstants, false) == 11);
+		CHECK(branches(logicalOperatorsOnConstants, true) == 3);
+	}
+#else
 	SECTION("a logical operator is a constant only if both operands are") {
 		CHECK(branches(logicalOperatorsOnConstants, false) == 6);
 		CHECK(branches(logicalOperatorsOnConstants, true) == 4);
 	}
+#endif
 	SECTION("a select is a constant if its condition and the selected value are") {
 		CHECK(branches(selectedConstants, true) == 1);
 	}
