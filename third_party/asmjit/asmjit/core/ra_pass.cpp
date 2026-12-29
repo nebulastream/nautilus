@@ -654,6 +654,9 @@ Error BaseRAPass::build_cfg_loops() noexcept {
   axl::ArenaVector<int32_t> depth_delta;
   size_t num_blocks = block_count();
 
+  RABlock* previous_header = nullptr;
+  size_t previous_end = 0;
+
   for (size_t i = 0; i < num_blocks; i++) {
     RABlock* header = _blocks[i];
     if (!header->is_reachable()) {
@@ -679,6 +682,13 @@ Error BaseRAPass::build_cfg_loops() noexcept {
     }
 
     if (end) {
+      header->set_loop_end(uint32_t(end));
+      if (previous_end > i) {
+        previous_header->make_outer_loop_header();
+      }
+      previous_header = header;
+      previous_end = end;
+
       if (depth_delta.is_empty()) {
         ASMJIT_PROPAGATE(depth_delta.resize_fit(arena(), num_blocks + 1));
       }

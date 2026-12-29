@@ -146,11 +146,30 @@ public:
 
   [[nodiscard]]
   ASMJIT_INLINE_NODEBUG Error spill_regs_before_entry(RABlock* block) {
+    // [Nautilus] (only on the way in: a jump back finds the entry assignment of the loop)
+    if (block->is_loop_header() && !block->has_entry_assignment()) {
+      ASMJIT_PROPAGATE(spill_regs_before_loop(block));
+    }
     return spill_scratch_gp_regs_before_entry(block->entry_scratch_gp_regs());
   }
 
   [[nodiscard]]
   Error spill_scratch_gp_regs_before_entry(uint32_t scratch_regs);
+
+  //! [Nautilus] Decides what is in registers at the start of a loop, see the definition.
+  [[nodiscard]]
+  Error spill_regs_before_loop(RABlock* header);
+
+  //! [Nautilus] The assigned registers whose values an instruction of the loop that starts at `header` reads.
+  [[nodiscard]]
+  RARegMask regs_read_in_loop(const RABlock* header) const noexcept;
+
+  //! [Nautilus] Whether the value of a register is needed at the start of `block`. (Registers that live in a single block
+  //! have no liveness bits.)
+  [[nodiscard]]
+  ASMJIT_INLINE bool is_live_on_entry(const RABlock* block, RAWorkId work_id) const noexcept {
+    return uint32_t(work_id) < _pass._multi_work_reg_count && axl::BitOps::bit_at(block->live_in(), work_id);
+  }
 
   //! \}
 
@@ -162,6 +181,10 @@ public:
 
   [[nodiscard]]
   Error spill_after_allocation(InstNode* node);
+
+  //! [Nautilus] Whether `block`, which has an entry assignment, expects a register to hold `work_id`.
+  [[nodiscard]]
+  bool is_assigned_on_entry(const RABlock* block, RegGroup group, RAWorkId work_id) const noexcept;
 
   [[nodiscard]]
   Error alloc_branch(InstNode* node, RABlock* target, RABlock* cont);

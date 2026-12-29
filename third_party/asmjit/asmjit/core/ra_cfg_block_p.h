@@ -45,6 +45,8 @@ enum class RABlockFlags : uint32_t {
   //! This bit zero between various phases of register allocation, however, some parts can
   //! use it to mark that a block is in a work queue, so it's not added there multiple times.
   kIsEnqueued = 0x00000020u,
+  //! [Nautilus] Block is the first one of a loop that contains other loops (set by `build_cfg_loops()`).
+  kIsOuterLoopHeader = 0x00000040u,
 
   //! Block has a terminator (jump, conditional jump, ret).
   kHasTerminator = 0x00000100u,
@@ -134,6 +136,9 @@ public:
 
   //! Register assignment on entry.
   PhysToWorkMap* _entry_phys_to_work_map = nullptr;
+
+  //! [Nautilus] See `loop_end()`.
+  uint32_t _loop_end = 0;
 
   //! Register allocator pass.
   BaseRAPass* _ra = nullptr;
@@ -274,6 +279,20 @@ public:
   ASMJIT_INLINE_NODEBUG uint32_t weight() const noexcept { return _weight; }
 
   ASMJIT_INLINE_NODEBUG void set_weight(uint32_t weight) noexcept { _weight = weight; }
+
+  [[nodiscard]]
+  ASMJIT_INLINE_NODEBUG bool is_loop_header() const noexcept { return _loop_end != 0; }
+
+  [[nodiscard]]
+  ASMJIT_INLINE_NODEBUG bool is_outer_loop_header() const noexcept { return has_flag(RABlockFlags::kIsOuterLoopHeader); }
+
+  ASMJIT_INLINE_NODEBUG void make_outer_loop_header() noexcept { _flags |= RABlockFlags::kIsOuterLoopHeader; }
+
+  //! [Nautilus] The id of the first block after the loop that starts here, zero if none does.
+  [[nodiscard]]
+  ASMJIT_INLINE_NODEBUG uint32_t loop_end() const noexcept { return _loop_end; }
+
+  ASMJIT_INLINE_NODEBUG void set_loop_end(uint32_t block_id) noexcept { _loop_end = block_id; }
 
   //! \}
 
