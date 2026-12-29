@@ -2,7 +2,6 @@
 #include "nautilus/tracing/exceptions/TagCreationException.hpp"
 #include "nautilus/tracing/tag/TagRecorder.hpp"
 #include <catch2/catch_all.hpp>
-#include <set>
 #include <utility>
 #include <vector>
 
@@ -44,12 +43,23 @@ __attribute__((noinline)) const Tag* nested(TagRecorder& recorder, size_t depth)
 	return tag;
 }
 
+/// Whether no two of @p tags have the same stack.
+bool areDifferent(const std::vector<const Tag*>& tags) {
+	for (size_t i = 0; i < tags.size(); ++i) {
+		for (size_t k = 0; k < i; ++k) {
+			if (tags[i]->isSameStack(*tags[k])) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
 } // namespace
 
-TEST_CASE("A stack has one tag, whatever order the operations come in", "[TagRecorder]") {
+TEST_CASE("The tags of a stack are the same, whatever order the operations come in", "[TagRecorder]") {
 	common::Arena arena;
 	withRecorder(arena, [](TagRecorder& recorder) {
-		// more than the first tables of the recorder have room for
 		const auto all = sites(std::make_index_sequence<200> {});
 		std::vector<const Tag*> first(all.size());
 		// one call in the source for every pass, since its address is part of the stack
@@ -61,10 +71,10 @@ TEST_CASE("A stack has one tag, whatever order the operations come in", "[TagRec
 				if (pass == 0) {
 					first[k] = tag;
 				}
-				REQUIRE(tag == first[k]);
+				REQUIRE(tag->isSameStack(*first[k]));
 			}
 		}
-		REQUIRE(std::set<const Tag*>(first.begin(), first.end()).size() == all.size());
+		REQUIRE(areDifferent(first));
 	});
 }
 
@@ -78,16 +88,16 @@ TEST_CASE("Stacks that differ only in their depth or in an outer frame have diff
 				if (pass == 0) {
 					tags.push_back(tag);
 				}
-				REQUIRE(tag == tags[depth]);
+				REQUIRE(tag->isSameStack(*tags[depth]));
 				REQUIRE(tag->addresses().size() == tags[0]->addresses().size() + depth);
 			}
 		}
-		REQUIRE(std::set<const Tag*>(tags.begin(), tags.end()).size() == tags.size());
+		REQUIRE(areDifferent(tags));
 
 		const Tag* one = site<0>(recorder);
 		noTailCall();
 		const Tag* other = site<0>(recorder);
-		REQUIRE(one != other);
+		REQUIRE_FALSE(one->isSameStack(*other));
 		REQUIRE(one->addresses().front() == other->addresses().front());
 	});
 }
@@ -100,7 +110,7 @@ TEST_CASE("The addresses of a tag stay when the recorder is gone", "[TagRecorder
 		tag = nested(recorder, 3);
 		addresses.assign(tag->addresses().begin(), tag->addresses().end());
 		for (const auto s : sites(std::make_index_sequence<50> {})) {
-			REQUIRE(s(recorder) != tag);
+			REQUIRE_FALSE(s(recorder)->isSameStack(*tag));
 		}
 	});
 	REQUIRE(addresses.size() > 3);
@@ -110,7 +120,7 @@ TEST_CASE("The addresses of a tag stay when the recorder is gone", "[TagRecorder
 TEST_CASE("Recorders that share an arena do not share tags", "[TagRecorder]") {
 	common::Arena arena;
 	withRecorder(arena, [&](TagRecorder& outer) __attribute__((noinline)) {
-		TagRecorder inner(arena);
+		TagRecorder inner(arena, 1);
 		inner.setRoot(__builtin_frame_address(0), __builtin_return_address(0));
 		std::vector<const Tag*> tags;
 		for (size_t pass = 0; pass < 2; ++pass) {
@@ -121,11 +131,11 @@ TEST_CASE("Recorders that share an arena do not share tags", "[TagRecorder]") {
 					if (pass == 0) {
 						tags.push_back(tag);
 					}
-					REQUIRE(tag == tags[next++]);
+					REQUIRE(tag->isSameStack(*tags[next++]));
 				}
 			}
 		}
-		REQUIRE(std::set<const Tag*>(tags.begin(), tags.end()).size() == tags.size());
+		REQUIRE(areDifferent(tags));
 		// the root of the inner recorder is one frame further in
 		REQUIRE(tags[0]->addresses().size() == tags[1]->addresses().size() + 1);
 	});
@@ -138,7 +148,7 @@ TEST_CASE("A stack that is too deep is an error, and the recorder goes on after 
 		for (size_t pass = 0; pass < 2; ++pass) {
 			const Tag* tag = nested(recorder, 5);
 			REQUIRE_THROWS_AS(nested(recorder, TagRecorder::MAX_TAG_SIZE + 1), TagCreationException);
-			REQUIRE((before == nullptr || tag == before));
+			REQUIRE((before == nullptr || tag->isSameStack(*before)));
 			before = tag;
 		}
 	});

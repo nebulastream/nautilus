@@ -145,6 +145,8 @@ private:
 	/// The same, and compares @p operands (a function that returns their hash) with the recorded ones after a merge.
 	template <typename Operands>
 	__attribute__((always_inline)) inline TypedValueRef& follow(Operands&& operands);
+	/// Takes @p operation, which is the next one of the recording, after a merge; NONE ends the pass.
+	TypedValueRef& followTo(uint32_t operation);
 	/// Fails (NAUT-T006) if @p operation was recorded with other operands than those with the hash @p operands: the
 	/// merge would drop the ones of this path.
 	void checkOperands(uint32_t operation, uint32_t operands);
@@ -357,6 +359,8 @@ private:
 	bool paused_ = false;
 	/// The arena of the tags; set on the session's tracer and read through `session_`.
 	common::Arena* arena_ = nullptr;
+	/// The id of the last tag recorder (on the session's tracer).
+	uint32_t lastRecorder_ = 0;
 	TypedValueRef dummyRef_ = {0, Type::v};
 	/// What a traced operation hands back; the `val<T>` copies it before the next call.
 	TypedValueRef result_ = {0, Type::v};

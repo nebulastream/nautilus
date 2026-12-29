@@ -53,6 +53,9 @@ TEST_CASE("a rollback removes exactly the tag-map entries of the rolled-back spa
 	nir::Module module;
 	FlatTrace trace(module);
 	std::vector<Tag> tags(400);
+	for (size_t i = 0; i < tags.size(); ++i) {
+		tags[i].hash = i; // each of a stack of its own
+	}
 	auto record = [&](size_t tag) {
 		const auto first = trace.append(nir::Inst {static_cast<uint16_t>(nir::Op::Var), 0, 0, 0, 0, 0});
 		const Snapshot snapshot {&tags[tag], 0};

@@ -203,7 +203,7 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 	trace.addJump(entry, &key);
 	trace.setCurrentBlock(entry);
 
-	auto& recorder = session_->regionState().tagRecorders.emplace_back(*session_->arena_);
+	auto& recorder = session_->regionState().tagRecorders.emplace_back(*session_->arena_, ++session_->lastRecorder_);
 	auto& child = acquireChildScope();
 	child.initRegionScope(*this, entry, exit, recorder, attributes);
 
@@ -286,7 +286,7 @@ void NirTracer::initConstructScope(NirTracer& parent, uint32_t entry, uint32_t e
 }
 
 void NirTracer::runConstructScope(std::function<void()>& scopeBody, uint32_t entry, uint32_t exit, ScopeKind kind) {
-	auto& recorder = session_->regionState().tagRecorders.emplace_back(*session_->arena_);
+	auto& recorder = session_->regionState().tagRecorders.emplace_back(*session_->arena_, ++session_->lastRecorder_);
 	auto& child = acquireChildScope();
 	child.initConstructScope(*this, entry, exit, recorder, kind);
 	setActiveTracer(&child);

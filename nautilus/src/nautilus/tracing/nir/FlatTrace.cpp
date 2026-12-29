@@ -249,10 +249,13 @@ uint32_t FlatTrace::recordAhead() {
 	}
 }
 
-bool FlatTrace::atOperation() {
+uint32_t FlatTrace::operationAhead() {
 	const auto id = recordAhead();
-	return id != nir::NONE && recs[id].op != static_cast<uint16_t>(nir::Op::CondBr) &&
-	       recs[id].op != static_cast<uint16_t>(nir::Op::Ret);
+	if (id == nir::NONE || recs[id].op == static_cast<uint16_t>(nir::Op::CondBr) ||
+	    recs[id].op == static_cast<uint16_t>(nir::Op::Ret)) {
+		return nir::NONE;
+	}
+	return id;
 }
 
 bool FlatTrace::atBranch() {

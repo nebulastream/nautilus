@@ -78,10 +78,8 @@ private:
 		uint32_t epoch; // a slot is in use if this is the map's current epoch
 	};
 	static size_t hashOf(const Snapshot& key) {
-		// the address of a tag is a multiple of 16, the static hash is already mixed
-		const uint64_t h = (reinterpret_cast<uintptr_t>(key.getTag()) >> 4) * 0x9E3779B97F4A7C15ull ^
-		                   key.getStaticValueHash() * 0xC2B2AE3D27D4EB4Full;
-		return static_cast<size_t>(h ^ (h >> 29));
+		const uint64_t h = key.getHash(); // mixed, best in its upper half
+		return static_cast<size_t>(h ^ (h >> 32));
 	}
 	void setSlow(const Snapshot& key, uint32_t op);
 	void grow();
@@ -220,7 +218,11 @@ public:
 	}
 	/// Whether the cursor is at an operation that `consumeOperation` can step over: not at the branch or return that
 	/// ends the block. Passes through jumps.
-	[[nodiscard]] bool atOperation();
+	[[nodiscard]] bool atOperation() {
+		return operationAhead() != nir::NONE;
+	}
+	/// The first record of that operation, `NONE` if the cursor is not at one.
+	[[nodiscard]] uint32_t operationAhead();
 	/// Whether the cursor is at the `condbr` of a branch that native control flow made (not at the one of a `&&` or
 	/// `||`, which no pass decides). Passes through jumps.
 	[[nodiscard]] bool atBranch();
