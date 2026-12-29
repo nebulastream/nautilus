@@ -1,0 +1,6 @@
+[517/823] operator/aggregation/ColumnNames:2.................................................................. FAILED in 506.0 ms
+e.what: 'Invalid trace (engine.verifyMerges) in function 'execute' (registered at /data-ssd/lukas/nes-verify-merges/nes-runtime/src/Pipelines/CompiledExecutablePipelineStage.cpp:100:12): two paths with the same snapshot merged, but they continue differently (the recorded path traces OR, the merged path CAST, 5 operations after the merge). Plain C++ state that is not part of the trace (a bool, an int, a std::function, ...) differs between the paths.' in Query 1020.(9999)
+822 queries passed, 1 failed
+  FAIL  operator/aggregation/ColumnNames:2: the query failed with an unexpected error: Could not query compile pipeline: Pipeline(ID(3224), Provider(None))
+e.what: 'Invalid trace (engine.verifyMerges) in function 'execute' (registered at /data-ssd/lukas/nes-verify-merges/nes-runtime/src/Pipelines/CompiledExecutablePipelineStage.cpp:100:12): two paths with the same snapshot merged, but they continue differently (the recorded path traces OR, the merged path CAST, 5 operations after the merge). Plain C++ state that is not part of the trace (a bool, an int, a std::function, ...) differs between the paths.' in Query 1020.(9999)
+Total execution time: 835232 ms (835.232 seconds)

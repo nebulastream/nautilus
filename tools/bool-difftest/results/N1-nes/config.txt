@@ -1,0 +1,1 @@
+NES 5fd65b2dec (ls/nautilus-verify-merges = origin/main ed4b074c38 + Nautilus pin d235bd1317), preset nes-debug-libstdcxx-none, systest -e large, COMPILER; run S1 base (no env), S2 NAUTILUS_VERIFY_MERGES=1
