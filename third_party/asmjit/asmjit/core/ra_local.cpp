@@ -402,6 +402,124 @@ Error RALocalAllocator::spill_scratch_gp_regs_before_entry(RegMask scratch_regs)
   return Error::kOk;
 }
 
+RARegMask RALocalAllocator::regs_read_in_loop(const RABlock* header) const noexcept {
+  RARegMask read_regs {};
+  for (uint32_t i = uint32_t(header->block_id()); i < header->loop_end(); i++) {
+    const RABlock* block = _pass._blocks[i];
+    if (!block->is_reachable()) {
+      continue;
+    }
+
+    const BaseNode* stop = block->last()->next();
+    for (BaseNode* node = block->first(); node != stop; node = node->next()) {
+      if (!node->is_inst() || !node->has_pass_data()) {
+        continue;
+      }
+
+      const RAInst* ra_inst = node->pass_data<RAInst>();
+      for (uint32_t j = 0; j < ra_inst->tied_count(); j++) {
+        const RATiedReg* tied_reg = ra_inst->tied_at(j);
+        if (!tied_reg->is_read()) {
+          continue;
+        }
+
+        RegGroup group = tied_reg->work_reg()->group();
+        uint32_t phys_id = _cur_assignment.work_to_phys_id(group, tied_reg->work_reg()->work_id());
+        if (phys_id != RAAssignment::kPhysNone) {
+          read_regs[group] |= axl::bit_mask<RegMask>(phys_id);
+        }
+      }
+    }
+  }
+  return read_regs;
+}
+
+// [Nautilus] The registers on entry of a loop are those at the start of every iteration, so whatever the loop evicts or
+// moves elsewhere has to be restored by each jump back. The values without a home register are the ones that cause it:
+//
+//   - A loop that contains other loops starts without them. The inner loops need the registers anyway.
+//   - An innermost loop starts without those that it does not use.
+//   - An innermost loop starts with every other value in its home register, which a value without one may occupy.
+//   - An innermost loop starts with a few free registers for what it computes.
+Error RALocalAllocator::spill_regs_before_loop(RABlock* header) {
+  constexpr uint32_t kFreeRegsInLoop = 2;
+
+  // Most loops start without such a value, and then nobody has to know what they read.
+  RARegMask read_regs {};
+  bool has_read_regs = false;
+
+  for (RegGroup group : axl::enumerate(RegGroup::kMaxVirt)) {
+    RegMask homeless = 0;
+    uint32_t free_count = axl::popcnt(_available_regs[group] & ~_cur_assignment.assigned(group));
+
+    axl::BitWordIterator<RegMask> assigned_it(_cur_assignment.assigned(group));
+    while (assigned_it.has_next()) {
+      uint32_t phys_id = assigned_it.next();
+      RAWorkId work_id = _cur_assignment.phys_to_work_id(group, phys_id);
+      RAWorkReg* work_reg = work_reg_by_id(work_id);
+
+      if (!is_live_on_entry(header, work_id)) {
+        free_count++;
+      }
+      else if (!work_reg->has_home_reg_id()) {
+        if (!header->is_outer_loop_header() && !has_read_regs) {
+          read_regs = regs_read_in_loop(header);
+          has_read_regs = true;
+        }
+
+        if (axl::bit_test(read_regs[group], phys_id)) {
+          homeless |= axl::bit_mask<RegMask>(phys_id);
+        }
+        else {
+          ASMJIT_PROPAGATE(on_spill_reg(group, work_reg, work_id, phys_id));
+          free_count++;
+        }
+      }
+    }
+
+    // A move can empty the home register of another value. Every move puts one value into its home for good, so this ends.
+    bool moved;
+    do {
+      moved = false;
+      axl::BitWordIterator<RegMask> it(_cur_assignment.assigned(group) & ~homeless);
+      while (it.has_next()) {
+        uint32_t phys_id = it.next();
+        RAWorkId work_id = _cur_assignment.phys_to_work_id(group, phys_id);
+        RAWorkReg* work_reg = work_reg_by_id(work_id);
+        if (!is_live_on_entry(header, work_id) || !work_reg->has_home_reg_id() || work_reg->home_reg_id() == phys_id) {
+          continue;
+        }
+
+        uint32_t home_id = work_reg->home_reg_id();
+        if (axl::bit_test(homeless, home_id)) {
+          RAWorkId homeless_id = _cur_assignment.phys_to_work_id(group, home_id);
+          ASMJIT_PROPAGATE(on_spill_reg(group, work_reg_by_id(homeless_id), homeless_id, home_id));
+          homeless ^= axl::bit_mask<RegMask>(home_id);
+          free_count++;
+        }
+        else if (_cur_assignment.is_phys_assigned(group, home_id)) {
+          continue;
+        }
+
+        ASMJIT_PROPAGATE(on_move_reg(group, work_reg, work_id, home_id, phys_id));
+        // (no instruction uses it here, so nothing else records that the function writes this register)
+        _clobbered_regs[group] |= axl::bit_mask<RegMask>(home_id);
+        moved = true;
+      }
+    } while (moved);
+
+    while (homeless && free_count < kFreeRegsInLoop) {
+      RAWorkId spill_work_id;
+      uint32_t phys_id = decide_on_spill_for(group, nullptr, homeless, &spill_work_id);
+      ASMJIT_PROPAGATE(on_spill_reg(group, work_reg_by_id(spill_work_id), spill_work_id, phys_id));
+      homeless ^= axl::bit_mask<RegMask>(phys_id);
+      free_count++;
+    }
+  }
+
+  return Error::kOk;
+}
+
 // RALocalAllocator - Allocation
 // =============================
 
@@ -669,8 +787,22 @@ Error RALocalAllocator::alloc_instruction(InstNode* node) {
 
         if (!tied_reg->has_use_id()) {
           // DECIDE where to assign the USE register.
+          //
+          // [Nautilus] One without a home register takes a free register, or the one that is cheapest to spill if there
+          // is none. Upstream chose from all of them, that is mostly the lowest one, which evicted a value that the next
+          // instructions need although other registers were free.
           RegMask allocable_regs = tied_reg->use_reg_mask() & ~(will_free | will_use);
-          uint32_t use_id = decide_on_assignment(group, work_reg, assigned_id, allocable_regs);
+          uint32_t use_id;
+          if (work_reg->has_home_reg_id() && axl::bit_test(allocable_regs, work_reg->home_reg_id())) {
+            use_id = work_reg->home_reg_id();
+          }
+          else if (allocable_regs & ~live_regs) {
+            use_id = decide_on_assignment(group, work_reg, assigned_id, allocable_regs & ~live_regs);
+          }
+          else {
+            RAWorkId spill_work_id;
+            use_id = decide_on_spill_for(group, work_reg, allocable_regs, &spill_work_id);
+          }
 
           RegMask use_mask = axl::bit_mask<RegMask>(use_id);
           will_use |= use_mask;
@@ -1081,32 +1213,55 @@ Error RALocalAllocator::alloc_instruction(InstNode* node) {
   return Error::kOk;
 }
 
+// [Nautilus] Upstream spilled every register without a home after its last use in the block, although nothing else needed
+// its place: a loop variable was stored and loaded in every iteration. Now only one that a following block, mostly the
+// start of the loop, expects in memory: the jump there has to store it anyway, and would need a block of its own for that.
 Error RALocalAllocator::spill_after_allocation(InstNode* node) {
-  // This is experimental feature that would spill registers that don't have home-id and are last in this basic block.
-  // This prevents saving these regs in other basic blocks and then restoring them (mostly relevant for loops).
   RAInst* ra_inst = node->pass_data<RAInst>();
   uint32_t count = ra_inst->tied_count();
 
   for (uint32_t i = 0; i < count; i++) {
     RATiedReg* tied_reg = ra_inst->tied_at(i);
 
-    if (tied_reg->is_last()) {
-      RAWorkReg* work_reg = tied_reg->work_reg();
+    if (!tied_reg->is_last()) {
+      continue;
+    }
 
-      if (!work_reg->has_home_reg_id()) {
-        RAWorkId work_id = work_reg->work_id();
-        RegGroup group = work_reg->group();
-        uint32_t assigned_id = _cur_assignment.work_to_phys_id(group, work_id);
+    RAWorkReg* work_reg = tied_reg->work_reg();
+    if (work_reg->has_home_reg_id()) {
+      continue;
+    }
 
-        if (assigned_id != RAAssignment::kPhysNone) {
-          _cc.set_cursor(node);
-          ASMJIT_PROPAGATE(on_spill_reg(group, work_reg, work_id, assigned_id));
-        }
+    RAWorkId work_id = work_reg->work_id();
+    RegGroup group = work_reg->group();
+    uint32_t assigned_id = _cur_assignment.work_to_phys_id(group, work_id);
+    if (assigned_id == RAAssignment::kPhysNone || !_cur_assignment.is_phys_dirty(group, assigned_id)) {
+      continue;
+    }
+
+    for (const RABlock* successor : _block->successors()) {
+      if (successor->has_entry_assignment() && is_live_on_entry(successor, work_id) && !is_assigned_on_entry(successor, group, work_id)) {
+        _cc.set_cursor(node);
+        ASMJIT_PROPAGATE(on_spill_reg(group, work_reg, work_id, assigned_id));
+        break;
       }
     }
   }
 
   return Error::kOk;
+}
+
+bool RALocalAllocator::is_assigned_on_entry(const RABlock* block, RegGroup group, RAWorkId work_id) const noexcept {
+  const PhysToWorkMap* entry = block->entry_phys_to_work_map();
+  uint32_t phys_base_index = _cur_assignment._layout.phys_index.get(group);
+
+  axl::BitWordIterator<RegMask> it(entry->assigned[group]);
+  while (it.has_next()) {
+    if (entry->work_ids[phys_base_index + it.next()] == work_id) {
+      return true;
+    }
+  }
+  return false;
 }
 
 Error RALocalAllocator::alloc_branch(InstNode* node, RABlock* target, RABlock* cont) {
