@@ -19,6 +19,7 @@
 #include "nautilus/persist/ImageLoading.hpp"
 #include "nautilus/persist/Persistence.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 
 namespace nautilus::cache::detail {
@@ -286,7 +287,7 @@ public:
 		}
 		compiler::shareCode(owner, state_, nullptr);
 		state_ = nullptr;
-		cache_->addEntry(memoryKey_, owner, memoryBytes_);
+		cache_->addEntry(memoryKey_, owner, memoryBytes_, relinkable_.load(std::memory_order_relaxed));
 		leaveFlight(flight_, memoryKey_);
 	}
 
@@ -320,6 +321,7 @@ public:
 					statistics.set("artifact.payload", int64_t {1});
 					return std::move(loaded.executable);
 				}
+				relinkable_ = false;
 			}
 			const auto result =
 			    compiler::CompilationPipeline::compilePayload(canonical_, tier1_, options, &statistics, cancellation);
@@ -356,6 +358,7 @@ public:
 		if (rejected.empty()) {
 			return;
 		}
+		relinkable_ = false;
 		noteRejected(rejected);
 		if (!image_.empty() || shaped_) {
 			return;
@@ -635,6 +638,7 @@ private:
 		if (const auto kept = cache_->findCode(structuralName_)) {
 			status = *kept->image == anonymousImage_ ? "hit" : "incompatible";
 			code = kept->code;
+			relinkable_ = status == "hit";
 		} else if (!processLocal_) {
 			std::optional<nir::Artifact> artifact;
 			status = readArtifact(structuralName_, artifact, acrossBuilds_);
@@ -646,7 +650,7 @@ private:
 			if (status == "hit") {
 				artifact->image.clear();
 				code = std::make_shared<const nir::Artifact>(std::move(*artifact));
-				cache_->keepCode(structuralName_, anonymousImage_, code);
+				relinkable_ = cache_->keepCode(structuralName_, anonymousImage_, code);
 			}
 		}
 		{
@@ -676,7 +680,8 @@ private:
 			store(structuralName_, artifact);
 		}
 		artifact.image.clear();
-		cache_->keepCode(structuralName_, anonymousImage_, std::make_shared<const nir::Artifact>(std::move(artifact)));
+		relinkable_ = cache_->keepCode(structuralName_, anonymousImage_,
+		                               std::make_shared<const nir::Artifact>(std::move(artifact)));
 	}
 
 	nir::Artifact artifactFor(const Bytes& image, const std::optional<nir::NativePayload>& payload,
@@ -736,6 +741,9 @@ private:
 	/// The shape names a function by its address in this process: its code is kept in memory and never in the
 	/// directory.
 	bool processLocal_ = false;
+	/// The code of the module is linked from what the engine keeps for its shape, or is what it keeps now: L0 does not
+	/// have to keep the module alive to spare a compile. A promotion sets it while the compile that started it runs.
+	std::atomic<bool> relinkable_ {false};
 	nir::Hash128 structure_;
 
 	/// The promotion works while the compile that started it still runs: guards what `describe` reports.
@@ -761,6 +769,7 @@ Cache::Cache(const engine::Options& options) {
 	const auto memoryEntries = number("engine.cache.memoryEntries"), memoryBytes = number("engine.cache.memoryBytes");
 	inMemory_ = memoryEntries != 0;
 	entries_.emplace(memoryEntries, memoryBytes);
+	seen_.emplace(memoryEntries, memoryBytes);
 	known_.emplace(memoryEntries, memoryBytes);
 	if (inMemory_ && options.getOptionOrDefault("engine.cache.relink", false)) {
 		codes_.emplace(memoryEntries, memoryBytes);
@@ -846,10 +855,10 @@ std::optional<Cache::KeptCode> Cache::findCode(const std::string& name) {
 	return kept;
 }
 
-void Cache::keepCode(const std::string& name, const std::vector<uint8_t>& image,
+bool Cache::keepCode(const std::string& name, const std::vector<uint8_t>& image,
                      std::shared_ptr<const nir::Artifact> code) {
 	if (!codes_) {
-		return;
+		return false;
 	}
 	uint64_t bytes = 1024 + image.size();
 	for (const auto& payload : code->payloads) {
@@ -862,6 +871,7 @@ void Cache::keepCode(const std::string& name, const std::vector<uint8_t>& image,
 	const std::lock_guard<std::mutex> lock(mutex_);
 	// there is one already if two threads generated it, because one waited too long for the other
 	counters_.memoryEvictions += codes_->add(name, std::move(kept), bytes, dropped);
+	return codes_->find(name) != nullptr; // not if it is larger than the bound
 }
 
 bool Cache::waitForStores(std::chrono::milliseconds timeout) const {
@@ -887,10 +897,12 @@ void Cache::count(uint64_t Counters::* counter) {
 void Cache::clearMemory() {
 	// freed outside the lock: the last reference to a module frees its code
 	std::list<LruMap<State>::Entry> dropped;
+	std::list<LruMap<SeenModule>::Entry> droppedSeen;
 	std::list<LruMap<KnownModule>::Entry> droppedKnown;
 	std::list<LruMap<KeptCode>::Entry> droppedCodes;
 	const std::lock_guard<std::mutex> lock(mutex_);
 	entries_->clear(dropped);
+	seen_->clear(droppedSeen);
 	known_->clear(droppedKnown);
 	if (codes_) {
 		codes_->clear(droppedCodes);
@@ -948,15 +960,36 @@ void Cache::addKnown(const std::string& semanticName, KnownModule known, uint64_
 }
 
 Cache::State Cache::findEntry(const std::string& key) {
+	// freed outside the lock: the last reference to a module frees its code
+	std::list<LruMap<State>::Entry> dropped;
+	std::list<LruMap<SeenModule>::Entry> droppedSeen;
 	const std::lock_guard<std::mutex> lock(mutex_);
-	const auto* state = entries_->find(key);
-	return state == nullptr ? nullptr : *state;
+	if (const auto* kept = entries_->find(key)) {
+		return *kept;
+	}
+	const auto* seen = seen_->find(key);
+	auto state = seen == nullptr ? nullptr : seen->state.lock();
+	if (state != nullptr) {
+		// asked for a second time, while a module still runs it
+		counters_.memoryEvictions += entries_->add(key, state, seen->bytes, dropped);
+		seen_->remove(key, droppedSeen);
+	}
+	return state;
 }
 
-void Cache::addEntry(const std::string& key, State state, uint64_t bytes) {
+void Cache::addEntry(const std::string& key, State state, uint64_t bytes, bool relinkable) {
+	// What a module counts that is not kept alive: its key, and the memory of the state that the reference holds.
+	constexpr uint64_t SEEN_BYTES = 512;
 	std::list<LruMap<State>::Entry> dropped;
+	std::list<LruMap<SeenModule>::Entry> droppedSeen;
 	const std::lock_guard<std::mutex> lock(mutex_);
-	// there is one already if two threads compiled it, because one waited too long for the other
+	if (relinkable && entries_->find(key) == nullptr && seen_->find(key) == nullptr) {
+		seen_->add(key, {state, bytes}, SEEN_BYTES, droppedSeen);
+		return;
+	}
+	// It was seen before if it was asked for and nothing ran it any more. There is an entry already if two threads
+	// compiled it, because one waited too long for the other.
+	seen_->remove(key, droppedSeen);
 	counters_.memoryEvictions += entries_->add(key, std::move(state), bytes, dropped);
 }
 

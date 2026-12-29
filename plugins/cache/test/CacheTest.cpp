@@ -15,17 +15,21 @@
 #include "nautilus/val.hpp"
 #include "nautilus/val_memcpy.hpp"
 #include "nautilus/val_std.hpp"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <fcntl.h>
 #include <fstream>
 #include <limits>
+#include <optional>
+#include <set>
 #include <stdexcept>
 #include <sys/file.h>
 #include <sys/mount.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -1302,6 +1306,121 @@ TEST_CASE("Relink: modules with other binding addresses share their code", "[cac
 	CHECK(statistic(b, "cache.level") == "L2");
 	CHECK(call(a, 10) == 11);
 	CHECK(call(b, 10) == 12);
+}
+
+// To link a module again from the code of its shape takes a fraction of a millisecond, and most such modules are never
+// asked for again: each has addresses of its own. L0 would keep the code of every one of them alive.
+TEST_CASE("Relink: L0 keeps a module that can be linked again from the second request on", "[cache][relink][l0]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::array<int64_t, 6> values {1, 2, 3, 4, 5, 6};
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	SECTION("the code of a module goes with it; asked for again, the module is linked and kept") {
+		CachedEngine cached(options);
+		std::weak_ptr<compiler::Executable> generated, linked;
+		{
+			auto a = cached.compile("", reads(&values[0]));
+			generated = a.getState()->executable;
+			CHECK(call(a, 10) == 11);
+		}
+		CHECK(generated.expired());
+		{
+			auto b = cached.compile("", reads(&values[0]));
+			CHECK(statistic(b, "cache.l0") == "absent");
+			CHECK(statistic(b, "cache.level") == "L2");
+			linked = b.getState()->executable;
+		}
+		CHECK_FALSE(linked.expired());
+		auto c = cached.compile("", reads(&values[0]));
+		CHECK(statistic(c, "cache.level") == "L0");
+		CHECK(call(c, 10) == 11);
+		CHECK(cached.counters().payloadsStored == 1);
+		CHECK(cached.counters().payloadsUsed == 1);
+	}
+	SECTION("a module that runs is shared, and kept from then on") {
+		CachedEngine cached(options);
+		std::weak_ptr<compiler::Executable> code;
+		{
+			auto a = cached.compile("", reads(&values[0]));
+			auto b = cached.compile("", reads(&values[0]));
+			CHECK(statistic(b, "cache.level") == "L0");
+			CHECK(a.getState()->executable == b.getState()->executable);
+			code = b.getState()->executable;
+		}
+		CHECK_FALSE(code.expired());
+		CHECK(statistic(cached.compile("", reads(&values[0])), "cache.level") == "L0");
+		CHECK(cached.counters().payloadsUsed == 0);
+	}
+	SECTION("modules that are asked for once leave no code behind and push out none that is kept") {
+		options.setOption("engine.cache.memoryEntries", 2);
+		CachedEngine cached(options);
+		{
+			auto a = cached.compile("", reads(&values[0]));
+			auto b = cached.compile("", reads(&values[0])); // the second request: kept
+		}
+		std::vector<std::weak_ptr<compiler::Executable>> codes;
+		for (size_t i = 1; i < values.size(); ++i) {
+			auto module = cached.compile("", reads(&values[i]));
+			CHECK(statistic(module, "cache.level") == "L2");
+			CHECK(call(module, 10) == 10 + values[i]);
+			codes.push_back(module.getState()->executable);
+		}
+		CHECK(std::all_of(codes.begin(), codes.end(), [](const auto& code) { return code.expired(); }));
+		CHECK(cached.counters().memoryEvictions == 0);
+		CHECK(statistic(cached.compile("", reads(&values[0])), "cache.level") == "L0");
+	}
+	SECTION("the memory can be cleared while such a module runs") {
+		CachedEngine cached(options);
+		auto a = cached.compile("", reads(&values[0]));
+		cache::clearMemory(cached.engine.getCompiler());
+		auto b = cached.compile("", reads(&values[0]));
+		CHECK(statistic(b, "cache.level") == "miss"); // the code of the shape is gone as well
+		CHECK(call(a, 10) == 11);
+		CHECK(call(b, 10) == 11);
+	}
+	SECTION("without the option every module is kept: nothing else spares its compile") {
+		options.setOption("engine.cache.relink", false);
+		CachedEngine cached(options);
+		std::weak_ptr<compiler::Executable> code;
+		{
+			auto a = cached.compile("", reads(&values[0]));
+			code = a.getState()->executable;
+		}
+		CHECK_FALSE(code.expired());
+		CHECK(statistic(cached.compile("", reads(&values[0])), "cache.level") == "L0");
+	}
+}
+
+TEST_CASE("Relink: threads that ask for one module share the code of one link", "[cache][relink][l0][concurrency]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	int64_t value = 1, other = 2;
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	(void) cached.compile("", reads(&other)); // the code of the shape
+	constexpr int THREADS = 8;
+	std::vector<std::optional<CompiledModule>> modules(THREADS);
+	{
+		std::vector<std::jthread> threads;
+		for (int i = 0; i < THREADS; ++i) {
+			threads.emplace_back([&, i] { modules[i].emplace(cached.compile("", reads(&value))); });
+		}
+	}
+	std::set<const compiler::Executable*> codes;
+	for (auto& module : modules) {
+		CHECK(call(*module, 10) == 11);
+		codes.insert(module->getState()->executable.get());
+	}
+	// the first one links, and the others wait for it and share its code while it runs
+	CHECK(codes.size() == 1);
+	CHECK(cached.counters().payloadsUsed == 1);
+	CHECK(cached.counters().payloadsStored == 1);
+	modules.clear();
+	CHECK(statistic(cached.compile("", reads(&value)), "cache.level") == "L0");
 }
 
 TEST_CASE("Relink: modules in the registry and their importers share code", "[cache][relink][link]") {
