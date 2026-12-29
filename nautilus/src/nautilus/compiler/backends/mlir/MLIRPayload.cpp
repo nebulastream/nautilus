@@ -399,6 +399,13 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 		return {nullptr, "cancelled"};
 	}
 	const auto start = std::chrono::steady_clock::now();
+	auto phaseStart = start;
+	const auto endPhase = [&](const char* name) {
+		if (statistics != nullptr) {
+			statistics->recordTimingMs(name, phaseStart);
+		}
+		phaseStart = std::chrono::steady_clock::now();
+	};
 	auto& state = MLIRThreadState::current();
 	auto& context = state.context(options.getOptionOrDefault("mlir.enableMultithreading", false));
 	auto& machine = state.targetMachineFor(options.getOptionOrDefault<std::string>("engine.mlir.targetCpu", "host"),
@@ -410,6 +417,7 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 	}
 	auto lowered =
 	    lowerNirToMLIR(context, *module, compileContext.host, options, &intrinsics, nullptr, NirLinkage::Persistable);
+	endPhase("artifact.payloadLowering.ms");
 	if (cancelled()) {
 		return {nullptr, "cancelled"};
 	}
@@ -430,6 +438,7 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 		return {nullptr, "embeddedAddress"};
 	}
 	markAddressBarriers(*llvmModule);
+	endPhase("artifact.payloadMlir.ms");
 	if (cancelled()) {
 		return {nullptr, "cancelled"};
 	}
@@ -457,6 +466,7 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 			}
 		}
 	}
+	endPhase("artifact.payloadOptimize.ms");
 	if (cancelled()) {
 		return {nullptr, "cancelled"};
 	}
@@ -464,6 +474,7 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 	if (!object) {
 		throw RuntimeException("Could not generate the object of a payload: " + llvm::toString(object.takeError()));
 	}
+	endPhase("artifact.payloadCodegen.ms");
 
 	auto payload = std::make_shared<nir::NativePayload>();
 	const auto* begin = reinterpret_cast<const uint8_t*>((*object)->getBufferStart());

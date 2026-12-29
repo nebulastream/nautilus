@@ -100,6 +100,18 @@ llvm::Error runLLVMOptimizationLevel(llvm::Module& module, int level, llvm::Targ
 	                     });
 }
 
+/// The pipeline `llvm.passPipeline=light`: the passes of -O2 that pay off for generated code, most of them once instead
+/// of several times. What the inlining plugin splices in was optimized by clang already.
+constexpr const char* LIGHT_PIPELINE =
+    // the simplifications that the inliner needs to see the size of a function
+    "always-inline,function(sroa,early-cse<memssa>,simplifycfg,instcombine<no-verify-fixpoint>),"
+    "cgscc(inline),globaldce,"
+    // loads, redundant computations and loops
+    "function(sroa,early-cse<memssa>,instcombine<no-verify-fixpoint>,simplifycfg,loop-mssa(loop-rotate,licm),"
+    "loop(indvars,loop-idiom,loop-deletion),gvn,dse,instcombine<no-verify-fixpoint>,simplifycfg,"
+    // the target
+    "loop-vectorize,loop-unroll<O2>,instcombine<no-verify-fixpoint>,simplifycfg)";
+
 /// Runs a user-selected pass pipeline, in LLVM's textual new-pass-manager syntax
 /// (`opt -passes=...`), instead of one of the fixed -O levels. `default<O2>`
 /// names a preset, a comma-separated list such as `sroa,instcombine` runs those
@@ -307,7 +319,8 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 			if (llvmPassPipeline.empty()) {
 				return runLLVMOptimizationLevel(*llvmIRModule, getOptimizationLevel(options), targetMachinePtr);
 			}
-			return runLLVMPassPipeline(*llvmIRModule, llvmPassPipeline, targetMachinePtr);
+			return runLLVMPassPipeline(*llvmIRModule, llvmPassPipeline == "light" ? LIGHT_PIPELINE : llvmPassPipeline,
+			                           targetMachinePtr);
 		}();
 		if (const auto& hook = getLLVMBackendHooks().postOptModuleTransform; hook && !optimizedModule) {
 			hook(*llvmIRModule);

@@ -37,6 +37,9 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 - D10/D11 apply to plugins: an integer division in a handler or fallback throws `ArithmeticException` (register it
   without `AttrNoUnwind`, so it gets a capture thunk), and shift amounts are masked to the width. Ask the operation for
   the sign with `ext::isUnsignedOp`; the `plugins-no-signed-types` ctest rejects `Type::ui*`.
+- The inliner (`plugins/inlining/src/LLVMInliningUtils.cpp`) keeps one library module per process: every function that a
+  module called so far, with the marked functions it calls already inlined. A compile links the bodies that it calls
+  from there. Spliced functions are internal, so nothing of them is left in the object but their inlined copies.
 - State what a callee does with `invoke<no_throw, ...>` (`nautilus/effects.hpp`); see `docs/functions.md`.
 
 ## The SIMD plugin

@@ -129,6 +129,8 @@ When a function marked with `NAUTILUS_INLINE` is called via `invoke()`, the MLIR
 options.setOption("mlir.inline_invoke_calls", true);
 ```
 
+Functions that the marked function calls are inlined with it if they are marked too. The first module that calls a function puts it together with everything it calls; later modules of the process take the result, so the first compiles take a few milliseconds longer than the ones after them.
+
 Note: `NAUTILUS_INLINE` only works with Clang. On GCC, it is a no-op.
 
 ## Function Attributes
