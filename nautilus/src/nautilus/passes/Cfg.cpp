@@ -180,6 +180,65 @@ LoopNest::LoopNest(const Cfg& cfg) {
 	}
 }
 
+void removeUnreachableBlocks(MutableFunction& fn) {
+	const auto index = fn.blockIndex();
+	std::vector<char> reachable(fn.blocks.size(), 0);
+	std::vector<uint32_t> work {0};
+	reachable[0] = 1;
+	while (!work.empty()) {
+		const uint32_t b = work.back();
+		work.pop_back();
+		for (const auto& mi : fn.blocks[b].insts) {
+			forEachBlock(mi, [&](const uint32_t& uid) {
+				if (!reachable[index[uid]]) {
+					reachable[index[uid]] = 1;
+					work.push_back(index[uid]);
+				}
+			});
+		}
+	}
+	std::vector<MBlock> kept;
+	for (size_t b = 0; b < fn.blocks.size(); ++b) {
+		if (reachable[b]) {
+			kept.push_back(std::move(fn.blocks[b]));
+		}
+	}
+	fn.blocks = std::move(kept);
+}
+
+void mergeStraightLines(MutableFunction& fn) {
+	const auto index = fn.blockIndex();
+	std::vector<uint32_t> edges(fn.blocks.size(), 0);
+	for (const auto& block : fn.blocks) {
+		for (const auto& mi : block.insts) {
+			forEachBlock(mi, [&](const uint32_t& uid) { ++edges[index[uid]]; });
+		}
+	}
+	std::vector<char> merged(fn.blocks.size(), 0);
+	for (uint32_t b = 0; b < fn.blocks.size(); ++b) {
+		auto& block = fn.blocks[b];
+		while (!merged[b] && !block.isPad() && static_cast<nir::Op>(block.terminator().inst.op) == nir::Op::Br) {
+			const uint32_t s = index[block.terminator().inst.a];
+			auto& next = fn.blocks[s];
+			if (s == b || s == 0 || edges[s] != 1 || next.isPad() || next.argCount() != 0) {
+				break;
+			}
+			block.insts.pop_back();
+			block.insts.insert(block.insts.end(), std::make_move_iterator(next.insts.begin()),
+			                   std::make_move_iterator(next.insts.end()));
+			next.insts.clear();
+			merged[s] = 1;
+		}
+	}
+	std::vector<MBlock> kept;
+	for (uint32_t b = 0; b < fn.blocks.size(); ++b) {
+		if (!merged[b]) {
+			kept.push_back(std::move(fn.blocks[b]));
+		}
+	}
+	fn.blocks = std::move(kept);
+}
+
 void layoutBlocks(MutableFunction& fn) {
 	const Cfg cfg(fn);
 	const LoopNest nest(cfg);

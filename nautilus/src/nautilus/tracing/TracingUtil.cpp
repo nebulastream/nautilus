@@ -60,6 +60,9 @@ CountedRef recordHeldCopy(TypedValueRef ref) {
 CountedRef recordHeldConstant(Type type, const ConstantLiteral& value) {
 	return counted(activeTracer->traceConstant(type, value).ref);
 }
+CountedRef recordShortCircuit(TypedValueRef left) {
+	return counted(activeTracer->traceShortCircuit(left).ref);
+}
 } // namespace detail
 
 // --- Guarded wrappers: may be called where no tracer is active.
@@ -139,6 +142,10 @@ TypedValueRef constantOperand(Type type, uint64_t bits) {
 
 bool traceBool(TypedValueRef value, double probability) {
 	return detail::activeTracer->traceBool(value, probability);
+}
+
+TypedValueRef& traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right, double probability) {
+	return detail::activeTracer->traceShortCircuitEnd(op, marker, right, probability);
 }
 
 TypedValueRef& traceBinaryOp(Op op, Type resultType, TypedValueRef left, TypedValueRef right) {

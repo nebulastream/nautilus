@@ -145,6 +145,17 @@ public:
 	/// Trace a conditional branch. Returns the taken branch direction.
 	virtual bool traceBool(TypedValueRef value, double probability) = 0;
 
+	/// Trace the left operand @p left of a `&&` or `||` whose right operand is traced after it: a copy of it, the
+	/// marker, behind which the operations of the right operand are recorded. Without `tracing.shortCircuit`, which is
+	/// the default, the marker is @p left itself and the operator the `and` or `or` of both operands.
+	virtual TypedValueRef& traceShortCircuit(TypedValueRef left) = 0;
+	/// Trace the `&&` (@p op is `AND`) or `||` (`OR`) of the marker @p marker and the right operand @p right. If
+	/// what was recorded since the marker can fault, has an effect or is long, it is put under a branch on the left
+	/// operand, which is true with @p probability: the compiled code skips it as C++ skips the right operand. Otherwise
+	/// the result is the `and` or `or` of the two. Either way one pass records it.
+	virtual TypedValueRef& traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right,
+	                                            double probability) = 0;
+
 	/// Trace @p regionFunction as an isolated tracing region at the current call site,
 	/// described by @p attributes. See docs/region.md.
 	virtual void traceRegion(std::function<void()>& regionFunction, const RegionAttributes& attributes) = 0;

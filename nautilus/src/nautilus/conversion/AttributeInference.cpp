@@ -101,8 +101,8 @@ Local analyze(const Module& m, uint32_t f, Scratch& scratch) {
 		case Op::Div:
 		case Op::Rem: {
 			const auto type = static_cast<TypeId>(inst.type);
-			if ((inst.flags & 2) && !semantics::isFloatType(type) &&
-			    !divisorIsSafeConstant(m, insts, assigned, inst, inst.flags & 1, type)) {
+			if (nir::isChecked(inst.flags) && !semantics::isFloatType(type) &&
+			    !divisorIsSafeConstant(m, insts, assigned, inst, nir::hasUnsignedBit(inst.flags), type)) {
 				local.mayThrow = true;
 			}
 			break;

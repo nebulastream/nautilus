@@ -104,8 +104,8 @@ struct EvaluatedProgram::State {
 	nir::test::Evaluator evaluator;
 };
 
-EvaluatedProgram::EvaluatedProgram(const std::function<void()>& wrapper)
-    : state_(std::make_unique<State>(traceToSsa(wrapper))) {
+EvaluatedProgram::EvaluatedProgram(const std::function<void()>& wrapper, const engine::Options& options)
+    : state_(std::make_unique<State>(traceToSsa(wrapper, options))) {
 }
 EvaluatedProgram::~EvaluatedProgram() = default;
 
@@ -117,7 +117,11 @@ namespace {
 
 void checkTrace(const std::string& name, const ProgramOptions& options, const std::function<void()>& wrapper) {
 	common::Arena arena;
-	const auto module = traceToNir(wrapper, arena);
+	engine::Options traceOptions;
+	if (options.tweak) {
+		options.tweak(traceOptions);
+	}
+	const auto module = traceToNir(wrapper, arena, traceOptions);
 	REQUIRE(nirProblems(module) == "");
 	const auto converted = conversion::convert(module);
 	REQUIRE(nirProblems(converted) == "");
@@ -251,7 +255,7 @@ void forEachStage(const std::function<void(Stage&)>& body, const ProgramOptions&
 #ifdef ENABLE_TRACING
 	if (options.evaluator) {
 		SECTION("evaluator") {
-			Stage stage;
+			Stage stage(options.tweak);
 			body(stage);
 		}
 	}

@@ -36,6 +36,22 @@ struct ModuleExplanation {
 		bool exported = false;
 	};
 
+	/// A function of the module as a unit of tiering (docs/plans/nautilus-0.4/20-function-tiering.md): what
+	/// `CompiledModule::functionStatus()` reports for it.
+	struct Tiering {
+		std::string name;
+		std::string tier;
+		/// The promotion of the function alone, with the message of a failed one.
+		std::string promotion;
+		std::string promotionError;
+		/// Calls through handles that were counted before the function was promoted.
+		uint64_t calls = 0;
+		/// What each installed variant requires of the arguments, as text: `#0 == 1`.
+		std::vector<std::string> variants;
+		/// Calls that no variant accepted.
+		uint64_t guardFailures = 0;
+	};
+
 	/// A GPU kernel that the module launches (the GPU plugin, docs/gpu.md).
 	struct Kernel {
 		std::string name;
@@ -46,13 +62,11 @@ struct ModuleExplanation {
 		std::vector<std::pair<std::string, int64_t>> resources;
 	};
 
-	/// A part of the report whose producer is not built yet. It is reported as a value, never left out, so a reader
-	/// can tell "not available yet" from "nothing to report".
+	/// A part of the report that not every module has. It is reported as a value, never left out, so a reader can
+	/// tell "not available" from "nothing to report".
 	struct Pending {
 		bool available = false;
-		std::string status = "not available yet";
-		/// The milestone of the plan that fills it in.
-		std::string milestone;
+		std::string status = "not available";
 		/// What the producer reports, one line each.
 		std::vector<std::string> details;
 	};
@@ -73,17 +87,20 @@ struct ModuleExplanation {
 	/// are in the statistics, as far as the pipeline records them).
 	bool functionsAvailable = false;
 	std::vector<Function> functions;
+	/// The functions that are promoted one by one; empty for a module that is promoted only as a whole (a single-tier
+	/// compile, `engine.tiered.promotion=eager`).
+	std::vector<Tiering> tiering;
 	std::vector<std::string> importedModules;
 	std::vector<Kernel> kernels;
 	/// The statistics of the compile that produced the running executable; null when there is none.
 	std::shared_ptr<const compiler::CompilationStatistics> statistics;
 	/// Whether the module can be saved as a `Portable` image (07 §5): `status` is `eligible`, or `ineligible` with the
 	/// reasons in `details` (`artifact.ineligibleReason`, then one line per issue), or says that no NIR was kept.
-	Pending persistability {false, "not available yet", "M5.3", {}};
+	Pending persistability {false, "not available", {}};
 	/// Which calls were inlined and why others were not (`irPasses.inline.*` of the statistics): `status` is `not run`
 	/// when the inlining pass did not run in the compile of the running code, else `ran`; `details` are its decisions
 	/// and the imported modules whose bodies it copied, with the hash the compiled code is keyed on (13 §4.4.3).
-	Pending inlining {true, "not run", "M3.8", {}};
+	Pending inlining {true, "not run", {}};
 
 	/// One line per fact, for a terminal or a log.
 	[[nodiscard]] std::string toString() const;

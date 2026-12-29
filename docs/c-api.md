@@ -107,7 +107,9 @@ first compile. An executable stays valid after its module and its engine are dis
 
 A raw pointer keeps the tier the function had when it was asked for; calls by name and by handle move to the optimized
 tier once it is ready. `nautilus_executable_tier` and `nautilus_executable_promotion` tell where that stands,
-`nautilus_executable_promote` asks for it, and `nautilus_executable_wait_for_promotion` waits for it.
+`nautilus_executable_promote` asks for it, and `nautilus_executable_wait_for_promotion` waits for it. By default a
+function moves when it was called often enough ([engine.md](engine.md#policy)), so `nautilus_executable_tier` stays 0
+while one function of the executable is not hot: do not wait for it in a loop, call `nautilus_executable_promote`.
 `nautilus_executable_explain` gives a report as text.
 
 ## Native functions

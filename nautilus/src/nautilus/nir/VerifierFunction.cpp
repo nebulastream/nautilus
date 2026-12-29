@@ -174,7 +174,7 @@ private:
 		switch (static_cast<Op>(inst.op)) {
 		case Op::Div:
 		case Op::Rem:
-			if (inst.flags & 2) {
+			if (isChecked(inst.flags)) {
 				unwind = inst.c;
 			}
 			break;
@@ -1151,7 +1151,7 @@ private:
 			if (type != ta) {
 				report(DiagCode::V006, "the result type does not match the operation", i);
 			}
-			bool checked = (inst.flags & 2) != 0;
+			bool checked = isChecked(inst.flags);
 			if (level_ == Level::PreSSA && isInteger(ta) && (!checked || inst.c == NO_UNWIND)) {
 				report(DiagCode::V055, "a pre-SSA integer div/rem is checked and has a cleanup list", i);
 			}
@@ -1177,12 +1177,12 @@ private:
 		if (type != TypeId::Bool) {
 			report(DiagCode::V006, "cmp yields bool", i);
 		}
-		auto pred = inst.flags & 7;
-		bool unsignedBit = (inst.flags & 8) != 0;
+		auto pred = cmpPredicate(inst.flags);
+		bool unsignedBit = cmpIsUnsigned(inst.flags);
 		if (inst.flags & 0xF0) {
 			return; // V004 already reported
 		}
-		if (pred > 5) {
+		if (pred > CMP_GE) {
 			report(DiagCode::V017, "comparison predicate out of range", i);
 		}
 		if (a && b) {
@@ -1190,11 +1190,11 @@ private:
 				report(DiagCode::V006, "cmp operands must be equal scalar types", i);
 				return;
 			}
-			bool ordered = pred >= 2 && pred <= 5;
+			bool ordered = pred >= CMP_LT && pred <= CMP_GE;
 			if (unsignedBit && !(ordered && isInteger(ta))) {
 				report(DiagCode::V017, "the unsigned bit applies to ordered integer predicates only", i);
 			}
-			if (ta == TypeId::Bool && pred > 1) {
+			if (ta == TypeId::Bool && pred > CMP_NE) {
 				report(DiagCode::V017, "bool allows only eq and ne", i);
 			}
 		}
@@ -1208,7 +1208,7 @@ private:
 		if (inst.flags & 0xF0) {
 			return; // V004
 		}
-		auto kind = inst.flags & 0xF;
+		auto kind = castKind(inst.flags);
 		bool ok = false;
 		auto intLike = [](TypeId t) {
 			return isInteger(t) || t == TypeId::Bool;
@@ -1217,38 +1217,38 @@ private:
 			return t == TypeId::Bool ? 1u : sizeOf(t) * 8;
 		};
 		switch (kind) {
-		case 0:
-		case 1:
+		case CastKind::Sext:
+		case CastKind::Zext:
 			ok = intLike(ta) && isInteger(type) && bits(type) > bits(ta);
 			break;
-		case 2:
+		case CastKind::Trunc:
 			ok = isInteger(ta) && isInteger(type) && bits(type) < bits(ta);
 			break;
-		case 3:
-		case 4:
+		case CastKind::SiToFp:
+		case CastKind::UiToFp:
 			ok = isInteger(ta) && isFloat(type);
 			break;
-		case 5:
-		case 6:
+		case CastKind::FpToSi:
+		case CastKind::FpToUi:
 			ok = isFloat(ta) && isInteger(type);
 			break;
-		case 7:
+		case CastKind::FpExt:
 			ok = ta == TypeId::F32 && type == TypeId::F64;
 			break;
-		case 8:
+		case CastKind::FpTrunc:
 			ok = ta == TypeId::F64 && type == TypeId::F32;
 			break;
-		case 9: {
+		case CastKind::Bitcast: {
 			auto in = [](TypeId t) {
 				return t == TypeId::I32 || t == TypeId::F32 || t == TypeId::I64 || t == TypeId::F64;
 			};
 			ok = in(ta) && in(type) && ta != type && sizeOf(ta) == sizeOf(type);
 			break;
 		}
-		case 10:
+		case CastKind::PtrToInt:
 			ok = ta == TypeId::Ptr && type == TypeId::I64;
 			break;
-		case 11:
+		case CastKind::IntToPtr:
 			ok = ta == TypeId::I64 && type == TypeId::Ptr;
 			break;
 		default:
@@ -1277,7 +1277,7 @@ private:
 			report(DiagCode::V006, "load needs a non-void result type", i);
 			return;
 		}
-		auto k = inst.flags & 0xF;
+		auto k = alignmentCode(inst.flags);
 		if (k > 13) {
 			report(DiagCode::V019, "alignment code out of range", i);
 		} else if (k != 0 && isCore(valueType) && sizeOf(valueType) != 0 && (1u << (k - 1)) == alignOf(valueType)) {
@@ -1349,8 +1349,8 @@ private:
 		extraRanges.push_back({inst.c, inst.c + len});
 		const uint32_t* l = m_.extra.data() + inst.c;
 		uint32_t argc = l[0];
-		uint32_t unwind = l[1 + argc];
-		uint32_t thunk = l[2 + argc];
+		uint32_t unwind = callList(l).unwind();
+		uint32_t thunk = callList(l).thunk();
 		uint32_t sigIdx = NONE;
 		uint32_t attrs = 0;
 		bool external = false;
@@ -1373,7 +1373,7 @@ private:
 				return;
 			}
 			sigIdx = inst.b;
-			attrs = l[3 + argc];
+			attrs = callList(l).attrs();
 			external = true;
 			if ((attrs >> 7) != 0) {
 				report(DiagCode::V034, "reserved attribute bits are set in the attrs word", i);
@@ -1490,7 +1490,7 @@ private:
 			}
 			uint32_t tc = l[1];
 			checkEdge(inst.b, l + 2, tc);
-			checkEdge(l[2 + tc], l + 4 + tc, l[3 + tc]);
+			checkEdge(condBrList(l).falseBlock(), l + 4 + tc, condBrList(l).falseArgc());
 		}
 	}
 

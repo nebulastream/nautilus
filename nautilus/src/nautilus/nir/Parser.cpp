@@ -2,6 +2,7 @@
 #include "nautilus/common/FloatText.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/ExtensionIds.hpp"
+#include "nautilus/nir/Names.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include "nautilus/nir/Verifier.hpp"
 #include <algorithm>
@@ -535,10 +536,6 @@ private:
 	// ---- types, signatures, attributes -----------------------------------------------------------------------
 
 	static bool typeByName(const std::string& n, TypeId& t) {
-		static const std::map<std::string, TypeId> names = {
-		    {"void", TypeId::Void}, {"bool", TypeId::Bool}, {"i8", TypeId::I8},
-		    {"i16", TypeId::I16},   {"i32", TypeId::I32},   {"i64", TypeId::I64},
-		    {"f32", TypeId::F32},   {"f64", TypeId::F64},   {"ptr", TypeId::Ptr}};
 		if (!n.empty() && n[0] == '!') {
 			auto id = ext::ExtensionRegistry::instance().findType(std::string_view(n).substr(1));
 			if (!id) {
@@ -547,11 +544,11 @@ private:
 			t = static_cast<TypeId>(*id);
 			return true;
 		}
-		auto it = names.find(n);
-		if (it == names.end()) {
+		const auto it = std::ranges::find(CORE_TYPE_NAMES, std::string_view(n));
+		if (it == CORE_TYPE_NAMES.end()) {
 			return false;
 		}
-		t = it->second;
+		t = static_cast<TypeId>(it - CORE_TYPE_NAMES.begin());
 		return true;
 	}
 
@@ -593,15 +590,13 @@ private:
 		if (!acceptIdent("attrs")) {
 			return 0;
 		}
-		static const char* const names[] = {"noArgRead", "noArgWrite", "noOtherRead", "noOtherWrite",
-		                                    "noUnwind",  "willReturn", "declared"};
 		uint32_t bits = 0;
 		expectPunct("(");
 		do {
 			auto t = next();
 			bool found = false;
-			for (uint32_t i = 0; i < 7 && t.kind == Tok::Ident; ++i) {
-				if (t.text == names[i]) {
+			for (uint32_t i = 0; i < ATTRIBUTE_NAMES.size() && t.kind == Tok::Ident; ++i) {
+				if (t.text == ATTRIBUTE_NAMES[i]) {
 					bits |= 1u << i;
 					found = true;
 				}
@@ -1142,6 +1137,27 @@ private:
 		define(idTok, inst, block, hasId);
 	}
 
+	/// The core operation that a mnemonic names: its text in the table of operations, or that text and a suffix for
+	/// the operations that have forms (`div.s`, `shr.u`, `cmp.lt.s`, `cast.sext`).
+	static std::optional<Op> coreOpOf(const std::string& mnemonic) {
+		static const std::map<std::string, Op, std::less<>> byText = [] {
+			std::map<std::string, Op, std::less<>> ops;
+#define NIR_OP(name, code, text, a, b, c, flags) ops.emplace(text, Op::name);
+#include "nautilus/nir/Opcodes.def"
+#undef NIR_OP
+			return ops;
+		}();
+		if (const auto it = byText.find(mnemonic); it != byText.end()) {
+			return it->second;
+		}
+		const auto it = byText.find(std::string_view(mnemonic).substr(0, mnemonic.find('.')));
+		if (it != byText.end() && (it->second == Op::Div || it->second == Op::Rem || it->second == Op::Shr ||
+		                           it->second == Op::Cmp || it->second == Op::Cast)) {
+			return it->second;
+		}
+		return std::nullopt;
+	}
+
 	Inst op(const Token& mn, TypeId& type) {
 		const auto& n = mn.text;
 		auto I = [](Op o, uint8_t flags, uint32_t a = 0, uint32_t b = 0, uint32_t c = 0) {
@@ -1159,41 +1175,54 @@ private:
 			type = a.type;
 			return I(o, 0, a.ref);
 		};
-		if (n == "add")
+		// the operation of the mnemonic; a new operation of the table has to be read here, or this does not compile
+		const auto core = coreOpOf(n);
+		if (!core) {
+			if (n.find('.') != std::string::npos && ext::ExtensionRegistry::instance().findOp(n)) {
+				return extensionOperation(mn, type);
+			}
+			fail(DiagCode::P002, mn, "unknown instruction '" + n + "'");
+		}
+		switch (*core) {
+		case Op::Add:
 			return binary(Op::Add, false);
-		if (n == "sub")
+		case Op::Sub:
 			return binary(Op::Sub, false);
-		if (n == "mul")
+		case Op::Mul:
 			return binary(Op::Mul, false);
-		if (n == "and")
+		case Op::And:
 			return binary(Op::And, true);
-		if (n == "or")
+		case Op::Or:
 			return binary(Op::Or, true);
-		if (n == "band")
+		case Op::BAnd:
 			return binary(Op::BAnd, false);
-		if (n == "bor")
+		case Op::BOr:
 			return binary(Op::BOr, false);
-		if (n == "bxor")
+		case Op::BXor:
 			return binary(Op::BXor, false);
-		if (n == "shl")
+		case Op::Shl:
 			return binary(Op::Shl, false);
-		if (n == "fneg")
+		case Op::FNeg:
 			return unary(Op::FNeg);
-		if (n == "bnot")
+		case Op::BNot:
 			return unary(Op::BNot);
-		if (n == "not") {
+		case Op::Not: {
 			auto a = operand();
 			type = TypeId::Bool;
 			return I(Op::Not, 0, a.ref);
 		}
-		if (n == "shr.s" || n == "shr.u") {
+		case Op::Shr: {
+			if (n != "shr.s" && n != "shr.u") {
+				break;
+			}
 			auto a = typedOperand();
 			expectPunct(",");
 			auto b = operand();
 			type = a.type;
 			return I(Op::Shr, n == "shr.u" ? 1 : 0, a.ref, b.ref);
 		}
-		if (n.rfind("div", 0) == 0 || n.rfind("rem", 0) == 0) {
+		case Op::Div:
+		case Op::Rem: {
 			Op o = n[0] == 'd' ? Op::Div : Op::Rem;
 			uint8_t flags = 0;
 			if (n.find(".u") != std::string::npos) {
@@ -1207,21 +1236,20 @@ private:
 			auto b = operand();
 			type = a.type;
 			uint32_t c = 0;
-			if (flags & 2) {
+			if (isChecked(flags)) {
 				c = unwind();
 			}
 			return I(o, flags, a.ref, b.ref, c);
 		}
-		if (n.rfind("cmp.", 0) == 0) {
-			static const char* const preds[] = {"eq", "ne", "lt", "le", "gt", "ge"};
+		case Op::Cmp: {
 			std::string rest = n.substr(4);
 			uint8_t flags = 0;
 			auto dot = rest.find('.');
 			std::string pred = rest.substr(0, dot);
 			bool found = false;
-			for (uint8_t i = 0; i < 6; ++i) {
-				if (pred == preds[i]) {
-					flags = i;
+			for (size_t i = 0; i < CMP_PREDICATE_NAMES.size(); ++i) {
+				if (pred == CMP_PREDICATE_NAMES[i]) {
+					flags = static_cast<uint8_t>(i);
 					found = true;
 				}
 			}
@@ -1241,7 +1269,7 @@ private:
 			type = TypeId::Bool;
 			return I(Op::Cmp, flags, a.ref, b.ref);
 		}
-		if (n == "select") {
+		case Op::Select: {
 			auto a = operand();
 			expectPunct(",");
 			auto b = typedOperand();
@@ -1250,14 +1278,12 @@ private:
 			type = b.type;
 			return I(Op::Select, 0, a.ref, b.ref, c.ref);
 		}
-		if (n.rfind("cast.", 0) == 0) {
-			static const char* const kinds[] = {"sext",   "zext",  "trunc",   "sitofp",  "uitofp",   "fptosi",
-			                                    "fptoui", "fpext", "fptrunc", "bitcast", "ptrtoint", "inttoptr"};
+		case Op::Cast: {
 			uint8_t flags = 0;
 			bool found = false;
-			for (uint8_t i = 0; i < 12; ++i) {
-				if (n.substr(5) == kinds[i]) {
-					flags = i;
+			for (size_t i = 0; i < CAST_KIND_NAMES.size(); ++i) {
+				if (n.substr(5) == CAST_KIND_NAMES[i]) {
+					flags = static_cast<uint8_t>(i);
 					found = true;
 				}
 			}
@@ -1269,23 +1295,23 @@ private:
 			type = parseType();
 			return I(Op::Cast, flags, a.ref);
 		}
-		if (n == "load") {
+		case Op::Load: {
 			auto a = operand();
 			expectPunct(":");
 			type = parseType();
 			return I(Op::Load, alignCode(), a.ref);
 		}
-		if (n == "store") {
+		case Op::Store: {
 			auto a = operand();
 			expectPunct(",");
 			auto b = operand();
 			return I(Op::Store, alignCode(), a.ref, b.ref);
 		}
-		if (n == "alloca") {
+		case Op::Alloca: {
 			type = TypeId::Ptr;
 			return I(Op::Alloca, 0, static_cast<uint32_t>(expectUInt()));
 		}
-		if (n == "call") {
+		case Op::Call: {
 			auto c = peek();
 			auto callee = tableRef('c');
 			auto args = argList();
@@ -1304,7 +1330,7 @@ private:
 			list.push_back(thunk);
 			return I(Op::Call, 0, callee, 0, m_.addExtra(list));
 		}
-		if (n == "call.indirect") {
+		case Op::CallIndirect: {
 			auto a = operand();
 			auto args = argList();
 			expectPunct(":");
@@ -1323,26 +1349,26 @@ private:
 			list.push_back(attrs);
 			return I(Op::CallIndirect, 0, a.ref, sig, m_.addExtra(list));
 		}
-		if (n == "funcaddr") {
+		case Op::FuncAddr: {
 			type = TypeId::Ptr;
 			return I(Op::FuncAddr, 0, tableRef('c'));
 		}
-		if (n == "bind.addr") {
+		case Op::BindAddr: {
 			type = TypeId::Ptr;
 			return I(Op::BindAddr, 0, tableRef('b'));
 		}
-		if (n == "data.addr") {
+		case Op::DataAddr: {
 			type = TypeId::Ptr;
 			return I(Op::DataAddr, 0, tableRef('d'));
 		}
-		if (n == "ptr.const") {
+		case Op::PtrConst: {
 			type = TypeId::Ptr;
 			if (acceptIdent("null")) {
 				return I(Op::PtrConst, 0, NONE);
 			}
 			return I(Op::PtrConst, 0, tableRef('p'));
 		}
-		if (n == "br") {
+		case Op::Br: {
 			auto target = blockRef();
 			std::vector<uint32_t> list {0};
 			if (isPunct("(")) {
@@ -1352,7 +1378,7 @@ private:
 			}
 			return I(Op::Br, 0, target, 0, m_.addExtra(list));
 		}
-		if (n == "condbr") {
+		case Op::CondBr: {
 			auto cond = operand();
 			expectPunct(",");
 			auto t = blockRef();
@@ -1388,16 +1414,16 @@ private:
 			list.insert(list.end(), fargs.begin(), fargs.end());
 			return I(Op::CondBr, 0, cond.ref, t, m_.addExtra(list));
 		}
-		if (n == "ret") {
+		case Op::Ret: {
 			if (startsOperand()) {
 				return I(Op::Ret, 0, operand().ref);
 			}
 			return I(Op::Ret, 0, NONE);
 		}
-		if (n == "resume") {
+		case Op::Resume: {
 			return I(Op::Resume, 0);
 		}
-		if (n == "assign") {
+		case Op::Assign: {
 			auto v = next();
 			if (v.kind != Tok::Value) {
 				fail(DiagCode::P002, v, "a variable (%N) is expected");
@@ -1409,13 +1435,14 @@ private:
 			auto b = operand();
 			return I(Op::Assign, 0, v.number, b.ref);
 		}
-		if (n == "var") {
+		case Op::Var: {
 			auto a = typedOperand();
 			type = a.type;
 			return I(Op::Var, 0, a.ref);
 		}
-		if (n.find('.') != std::string::npos && ext::ExtensionRegistry::instance().findOp(n)) {
-			return extensionOperation(mn, type);
+		case Op::BlockArg:
+			// the arguments of a block are written in its header
+			break;
 		}
 		fail(DiagCode::P002, mn, "unknown instruction '" + n + "'");
 	}

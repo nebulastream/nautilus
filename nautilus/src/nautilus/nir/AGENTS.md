@@ -13,7 +13,7 @@ The engine traces to NIR and converts it to SSA (`tracing/nir/`, `conversion/`, 
 |---|---|---|
 | `Opcodes.def`, `Diagnostics.def` | the opcode table and the diagnostic codes, as X-macros; `Diagnostics.def` is generated from the table of §6.6 | §5, §6.6 |
 | `Types.hpp`, `Inst.hpp`, `Records.hpp` | types, the 16-byte `Inst`, value references, every section record with its `static_assert`ed size | §2-§4 |
-| `Module.*`, `ConstPool.*`, `Builder.*`, `Rewriter.*`, `Uses.*`, `Operands.hpp` | the module as flat arrays, the interning tables, building, copy-with-forward-map, the CSR use table, the walker over an instruction's value operands | §3, §4 |
+| `Module.*`, `ConstPool.*`, `Builder.*`, `Uses.*`, `Operands.hpp` | the module as flat arrays, the interning tables, building, the CSR use table, the walker over an instruction's value operands | §3, §4 |
 | `ControlFlow.hpp` | block lists, reverse post-order and dominator tree (`dominates` in constant time), for the conversion, the passes and the verifier | |
 | `Verifier.*`, `VerifierFunction.cpp` | `verify`: module tables, then each function (structure, types, levels, dominance, layout) | §6 |
 | `Printer.*`, `Parser.*` | the text form | §9 |
@@ -26,8 +26,8 @@ The engine traces to NIR and converts it to SSA (`tracing/nir/`, `conversion/`, 
 
 ## Rules that are easy to break
 
-- **One opcode table.** A new opcode is a line in `Opcodes.def` (and the spec); the verifier, printer, parser,
-  canonicalizer and rewriter each have a `switch` over `Op` that the compiler will point at.
+- **One opcode table.** A new opcode is a line in `Opcodes.def` (and the spec); the verifier, printer, parser and
+  canonicalizer each have a `switch` over `Op` that the compiler will point at.
 - **Codes are never renumbered or reused.** Every verifier check has a `NIR-V` code and a positive and a negative test
   (`nautilus/test/nir-tests/Verifier*Test.cpp`); a new check adds a code to the spec's table and to `Diagnostics.def`.
 - **The verifier must survive any module.** It runs on bytes from the loader and the parser. Check a table index
@@ -55,6 +55,11 @@ The engine traces to NIR and converts it to SSA (`tracing/nir/`, `conversion/`, 
   `pure`/`readonly` implies `willReturn`; `AttrDeclared` marks a user declaration, which inference never overrides).
 - **The sign is asked of the operation.** `ext::isUnsignedOp(inst)` (or `nir::isUnsignedCoreOp`); plugins never switch
   on a signed type (`cmake/CheckPluginSources.cmake` enforces it).
+- **Flags are read by name.** `Inst.hpp` has the accessors for the flags of core operations: `castKind`, `cmpPredicate`,
+  `cmpIsUnsigned`, `hasUnsignedBit` and `isChecked` (`div`, `rem`, `shr`), `alignmentCode` and `alignmentOf`. No
+  `flags & 2` in new code: a mask without a name says nothing about which operation it belongs to.
+- **Lists are read through their view.** `callList(list)` and `condBrList(list)` (`Inst.hpp`) name the words of the
+  list of a call and of a `condbr`: `unwind()`, `thunk()`, `falseBlock()`, `falseArgs()`. No `list[2 + list[1]]`.
 
 ## Testing
 

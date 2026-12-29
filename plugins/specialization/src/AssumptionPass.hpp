@@ -2,8 +2,10 @@
 
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/options.hpp"
+#include "nautilus/passes/FunctionSlice.hpp"
 #include <cstdint>
 #include <optional>
+#include <span>
 
 namespace nautilus::specialization {
 
@@ -26,9 +28,15 @@ struct AssumptionReport {
 std::optional<nir::Module> consumeAssumptions(const nir::Module& in, const engine::Options& options,
                                               AssumptionReport& report);
 
+/// Folds what signed ranges of the parameters of @p root decide, with the facts of `consumeAssumptions`: what the
+/// engine asks for a specialized variant of a hot function (`passes::RangeFolder`,
+/// docs/plans/nautilus-0.4/20-function-tiering.md §5.4). The caller checks the ranges before it runs the code.
+passes::FoldReport foldParameterRanges(passes::MutableFunction& root, nir::Module& out,
+                                       std::span<const passes::ParameterConstraint> ranges);
+
 /// Registers `consumeAssumptions` as the required `BeforeLowering` pass `specialization.assume`, once. Both the hints
 /// and the profiles call it from a static initializer: a program that links the static library may use only one of
-/// them.
+/// them. It also makes `foldParameterRanges` the range fold of the engine.
 void registerAssumptionPass();
 
 } // namespace nautilus::specialization

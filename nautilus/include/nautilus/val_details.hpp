@@ -43,14 +43,10 @@ struct RawValueResolver {
 	}
 };
 
-/// Helper macros for type deduction in binary operations
+/// Helper macro for type deduction in binary operations
 #define COMMON_RETURN_TYPE                                                                                             \
 	typename std::common_type_t<typename std::remove_cvref_t<LHS>::basic_type,                                         \
 	                            typename std::remove_cvref_t<RHS>::basic_type>
-
-#define DEDUCT_RETURN_TYPE(OP)                                                                                         \
-	decltype(RawValueResolver<typename std::remove_cvref_t<decltype(left)>::raw_type>::getRawValue(left)               \
-	             OP RawValueResolver<typename std::remove_cvref_t<decltype(right)>::raw_type>::getRawValue(right))
 
 /// Helper struct to extract tracing state from val<T> wrappers.
 ///

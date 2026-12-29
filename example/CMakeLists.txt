@@ -5,7 +5,7 @@ project(nautilus-example)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 set(CATCH_ENABLE_REPRODUCIBLE_BUILD OFF CACHE INTERNAL "Turn off tests")
-set(CMAKE_CXX_FLAGS "-Wall -Wextra -pedantic -Werror=extra -Werror=all -fpermissive -fPIC -fno-omit-frame-pointer")
+set(CMAKE_CXX_FLAGS "-Wall -Wextra -pedantic -Werror=extra -Werror=all -fPIC -fno-omit-frame-pointer")
 set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -g")
 set(CMAKE_CXX_FLAGS_RELEASE "-O3")
 
@@ -18,9 +18,7 @@ set(ENABLE_SIMD_PLUGIN ON CACHE BOOL "" FORCE)
 set(ENABLE_SPECIALIZATION_PLUGIN ON CACHE BOOL "" FORCE)
 set(ENABLE_INLINING_PLUGIN ON CACHE BOOL "" FORCE)
 set(ENABLE_PROFILING_PLUGIN ON CACHE BOOL "" FORCE)
-# Enable the AsmJit backend so demo_backends can include it in its comparison.
-# This is OFF by default in the top-level nautilus build but is safe on
-# x86-64 Linux / macOS and ARM64 Linux.
+# demo_backends compares the AsmJit backend with the others.
 set(ENABLE_ASMJIT_BACKEND ON CACHE BOOL "" FORCE)
 
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_CURRENT_BINARY_DIR}/nautilus)

@@ -68,9 +68,9 @@ typedef struct {
 	double probability;
 } NautilusSpeculation;
 
-/* What the version that is being compiled does at `profile`; NOTHING outside of the callback of a specialized module. It
- * is the same for every use of the profile in the version. `max_values` limits the values of a VALUE to expect, 1 to 4.
- * `file` and `line` are the place of the use, for reports. */
+/* What the version that is being compiled does at `profile`; NOTHING outside of the callback of a specialized module.
+ * It is the same for every use of the profile in the version. `max_values` limits the values of a VALUE to expect, 1
+ * to 4. `file` and `line` are the place of the use, for reports. */
 NAUTILUS_C_API NautilusStatus nautilus_profile_decide(NautilusProfileRef profile, uint32_t max_values,
                                                       NautilusStringRef file, uint32_t line, NautilusSpeculation* out);
 
@@ -94,8 +94,8 @@ enum {
 
 /* Builds the module of a version and hands it over. All its functions must be finished, and every version must have the
  * same exported functions. Never called by two threads at once, but with `background` on a thread of the library. On
- * failure it returns NULL, with the reason in `error` (valid until the next call) or, if that is left empty, as the last
- * error of the thread. */
+ * failure it returns NULL, with the reason in `error` (valid until the next call) or, if that is left empty, as the
+ * last error of the thread. */
 typedef NautilusModuleRef (*NautilusSpecializedBuilder)(void* user, NautilusStringRef* error);
 /* A compilation has ended; `error` is empty if the version is in use. With `final`, no other one is tried. */
 typedef void (*NautilusSpecializationListener)(void* user, NautilusSpecializationMode mode, uint64_t nanoseconds,
@@ -120,8 +120,8 @@ NAUTILUS_C_API void nautilus_specialization_settings_init(NautilusSpecialization
 /* Owned by the caller. */
 typedef struct NautilusOpaqueSpecialized* NautilusSpecializedRef;
 
-/* Compiles the first version, which records the profiles. The engine must outlive the result. `settings` and `overrides`
- * (as in nautilus_engine_compile()) may be NULL. */
+/* Compiles the first version, which records the profiles. The engine must outlive the result. `settings` and
+ * `overrides` (as in nautilus_engine_compile()) may be NULL. */
 NAUTILUS_C_API NautilusSpecializedRef nautilus_specialized_create(NautilusEngineRef engine,
                                                                   NautilusSpecializedBuilder builder, void* user,
                                                                   const NautilusSpecializationSettings* settings,

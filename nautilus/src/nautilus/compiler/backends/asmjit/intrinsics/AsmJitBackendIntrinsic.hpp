@@ -25,6 +25,13 @@ struct IntrinsicCallContext {
 	AsmJitCompiler& cc;
 	std::span<const AsmReg> args;
 	std::optional<AsmReg> result;
+	/// The value of each argument that is a constant and that the handler takes as an immediate (`addIntrinsic`). No
+	/// register was loaded for it: its entry in `args` is not to be used.
+	std::span<const std::optional<int64_t>> immediates = {};
+
+	[[nodiscard]] std::optional<int64_t> immediate(size_t index) const {
+		return index < immediates.size() ? immediates[index] : std::nullopt;
+	}
 };
 
 /// An intrinsic handler. Returns `true` if it fully handled the call and the
@@ -35,12 +42,16 @@ using AsmJitIntrinsicFunction = std::function<bool(IntrinsicCallContext&)>;
 
 class AsmJitIntrinsicManager {
 public:
-	/// Registers @p function as the expansion of the intrinsic implemented by @p target.
-	void addIntrinsic(IntrinsicTarget target, AsmJitIntrinsicFunction function);
+	/// Registers @p function as the expansion of the intrinsic implemented by @p target. Bit `i` of
+	/// @p immediateOperands says that the handler has a shorter form for a constant integer argument `i`.
+	void addIntrinsic(IntrinsicTarget target, AsmJitIntrinsicFunction function, uint32_t immediateOperands = 0);
 
 	/// The handler for @p target, or null when this backend does not expand it
 	/// — in which case the caller emits the ordinary call.
 	[[nodiscard]] const AsmJitIntrinsicFunction* getIntrinsic(IntrinsicTarget target) const;
+
+	/// The operands that the handler for @p target takes as immediates, a bit each.
+	[[nodiscard]] uint32_t immediateOperands(IntrinsicTarget target) const;
 
 	[[nodiscard]] bool empty() const {
 		return intrinsicMap.empty();
@@ -51,7 +62,11 @@ public:
 	void merge(const AsmJitIntrinsicManager& other);
 
 private:
-	std::unordered_map<IntrinsicTarget, AsmJitIntrinsicFunction> intrinsicMap;
+	struct Entry {
+		AsmJitIntrinsicFunction function;
+		uint32_t immediateOperands = 0;
+	};
+	std::unordered_map<IntrinsicTarget, Entry> intrinsicMap;
 };
 
 class AsmJitIntrinsicPlugin {

@@ -60,6 +60,10 @@ public:
   //! Temporary workToPhysMap that can be used freely by the allocator.
   WorkToPhysMap* _tmpWorkToPhysMap {};
 
+  //! [Nautilus] What it costs to spill each work register while it is clean, `kSpillKeyShift` bits to the left; filled by
+  //! the first `decideOnSpillFor()` that has a choice.
+  uint64_t* _spillKeys {};
+
   //! \name Construction & Destruction
   //! \{
 
@@ -120,10 +124,16 @@ public:
   Error switchToAssignment(PhysToWorkMap* dstPhysToWorkMap, const ZoneBitVector& liveIn, bool dstReadOnly, bool tryMode) noexcept;
 
   ASMJIT_INLINE_NODEBUG Error spillRegsBeforeEntry(RABlock* block) noexcept {
+    // [Nautilus] (only on the way in: a jump back finds the entry assignment of the loop)
+    if (block->isLoopHeader() && !block->hasEntryAssignment())
+      ASMJIT_PROPAGATE(spillRegsBeforeLoop(block));
     return spillScratchGpRegsBeforeEntry(block->entryScratchGpRegs());
   }
 
   Error spillScratchGpRegsBeforeEntry(uint32_t scratchRegs) noexcept;
+
+  //! [Nautilus] Decides what is in registers at the start of a loop, see the definition.
+  Error spillRegsBeforeLoop(RABlock* header) noexcept;
 
   //! \}
 
@@ -132,6 +142,8 @@ public:
 
   Error allocInst(InstNode* node) noexcept;
   Error spillAfterAllocation(InstNode* node) noexcept;
+  //! [Nautilus] Whether `block`, which has an entry assignment, expects a register to hold `workId`.
+  bool isAssignedOnEntry(const RABlock* block, RegGroup group, uint32_t workId) const noexcept;
 
   Error allocBranch(InstNode* node, RABlock* target, RABlock* cont) noexcept;
   Error allocJumpTable(InstNode* node, const RABlocks& targets, RABlock* cont) noexcept;
@@ -151,15 +163,11 @@ public:
     return uint32_t(int32_t(Support::min(freq, 1024.0f) * float(kCostOfFrequency)));
   }
 
-  inline uint32_t calculateSpillCost(RegGroup group, uint32_t workId, uint32_t assignedId) const noexcept {
-    RAWorkReg* workReg = workRegById(workId);
-    uint32_t cost = costByFrequency(workReg->liveStats().freq());
+  //! [Nautilus] The bits of a physical register id below the cost, see `decideOnSpillFor()`.
+  static constexpr uint32_t kSpillKeyShift = 5;
 
-    if (_curAssignment.isPhysDirty(group, assignedId))
-      cost += kCostOfDirtyFlag;
-
-    return cost;
-  }
+  //! [Nautilus] Fills `_spillKeys`.
+  bool calculateSpillKeys() noexcept;
 
   //! Decides on register assignment.
   uint32_t decideOnAssignment(RegGroup group, uint32_t workId, uint32_t assignedId, RegMask allocableRegs) const noexcept;
@@ -173,7 +181,7 @@ public:
   uint32_t decideOnReassignment(RegGroup group, uint32_t workId, uint32_t assignedId, RegMask allocableRegs) const noexcept;
 
   //! Decides on best spill given a register mask `spillableRegs`
-  uint32_t decideOnSpillFor(RegGroup group, uint32_t workId, RegMask spillableRegs, uint32_t* spillWorkId) const noexcept;
+  uint32_t decideOnSpillFor(RegGroup group, uint32_t workId, RegMask spillableRegs, uint32_t* spillWorkId) noexcept;
 
   //! \}
 

@@ -16,10 +16,16 @@
 #include "nautilus/compiler/ModuleCache.hpp"
 #include "nautilus/compiler/PromotionService.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
+#include "nautilus/nir/Module.hpp"
+#include "nautilus/nir/Semantics.hpp"
+#include "nautilus/passes/FunctionSlice.hpp"
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <mutex>
+#include <optional>
 
 namespace nautilus::compiler {
 
@@ -39,6 +45,24 @@ static void appendStatisticsToFile(const CompilationStatistics& statistics) {
 	if (!out) {
 		log::warn("Could not append compilation statistics to {}", path);
 	}
+}
+
+/// Reports the statistics of a compile that is done: to the log if `engine.logStatistics` is set, and to the
+/// statistics file. Every path that finishes a compile ends here. Without @p unitId the report names the unit the
+/// statistics record; that is looked up only for the log, because a lookup expands the statistics that are recorded
+/// lazily, which a compile that reports nothing never pays for.
+static void reportStatistics(const engine::Options& options, const CompilationStatistics& statistics,
+                             const std::string& backend, const std::string* unitId = nullptr) {
+	if (options.getOptionOrDefault("engine.logStatistics", false)) {
+		std::string recorded;
+		if (unitId == nullptr) {
+			const auto* id = statistics.find("compilation.unitId");
+			recorded = id != nullptr ? std::get<std::string>(*id) : std::string {};
+			unitId = &recorded;
+		}
+		log::info("\n{}", statistics.formatReport(*unitId, backend));
+	}
+	appendStatisticsToFile(statistics);
 }
 
 namespace {
@@ -74,14 +98,187 @@ PromotionServiceConfig promotionServiceConfig(const engine::Options& options) {
 	return config;
 }
 
-/// The module's side of its promotion job: `promote()` queues it, and destroying the module's state cancels it.
+/// What the promotions of the single functions of one module compile from (20-function-tiering.md §4). The control
+/// of the module holds it, for as long as the module lives: a function can get a variant long after it was promoted.
+/// A module can outlive its engine, and with it `pipeline`; nothing reads this once the promotion service is gone.
+struct FunctionTiering {
+	const CompilationPipeline* pipeline = nullptr;
+	std::string backend; ///< of tier 1
+	CompilationUnitID tier0UnitId;
+	std::shared_ptr<const CompilationUnit> unit;
+	engine::ModuleOptions options;
+	std::shared_ptr<engine::details::FunctionTable> table;
+	bool specialize = false;
+};
+
+/// The part of a unit ID that names a function: its name, with what a file system may not like replaced.
+std::string unitNameOf(const std::string& function) {
+	std::string name = function;
+	for (auto& c : name) {
+		const bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+		c = plain ? c : '_';
+	}
+	return name;
+}
+
+/// The unit that the promotion of @p function compiles: the function and what it calls, specialized for
+/// @p constraints. A module of one function is its own slice.
+std::shared_ptr<const CompilationUnit> sliceUnit(const FunctionTiering& source,
+                                                 const engine::details::FunctionState& function,
+                                                 const std::vector<passes::ParameterConstraint>& constraints,
+                                                 const CompilationUnitID& unitId, CompilationStatistics& statistics) {
+	const auto& module = *source.unit->module;
+	if (constraints.empty() && module.functions.size() == 1) {
+		return source.unit;
+	}
+	auto unit = std::make_shared<CompilationUnit>();
+	unit->id = unitId;
+	passes::SliceReport report;
+	unit->module =
+	    std::make_shared<const nir::Module>(passes::sliceFunction(module, function.irFunction, constraints, &report));
+	unit->importLink = source.unit->importLink;
+	if (!constraints.empty()) {
+		statistics.set("tiering.foldedValues", static_cast<int64_t>(report.folded.values));
+		statistics.set("tiering.foldedBranches", static_cast<int64_t>(report.folded.branches));
+	}
+	return unit;
+}
+
+/// What a variant job and its compile function share.
+struct VariantPlan {
+	/// What the variant requires of the arguments; the job installs the variant with them.
+	std::shared_ptr<std::vector<engine::ArgumentConstraint>> constraints;
+	/// The constraints come from the profile of the function: those that decide nothing are taken away first.
+	bool fromProfile = false;
+	size_t ordinal = 0;
+};
+
+/// Takes the constraints away that do not steer the function (20 §5.2) and makes the parameters that stay bound to a
+/// constant the ones every later variant binds. False if none is left: there is nothing to specialize for.
+bool keepDecisive(const FunctionTiering& source, engine::details::FunctionState& function,
+                  std::vector<engine::ArgumentConstraint>& constraints) {
+	std::vector<passes::ParameterConstraint> candidates;
+	candidates.reserve(constraints.size());
+	for (const auto& constraint : constraints) {
+		candidates.push_back({constraint.parameter, constraint.low, constraint.high});
+	}
+	const uint32_t decisive = passes::decisiveConstraints(*source.unit->module, function.irFunction, candidates);
+	std::vector<engine::ArgumentConstraint> kept;
+	uint32_t shape = 0;
+	for (size_t i = 0; i < constraints.size(); ++i) {
+		if ((decisive >> i & 1u) != 0) {
+			kept.push_back(constraints[i]);
+			shape |= constraints[i].isConstant() ? 1u << constraints[i].parameter : 0u;
+		}
+	}
+	// (no handle reads the shape before the first variant is installed)
+	function.shape.store(shape, std::memory_order_relaxed);
+	constraints = std::move(kept);
+	return !constraints.empty();
+}
+
+/// The compile function of the job that promotes @p function or, with @p variant, compiles a variant of it.
+PromotionJob::CompileFunction compileFunctionOf(std::shared_ptr<const FunctionTiering> source,
+                                                engine::details::FunctionState& function,
+                                                std::optional<VariantPlan> variant) {
+	return [source = std::move(source), function = &function,
+	        variant = std::move(variant)](const PromotionRun& run) -> std::unique_ptr<Executable> {
+		const auto unitId = source->tier0UnitId + "_" + unitNameOf(function->name) +
+		                    (variant ? "_variant" + std::to_string(variant->ordinal) : std::string {}) + "_tier1";
+		auto statistics = std::make_shared<CompilationStatistics>();
+		statistics->set("compilation.unitId", unitId);
+		statistics->set("compilation.tier0UnitId", source->tier0UnitId);
+		statistics->set("tier", std::string {"tier1"});
+		statistics->set("tiering.function", function->name);
+		statistics->set("tiering.calls", static_cast<int64_t>(function->calls.load(std::memory_order_relaxed)));
+		statistics->set("promotion.queueMs", millisecondsBetween(run.submitted, run.started));
+		const auto recordFailure = [&](const std::string& message) {
+			statistics->set("promotion.status", std::string {"failed"});
+			statistics->set("promotion.error", message);
+			appendStatisticsToFile(*statistics);
+		};
+		std::unique_ptr<Executable> executable;
+		try {
+			std::vector<passes::ParameterConstraint> constraints;
+			if (variant) {
+				if (variant->fromProfile && !keepDecisive(*source, *function, *variant->constraints)) {
+					return nullptr; // the arguments were the same on every call, and none of them matters
+				}
+				statistics->set("tiering.variant", engine::toString(*variant->constraints));
+				for (const auto& constraint : *variant->constraints) {
+					constraints.push_back({constraint.parameter, constraint.low, constraint.high});
+				}
+			}
+			const auto unit = sliceUnit(*source, *function, constraints, unitId, *statistics);
+			statistics->set("tiering.sliceFunctions", static_cast<int64_t>(unit->module->functions.size()));
+			executable = source->pipeline->compileIR(unit, source->backend, source->options, statistics.get(), unitId,
+			                                         &run.cancellation);
+		} catch (const std::exception& e) {
+			recordFailure(e.what());
+			throw;
+		} catch (...) {
+			recordFailure(describeCurrentException());
+			throw;
+		}
+		if (executable == nullptr) {
+			return nullptr; // cancelled at a stage boundary
+		}
+		const auto finished = std::chrono::steady_clock::now();
+		statistics->set("compilation.totalMs", millisecondsBetween(run.started, finished));
+		statistics->set("promotion.compileMs", millisecondsBetween(run.started, finished));
+		statistics->set("promotion.timeToTier1Ms", millisecondsBetween(run.submitted, finished));
+		statistics->set("promotion.status", std::string {"done"});
+		if (source->options.getOptionOrDefault("engine.logStatistics", false)) {
+			log::info("\n{}", statistics->formatReport(unitId, source->backend));
+		}
+		appendStatisticsToFile(*statistics);
+		executable->setCompilationStatistics(
+		    std::static_pointer_cast<const CompilationStatistics>(std::move(statistics)));
+		return executable;
+	};
+}
+
+/// The signed range that an integer of @p width bits has in common with every value seen in [@p low, @p high], if
+/// their sign says something: positive, not negative, or negative (20 §5.4). The class and not the range that was
+/// seen, which the next call may leave.
+std::optional<engine::ArgumentConstraint> signClass(uint32_t parameter, uint32_t width, int64_t low, int64_t high) {
+	if (width < 8 || width > 64) {
+		return std::nullopt;
+	}
+	const int64_t max = width == 64 ? std::numeric_limits<int64_t>::max() : (int64_t {1} << (width - 1)) - 1;
+	const int64_t min = -max - 1;
+	if (low < min || high > max) {
+		return std::nullopt; // an unsigned value that the type does not hold as a signed one
+	}
+	if (low >= 1) {
+		return engine::ArgumentConstraint {parameter, 1, max};
+	}
+	if (low >= 0) {
+		return engine::ArgumentConstraint {parameter, 0, max};
+	}
+	if (high <= -1) {
+		return engine::ArgumentConstraint {parameter, min, -1};
+	}
+	return std::nullopt;
+}
+
+/// The module's side of its promotions: `promote()` queues the job of the whole module, a hot function or
+/// `promote(name)` that of one function, and destroying the module's state cancels them all.
 class JobControl final : public engine::details::PromotionControl {
 public:
-	JobControl(std::shared_ptr<PromotionJob> job, std::weak_ptr<PromotionService> service, TierBackends backends)
-	    : job_(std::move(job)), service_(std::move(service)), backends_(std::move(backends)) {
+	JobControl(std::shared_ptr<PromotionJob> job, std::weak_ptr<PromotionService> service, TierBackends backends,
+	           std::weak_ptr<engine::details::ModuleState> module, std::shared_ptr<const FunctionTiering> functions)
+	    : job_(std::move(job)), service_(std::move(service)), backends_(std::move(backends)),
+	      module_(std::move(module)), functions_(std::move(functions)) {
 	}
 	~JobControl() override {
 		job_->cancel();
+		const std::lock_guard<std::mutex> lock(mutex_);
+		for (const auto& entry : functionJobs_) {
+			if (const auto job = entry.lock()) {
+				job->cancel();
+			}
+		}
 	}
 	bool promote() override {
 		const auto service = service_.lock();
@@ -91,10 +288,126 @@ public:
 		return backends_;
 	}
 
+	bool promoteFunction(uint32_t index) override {
+		const auto& source = functions_;
+		const auto service = service_.lock();
+		if (source == nullptr || service == nullptr || index >= source->table->functions.size()) {
+			return false;
+		}
+		auto& function = source->table->functions[index];
+		function.hot.store(true, std::memory_order_relaxed); // nothing is left to count for
+		if (function.submitted.exchange(true, std::memory_order_acq_rel)) {
+			return false;
+		}
+		if (source->table->functions.size() == 1) {
+			// The only function that can be called is the module: its own job promotes it, with what belongs to
+			// that (the statistics and the executable of the module, tier 0 with the optional passes, the cache).
+			return service->submit(job_);
+		}
+		return submit(*service, std::make_shared<PromotionJob>(
+		                            module_, compileFunctionOf(source, function, std::nullopt),
+		                            PromotionJob::FunctionTarget {source->table, &function, nullptr, false}));
+	}
+
+	void functionHot(uint32_t index) noexcept override {
+		try {
+			(void) promoteFunction(index);
+			const auto& source = functions_;
+			if (source == nullptr || !source->specialize || index >= source->table->functions.size()) {
+				return;
+			}
+			// The first variant is for what the counted calls had in common: an argument that had one value on every
+			// call is a constant and, where a fold knows ranges, one whose values had a sign in common has that sign.
+			// The job keeps of them what steers the function.
+			auto& function = source->table->functions[index];
+			const bool ranges = passes::rangeFolder() != nullptr;
+			std::vector<engine::ArgumentConstraint> constraints;
+			for (uint32_t i = 0; i < engine::details::FunctionState::MAX_PROFILED; ++i) {
+				const auto& parameter = function.parameters[i];
+				const auto seen = parameter.seen.load(std::memory_order_relaxed);
+				if ((function.specializable >> i & 1u) == 0 || seen == 0) {
+					continue;
+				}
+				if (seen == 1) {
+					const auto value = static_cast<int64_t>(parameter.first.load(std::memory_order_relaxed));
+					constraints.push_back({i, value, value});
+				} else if (ranges) {
+					if (const auto constraint =
+					        signClass(i, function.widths[i], parameter.low.load(std::memory_order_relaxed),
+					                  parameter.high.load(std::memory_order_relaxed))) {
+						constraints.push_back(*constraint);
+					}
+				}
+			}
+			if (constraints.empty()) {
+				return;
+			}
+			function.candidateRequested.store(true, std::memory_order_release);
+			submitVariant(source, function, std::move(constraints), true);
+		} catch (...) {
+			// (a call must not fail because its function could not be queued)
+		}
+	}
+
+	void variantHot(uint32_t index, const uint64_t* words) noexcept override {
+		try {
+			const auto& source = functions_;
+			if (source == nullptr || index >= source->table->functions.size()) {
+				return;
+			}
+			auto& function = source->table->functions[index];
+			std::vector<engine::ArgumentConstraint> constraints;
+			for (uint32_t i = 0; i < engine::details::FunctionState::MAX_PROFILED; ++i) {
+				if ((function.shape.load(std::memory_order_relaxed) >> i & 1u) != 0) {
+					const auto value = static_cast<int64_t>(words[i]);
+					constraints.push_back({i, value, value});
+				}
+			}
+			if (!constraints.empty()) {
+				submitVariant(source, function, std::move(constraints), false);
+			}
+		} catch (...) {
+		}
+	}
+
 private:
+	void submitVariant(const std::shared_ptr<const FunctionTiering>& source, engine::details::FunctionState& function,
+	                   std::vector<engine::ArgumentConstraint> constraints, bool fromProfile) {
+		const auto service = service_.lock();
+		const auto module = module_.lock();
+		if (service == nullptr || module == nullptr) {
+			return;
+		}
+		VariantPlan plan;
+		plan.constraints = std::make_shared<std::vector<engine::ArgumentConstraint>>(std::move(constraints));
+		plan.fromProfile = fromProfile;
+		plan.ordinal = variants_.fetch_add(1, std::memory_order_relaxed);
+		const auto shared = plan.constraints;
+		auto compile = compileFunctionOf(source, function, std::move(plan));
+		// counted until the job ends, whichever way: `PromotionService::publish` takes it back
+		module->countPendingVariant(function, 1);
+		(void) submit(*service, std::make_shared<PromotionJob>(
+		                            module_, std::move(compile),
+		                            PromotionJob::FunctionTarget {source->table, &function, shared, true}));
+	}
+
+	bool submit(PromotionService& service, const std::shared_ptr<PromotionJob>& job) {
+		{
+			const std::lock_guard<std::mutex> lock(mutex_);
+			std::erase_if(functionJobs_, [](const std::weak_ptr<PromotionJob>& entry) { return entry.expired(); });
+			functionJobs_.push_back(job);
+		}
+		return service.submit(job);
+	}
+
 	std::shared_ptr<PromotionJob> job_;
 	std::weak_ptr<PromotionService> service_;
 	TierBackends backends_;
+	std::weak_ptr<engine::details::ModuleState> module_;
+	std::shared_ptr<const FunctionTiering> functions_; // null for a module that is promoted only as a whole
+	std::mutex mutex_;
+	std::vector<std::weak_ptr<PromotionJob>> functionJobs_; // guarded by mutex_; cancelled with the module
+	std::atomic<size_t> variants_ {0};
 };
 
 } // namespace
@@ -156,15 +469,31 @@ TieredJITCompiler::TieredJITCompiler(engine::Options options, common::ArenaPool&
 	}
 	config_.promotionDelay = std::chrono::milliseconds(delay);
 
+	const auto threshold = options.getOptionOrDefault(
+	    "engine.tiered.hotThreshold", static_cast<int>(engine::TieredCompilationConfig::DEFAULT_HOT_THRESHOLD));
+	if (threshold < 1) {
+		throw RuntimeException("engine.tiered.hotThreshold must be at least 1, not " + std::to_string(threshold));
+	}
+	config_.hotThreshold = static_cast<uint64_t>(threshold);
+	config_.specialize = options.getOptionOrDefault("engine.tiered.specialize", true);
+	const auto variants =
+	    options.getOptionOrDefault("engine.tiered.maxVariants", static_cast<int>(config_.maxVariants));
+	if (variants < 0) {
+		throw RuntimeException("engine.tiered.maxVariants must not be negative, not " + std::to_string(variants));
+	}
+	config_.maxVariants = static_cast<uint32_t>(variants);
+
 	const auto promotion = options.getOptionOrDefault<std::string>("engine.tiered.promotion", "");
 	if (promotion == "manual") {
 		config_.policy = engine::PromotionPolicy::manual;
+	} else if (promotion == "eager") {
+		config_.policy = engine::PromotionPolicy::eager;
 	} else if (promotion == "none") {
 		// `none` is the internal target of the deprecated alias only (11 §4.4)
 		throw RuntimeException("engine.tiered.promotion=none is not a policy; use engine.backend=<x> to compile "
 		                       "single-tier with one backend");
-	} else if (!promotion.empty() && promotion != "eager") {
-		throw RuntimeException("engine.tiered.promotion does not accept '" + promotion + "'; use eager or manual");
+	} else if (!promotion.empty() && promotion != "hot") {
+		throw RuntimeException("engine.tiered.promotion does not accept '" + promotion + "'; use hot, eager or manual");
 	}
 	// The deprecated alias wins over its target (11 §4.7)
 	if (options.hasOption("engine.tiered.backgroundPromotion")) {
@@ -245,13 +574,7 @@ std::unique_ptr<Executable> TieredJITCompiler::compileTier(const Frontend& front
 	}
 	statistics->set("tier", plan.label);
 
-	if (moduleOptions.getOptionOrDefault("engine.logStatistics", false)) {
-		const auto id = statistics->find("compilation.unitId") != nullptr
-		                    ? std::get<std::string>(*statistics->find("compilation.unitId"))
-		                    : std::string {};
-		log::info("\n{}", statistics->formatReport(id, plan.backend));
-	}
-	appendStatisticsToFile(*statistics);
+	reportStatistics(moduleOptions, *statistics, plan.backend);
 
 	executable->setCompilationStatistics(std::static_pointer_cast<const CompilationStatistics>(std::move(statistics)));
 	return executable;
@@ -310,14 +633,25 @@ std::shared_ptr<PromotionJob> TieredJITCompiler::createPromotion(
 			}
 			const auto finished = std::chrono::steady_clock::now();
 			statistics->set("compilation.totalMs", millisecondsBetween(run.started, finished));
-			if (options.getOptionOrDefault("engine.logStatistics", false)) {
-				log::info("\n{}", statistics->formatReport(unitId, backend));
-			}
-			appendStatisticsToFile(*statistics);
+			reportStatistics(options, *statistics, backend, &unitId);
 			executable->setCompilationStatistics(
 			    std::static_pointer_cast<const CompilationStatistics>(std::move(statistics)));
 			return executable;
 		};
+	}
+	// Unless the module is promoted at once and as a whole, its functions are units of their own: counted by their
+	// handles and promoted one by one (20-function-tiering.md §3). The job of the module keeps what they compile from.
+	std::shared_ptr<FunctionTiering> functions;
+	if (config_.policy != engine::PromotionPolicy::eager) {
+		functions = std::make_shared<FunctionTiering>();
+		functions->pipeline = &pipeline_;
+		functions->backend = config_.tier1.backend;
+		functions->tier0UnitId = tier0UnitId;
+		functions->unit = unit;
+		functions->options = options;
+		functions->specialize = config_.specialize && config_.maxVariants != 0;
+		functions->table = makeFunctionTable(*state, *unit->module);
+		state->functions = functions->table;
 	}
 	const bool repeatable = request != nullptr;
 	PromotionJob::CompileFunction compile =
@@ -362,21 +696,55 @@ std::shared_ptr<PromotionJob> TieredJITCompiler::createPromotion(
 		statistics->set("promotion.compileMs", millisecondsBetween(run.started, finished));
 		statistics->set("promotion.timeToTier1Ms", millisecondsBetween(run.submitted, finished));
 		statistics->set("promotion.status", std::string {"done"});
-		if (options.getOptionOrDefault("engine.logStatistics", false)) {
-			log::info("\n{}", statistics->formatReport(unitId, backend));
-		}
-		appendStatisticsToFile(*statistics);
+		reportStatistics(options, *statistics, backend, &unitId);
 		executable->setCompilationStatistics(
 		    std::static_pointer_cast<const CompilationStatistics>(std::move(statistics)));
 		return executable;
 	};
 	auto job = std::make_shared<PromotionJob>(state, std::move(compile), std::move(optimizeTier0), repeatable);
 	state->promotionControl = std::make_unique<JobControl>(
-	    job, service_, engine::details::PromotionControl::TierBackends {config_.tier0.backend, config_.tier1.backend});
-	if (config_.policy == engine::PromotionPolicy::manual) {
+	    job, service_, engine::details::PromotionControl::TierBackends {config_.tier0.backend, config_.tier1.backend},
+	    state, functions);
+	if (config_.policy != engine::PromotionPolicy::eager) {
 		service_->park(job);
 	}
 	return job;
+}
+
+std::shared_ptr<engine::details::FunctionTable>
+TieredJITCompiler::makeFunctionTable(engine::details::ModuleState& owner, const nir::Module& module) const {
+	using engine::details::FunctionState;
+	auto table = std::make_shared<engine::details::FunctionTable>();
+	table->owner = &owner;
+	const bool specialize = config_.specialize && config_.maxVariants != 0;
+	table->maxVariants = specialize ? config_.maxVariants : 0;
+	const bool counted = config_.policy == engine::PromotionPolicy::hot;
+	for (uint32_t f = 0; f < module.functions.size(); ++f) {
+		const auto& record = module.functions[f];
+		if (record.visibility != static_cast<uint8_t>(nir::Visibility::Exported)) {
+			continue; // not callable through a handle: it is promoted with the functions that call it
+		}
+		auto& function = table->functions.emplace_back();
+		function.name = std::string(module.name(record.nameId));
+		function.index = static_cast<uint32_t>(table->functions.size() - 1);
+		function.irFunction = f;
+		if (specialize) {
+			const auto& signature = module.signatures[record.signature];
+			for (uint32_t i = 0; i < signature.paramCount && i < FunctionState::MAX_PROFILED; ++i) {
+				const auto type = nir::typeOf(module.paramType(signature, i));
+				if (type == nir::TypeId::Bool || nir::isInteger(type)) {
+					function.specializable |= 1u << i;
+					function.widths[i] =
+					    static_cast<uint8_t>(type == nir::TypeId::Bool ? 1 : nir::semantics::widthOf(type));
+				}
+			}
+		}
+		if (counted) {
+			function.hotAt.store(std::max<uint64_t>(1, config_.hotThreshold), std::memory_order_relaxed);
+			function.variantAt.store(std::max<uint64_t>(1, config_.hotThreshold), std::memory_order_relaxed);
+		}
+	}
+	return table;
 }
 
 void TieredJITCompiler::compileModule(std::list<CompilableFunction>& functions,
@@ -439,6 +807,7 @@ void TieredJITCompiler::compileConverted(const std::shared_ptr<CacheRequest>& re
 	const auto found = request->findStructural(module);
 	std::string rejected;
 	if (installPayload(found->module, found, moduleOptions, *owner, rejected, request.get())) {
+		request->payloadInstalled();
 		linkStored();
 		owner->compileOptions = std::make_shared<const engine::ModuleOptions>(moduleOptions);
 		request->publish(owner);
@@ -488,15 +857,12 @@ bool TieredJITCompiler::installPayload(const std::shared_ptr<const void>& module
 	if (request != nullptr) {
 		request->describe(*statistics);
 	}
-	if (moduleOptions.getOptionOrDefault("engine.logStatistics", false)) {
-		log::info("\n{}", statistics->formatReport("payload", config_.tier1.backend));
-	}
-	appendStatisticsToFile(*statistics);
+	const std::string unitId = "payload";
+	reportStatistics(moduleOptions, *statistics, config_.tier1.backend, &unitId);
 	loaded.executable->setCompilationStatistics(
 	    std::static_pointer_cast<const CompilationStatistics>(std::move(statistics)));
 	state.persistence = info;
-	state.executable = std::move(loaded.executable);
-	state.tier.store(engine::Tier::tier1, std::memory_order_relaxed);
+	state.setInitialExecutable(std::move(loaded.executable), engine::Tier::tier1);
 	return true;
 }
 
@@ -544,13 +910,13 @@ void TieredJITCompiler::compileModuleFrom(const Frontend& frontend, const engine
 	state->compileOptions = std::make_shared<const engine::ModuleOptions>(moduleOptions);
 	if (!config_.backgroundPromotion) {
 		// Single-tier: compile directly with the high-performance backend, no promotion.
-		state->executable = compileTier(
-		    frontend, moduleOptions, {config_.tier1.backend, TIER1},
-		    [&](const std::shared_ptr<const CompilationUnit>& unit, TierPlan&) {
-			    state->persistence = unit->persistence;
-		    },
-		    request.get());
-		state->tier.store(engine::Tier::tier1, std::memory_order_relaxed);
+		state->setInitialExecutable(compileTier(
+		                                frontend, moduleOptions, {config_.tier1.backend, TIER1},
+		                                [&](const std::shared_ptr<const CompilationUnit>& unit, TierPlan&) {
+			                                state->persistence = unit->persistence;
+		                                },
+		                                request.get()),
+		                            engine::Tier::tier1);
 		return;
 	}
 	const bool eager = config_.policy == engine::PromotionPolicy::eager;
@@ -592,8 +958,7 @@ void TieredJITCompiler::compileModuleFrom(const Frontend& frontend, const engine
 		// new handles start unresolved (§4.5).
 		const std::unique_lock<std::shared_mutex> lock(state->mutex);
 		if (state->version.load(std::memory_order_acquire) == 0) {
-			state->executable = std::move(tier0);
-			state->tier.store(job == nullptr ? engine::Tier::tier1 : engine::Tier::tier0, std::memory_order_relaxed);
+			state->setInitialExecutable(std::move(tier0), job == nullptr ? engine::Tier::tier1 : engine::Tier::tier0);
 		}
 	}
 	tier0.reset(); // a tier-0 executable that lost against tier 1 is freed here, outside the lock

@@ -266,6 +266,12 @@ functions, or uses a slow backend, gives them an executor: `SpecializationExecut
 hands the task to the thread pool of the application. In an engine with two tiers ([engine.md](engine.md)) only the tier-0 compilation
 happens there; the promotion runs on the engine's workers as usual.
 
+**Variants of the engine.** A two-tier engine specializes on its own as well: a function that becomes hot gets a variant for the
+integer arguments that steered it ([engine.md](engine.md#specialized-variants)). It needs no code, sees only the arguments of a
+call, and never traces again. With this plugin linked it also makes a variant for the sign that an argument had on every call,
+folded by the same pass that folds `nautilus_assume_range`. A `SpecializedFunction` knows more (the values your profiles record
+inside the function) and traces again for them; the two do not know of each other and can be used together.
+
 **The function is traced on the thread that compiles.** With `background`, native state that the body reads while tracing (the
 size of a table, a schema) is read while the application runs: it must not change, or be guarded as any data that two threads share.
 If it is not, use `background = false` or call `specialize()` where it is safe.

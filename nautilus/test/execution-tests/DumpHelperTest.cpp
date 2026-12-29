@@ -77,4 +77,22 @@ TEST_CASE("DumpHelperFolderCreationDumpAll") {
 	std::filesystem::remove_all(path);
 }
 
+// A dump that a backend or a plugin names (the handler has no list of them) creates the folder like any other
+TEST_CASE("DumpHelperFolderCreationSingleBackendDump") {
+	static const std::string folderName = "test_SingleBackendDump";
+	const auto path = std::filesystem::temp_directory_path() / "dump" / folderName;
+	if (std::filesystem::exists(path)) {
+		std::filesystem::remove_all(path);
+	}
+
+	nautilus::engine::Options options;
+	options.setOption("dump.after_c_generation", true);
+	const compiler::DumpHandler dumpHandler(options, folderName);
+	dumpHandler.dump("after_nir_tracing", "trace", []() { return "Some fancy text"; });
+	REQUIRE(std::filesystem::exists(path) == false);
+	dumpHandler.dump("after_c_generation", "c", []() { return "Some fancy text"; });
+	REQUIRE(std::filesystem::exists(path / "after_c_generation.c"));
+	std::filesystem::remove_all(path);
+}
+
 } // namespace nautilus

@@ -418,12 +418,12 @@ private:
 		}
 		forEachValue(mi, [&](Ref& r) { r = value(r); });
 		if (op == Op::CondBr) {
-			const uint32_t yes = mi.list[1], no = mi.list[3 + yes];
+			const uint32_t yes = mi.list[1], no = nir::condBrList(mi.list).falseArgc();
 			std::vector<uint32_t> list {mi.list[0]};
 			mi.inst.b = edge(mi.inst.b, mi.list.data() + 2, yes, list);
 			const size_t at = list.size();
 			list.push_back(0);
-			const uint32_t target = edge(mi.list[2 + yes], mi.list.data() + 4 + yes, no, list);
+			const uint32_t target = edge(nir::condBrList(mi.list).falseBlock(), mi.list.data() + 4 + yes, no, list);
 			list[at] = target;
 			mi.list = std::move(list);
 		}
@@ -561,14 +561,17 @@ private:
 			break;
 		case VOp::Cmp: {
 			const auto of = *shapeOf(e_.typeOf(inst.a));
-			const auto predicate = static_cast<uint8_t>(inst.flags & 7), sign = static_cast<uint8_t>(inst.flags & 8);
-			const bool swapped = predicate >= 4; // gt and ge
-			const auto direct = static_cast<uint8_t>(predicate == 1 ? 0 : swapped ? predicate - 2 : predicate);
+			const auto predicate = static_cast<uint8_t>(nir::cmpPredicate(inst.flags)),
+			           sign = static_cast<uint8_t>(inst.flags & nir::CMP_UNSIGNED);
+			const bool swapped = predicate >= nir::CMP_GT; // gt and ge
+			const auto direct = static_cast<uint8_t>(predicate == nir::CMP_NE ? 0
+			                                         : swapped                ? predicate - 2
+			                                                                  : predicate);
 			const Ref a = place_.at(swapped ? inst.b : inst.a), b = place_.at(swapped ? inst.a : inst.b);
 			release(mi);
 			const Ref bits =
 			    call(functionOf(op, of.elem, of.lanes, static_cast<uint8_t>(direct | sign)), {a, b}, TypeId::I64);
-			mask(predicate == 1 ? core(Op::BXor, bits, all(of.lanes)) : bits);
+			mask(predicate == nir::CMP_NE ? core(Op::BXor, bits, all(of.lanes)) : bits);
 			break;
 		}
 		case VOp::Select: {

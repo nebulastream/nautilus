@@ -148,7 +148,7 @@ private:
 
 	void addDependent(const std::shared_ptr<ImportLink>& link, size_t index);
 	/// The module's executable changed: points the slots of the importers at it. Called with the state's mutex held.
-	void onInstalled(const std::shared_ptr<compiler::Executable>& executable);
+	void onInstalled(const engine::details::ModuleState& installed);
 
 	const std::shared_ptr<ModuleRegistry> registry_;
 	const std::string name_;

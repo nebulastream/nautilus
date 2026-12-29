@@ -175,6 +175,64 @@ produce and consume the artifacts of [07-serialization.md](07-serialization.md).
     module that itself uses a `nautilus.cache.` name. A module with raw
     addresses is never stored at L1, where the key would have to vouch
     for them; the statistic `cache.rawAddresses` marks it.
+- **In memory** (`engine.cache.relink`). The artifacts of L2 are kept in the
+  memory of the engine too, in front of the directory or without one, so
+  that modules of one shape share the code within a process. Bounds:
+  `engine.cache.memoryEntries` and `engine.cache.memoryBytes`, LRU,
+  separate from those of L0 and L1. A hit costs the shape, its image and
+  hash, and the link. It is off by default, because every module pays for
+  the shape before its first code, and an engine whose modules never differ
+  only in addresses would keep code that nobody asks for.
+  A module that waited for another thread to generate the code of its shape
+  counts as a hit of L2, not as a miss, with a directory too.
+  - **One object per shape.** What is kept is the artifact without its
+    image, and the image beside it for the comparison. The modules that
+    are linked from it share the artifact, as what a save writes again
+    ([07 §2](07-serialization.md)); the machine code is linked for each.
+  - **L0 keeps such a module from its second request on.** An L0 entry
+    keeps the code of its module alive to spare a compile. A module whose
+    code was linked from the artifact of its shape, or was just kept as
+    that artifact, is made again in 0.2 ms, and one with addresses of its
+    own is never asked for again: 1024 entries of them held 120 MB (117 kB
+    each, x86-64). The first compile of such a module therefore only
+    records its key, with a weak reference: an equal module shares the code
+    while something runs it. The second request makes it an entry, whether
+    it found the reference or linked the code again. The records have
+    bounds of their own, of the size of those of L0, and their eviction is
+    not counted. A module that was compiled while there was no code for its
+    shape, at tier 0 before the first promotion say, is an entry at once.
+  - **Of this build.** An artifact is kept once the checks of the
+    descriptor ([07 §2.2](07-serialization.md)) have passed: what this
+    engine generated, or what it read from the directory and may run.
+    An entry that is found in memory marks its file as used every
+    10 minutes, as a key of L1 does.
+  - **Names for this process.** A function whose calls a handler expands
+    by its address, and that has no name, leaves a module without a shape
+    ("Shapes" above). In memory it is named
+    `nautilus.cache.address.<address>`: within one process the address is
+    the function, and with it the handler. A shape with such a name is
+    kept in memory only and is neither read from nor written to the
+    directory, where the address would mean another function. Entries of
+    extension payloads stay excluded: what lies at such an address is read
+    when the code is generated, and may change while the address stays.
+  - **An image that stays in the process is not verified** when it is read
+    back for the shape: it is the module that the backend compiles in any
+    case. With a directory it is verified, as its readers will.
+  - **Tiering.** A lookup finds the code that a promotion kept, and the
+    module starts at tier 1 ([11 §4.6](11-tiered-compilation.md)). Before
+    there is code, each module of the shape starts at tier 0, and the
+    single flight of the promotions generates the code once. Linking the
+    code of a module of 700 instructions takes less than its tier-0
+    compile with `asmjit` (0.5 ms against 0.7 ms with the trace, x86-64);
+    for a small module it takes longer (0.3 ms against 0.05 ms).
+  - **Other backends.** `asmjit` and `tbc` generate code in about the time
+    that the shape and the link take: 0.7 ms and 0.4 ms for tracing and
+    compiling a module of 700 instructions, against 0.1 ms for the shape
+    and 0.2 ms for the link (x86-64; `mlir` compiles it in 50 ms). A
+    relocatable form of their code would save a fraction of a millisecond
+    per module at best, and with tiering a module of a known shape skips
+    tier 0 in any case. `cpp` takes 20 ms and more, nearly all of it the
+    system compiler, and is for debugging.
 - **Other builds** (`engine.cache.acrossBuilds`). A payload is bound to
   the build that made it ([07 §2.2](07-serialization.md)) because nothing
   else is known to mean the same in two builds. With shapes, the key of an

@@ -52,8 +52,11 @@ Test binaries (Catch2) under `build/<preset>/`:
 | `nautilus/test/execution-tests/nautilus-execution-tests` | the engine end to end: modules, tiers, options, threads, statistics, what single backends do |
 | `nautilus/test/tracing-tests/nautilus-tracing-unit-tests` | tracer internals |
 | `nautilus/test/val-tests/nautilus-value-tests` | `val<T>` semantics |
-| `nautilus/test/common/nautilus-common-tests` | arenas, exception transport, utilities |
+| `nautilus/test/common/nautilus-common-tests` | exception transport (arenas and the chunk pool are in the tracing tests) |
 | `nautilus/test/nir-tests/nautilus-nir-tests` | NIR (0.4): data structures, verifier, text form, canonical form and hash, images, option registry, conformance corpus |
+| `nautilus/test/extension-tests/nautilus-extension-tests` | extensions in NIR: registry, verifier, text form, conversion |
+| `nautilus/test/pass-tests/nautilus-pass-tests` | passes that a plugin adds to the pipeline |
+| `nautilus/test/api-compat/nautilus-api-compat-tests` | the tests of 0.3 that use only the public API, unchanged: if one fails, the API changed |
 | `nautilus/test/c-api-tests/nautilus-c-api-tests` | the C API (`docs/c-api.md`): strict C11 programs on every backend, what the builder rejects, native callees that fail, imports, images, SSA-level NIR (`nautilus/c/ir.h`) |
 | `plugins/<name>/test/nautilus-<name>-tests` | each plugin (`std`, `simd`, `builtin`, `profiling`, `inlining`, …) |
 
@@ -91,9 +94,19 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
   - private members of classes with a trailing underscore (`pipeline_`);
     plain structs without (`ModuleState::executable`);
   - macros and enumerators of `enum` tables `UPPER_CASE`.
-  The `.clang-tidy` naming section is older than the code and not enforced;
-  the code is the reference.
+  No tool checks the names; the code is the reference.
+- `.clang-tidy` has a small set of checks that hold for the code as it is. CI
+  runs them on the lines a pull request changes, and so does
+  `tools/ci/clang-tidy-changed.sh build/dev` (needs `clang-tidy-diff`).
 - Comments explain *why*; keep their density close to the surrounding code.
+- **Errors** have three kinds, and the type says which:
+  - *The user's code is wrong* (a traced function, a module, an option): an exception the user can catch, with a
+    message that names what to change. In the tracer it is a diagnostic with a `NAUT-T` code
+    (`docs/diagnostics.md`); elsewhere `RuntimeException`, or the type of the subsystem (`LinkError`, `ImageError`,
+    `RegistrationError`, `ApiError`, `GPUException`). A wrong option value is `std::invalid_argument`.
+  - *The input is valid and this backend or pass cannot do it*: `NotImplementedException`, which names the backend.
+  - *Nautilus is wrong* (an invariant does not hold): `std::logic_error`. Never one of the above, so that a caller
+    who handles the user's errors does not swallow it.
 
 ## 5. Where things are
 
@@ -114,7 +127,7 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 | `plugins/` | `std`, `simd`, `builtin`, `specialization`, `inlining`, `gpu`, `profiling`, `cache` (off by default, on in the presets), `lint` (clang-tidy checks, off by default), each with its own tests |
 | `nautilus/test/` | tests (§3, `nautilus/test/README.md`), `common/` the harness, `data/` reference dumps, `benchmark/`, `fuzz/` |
 | `docs/` | user documentation; `docs/options.md` lists every option, `docs/diagnostics.md` every diagnostic code, `docs/vectorization.md` explains `simd.vectorize`. The target `nautilus-doc-examples` compiles every C++ and C example (`tools/doc-check/doc-examples.py` describes the annotations) |
-| `tools/` | playground (web UI, and an MCP server with the tools `compile`, `stages`, `run`, `benchmark`, `explain`: `tools/playground/README.md`), `tools/agent/` (`affected-tests`: the test targets for changed files), `tools/ci/` (`run-tests.sh <directory>`: the tests of a build directory in parallel, each part with its own `TMPDIR`), stencil generator for `tbc`, perf helpers, `nir-opt` (`nautilus-nir-opt`: read, verify, print, hash NIR), `nir-run` (`nautilus-nir-run`: compile `.nir` with a NIR backend and run its `; run` directives), `gpu-validate` (validation of the GPU plugin on hardware) |
+| `tools/` | playground (web UI, and an MCP server with the tools `compile`, `stages`, `run`, `benchmark`, `explain`: `tools/playground/README.md`), `tools/agent/` (`affected-tests`: the test targets for changed files), `tools/ci/` (`run-tests.sh <directory>`: the tests of a build directory in parallel, each part with its own `TMPDIR`; `clang-tidy-changed.sh <build directory>`: clang-tidy on the changed lines; `check-option-defaults.py`: the defaults that the code reads options with against the registry), stencil generator for `tbc`, perf helpers, `nir-opt` (`nautilus-nir-opt`: read, verify, print, hash NIR), `nir-run` (`nautilus-nir-run`: compile `.nir` with a NIR backend and run its `; run` directives), `gpu-validate` (validation of the GPU plugin on hardware) |
 
 ## 6. Debugging and measuring
 

@@ -14,7 +14,15 @@ set(STD_SOURCES
 )
 
 if (ENABLE_MLIR_BACKEND)
-    list(APPEND STD_SOURCES src/MLIRMathIntrinsics.cpp src/MLIRBitIntrinsics.cpp src/MLIRAtomicIntrinsics.cpp src/StdPluginInit.cpp)
+    list(APPEND STD_SOURCES src/MLIRMathIntrinsics.cpp src/MLIRBitIntrinsics.cpp src/MLIRAtomicIntrinsics.cpp)
+endif ()
+
+if (ENABLE_ASMJIT_BACKEND)
+    list(APPEND STD_SOURCES src/AsmJitBitIntrinsics.cpp)
+endif ()
+
+if (ENABLE_MLIR_BACKEND OR ENABLE_ASMJIT_BACKEND)
+    list(APPEND STD_SOURCES src/StdPluginInit.cpp)
 endif ()
 
 target_sources(nautilus-std PRIVATE ${STD_SOURCES})
@@ -28,11 +36,18 @@ target_include_directories(nautilus-std PRIVATE
 
 target_link_libraries(nautilus-std PUBLIC nautilus)
 
-if (ENABLE_MLIR_BACKEND)
-    find_package(MLIR REQUIRED CONFIG)
-    # MLIR intrinsics need access to nautilus internal headers and MLIR/LLVM
+if (ENABLE_MLIR_BACKEND OR ENABLE_ASMJIT_BACKEND)
+    # The handlers of both backends need access to nautilus internal headers.
     target_include_directories(nautilus-std PRIVATE
             $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/nautilus/src>)
+endif ()
+
+if (ENABLE_ASMJIT_BACKEND)
+    target_link_libraries(nautilus-std PRIVATE asmjit)
+endif ()
+
+if (ENABLE_MLIR_BACKEND)
+    find_package(MLIR REQUIRED CONFIG)
     target_include_directories(nautilus-std SYSTEM PRIVATE
             $<BUILD_INTERFACE:${MLIR_INCLUDE_DIRS}>)
     target_link_libraries(nautilus-std PRIVATE

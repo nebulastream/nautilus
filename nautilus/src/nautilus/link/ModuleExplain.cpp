@@ -1,6 +1,7 @@
 #include "nautilus/Module.hpp"
 #include "nautilus/link/ModuleRegistry.hpp"
 #include "nautilus/nir/Module.hpp"
+#include "nautilus/nir/Names.hpp"
 #include "nautilus/nir/Records.hpp"
 #include "nautilus/persist/Persistence.hpp"
 #include <fmt/format.h>
@@ -48,14 +49,10 @@ const char* promotionName(PromotionState state) {
 
 std::vector<std::string> attributeNames(uint32_t bits) {
 	std::vector<std::string> names;
-	const std::pair<uint32_t, const char*> table[] = {
-	    {nir::AttrNoArgRead, "noArgRead"},     {nir::AttrNoArgWrite, "noArgWrite"},
-	    {nir::AttrNoOtherRead, "noOtherRead"}, {nir::AttrNoOtherWrite, "noOtherWrite"},
-	    {nir::AttrNoUnwind, "noUnwind"},       {nir::AttrWillReturn, "willReturn"},
-	};
-	for (const auto& [bit, name] : table) {
-		if ((bits & bit) != 0) {
-			names.emplace_back(name);
+	// the guarantees, without the mark that a user declared them
+	for (uint32_t bit = 0; (nir::GUARANTEE_MASK >> bit) != 0; ++bit) {
+		if ((bits & nir::GUARANTEE_MASK & (1u << bit)) != 0) {
+			names.emplace_back(nir::ATTRIBUTE_NAMES[bit]);
 		}
 	}
 	return names;
@@ -137,8 +134,6 @@ void appendJsonStrings(std::string& out, const std::vector<std::string>& values)
 void appendJsonPending(std::string& out, const ModuleExplanation::Pending& pending) {
 	out += fmt::format("{{\"available\":{},\"status\":", pending.available ? "true" : "false");
 	appendJsonString(out, pending.status);
-	out += ",\"milestone\":";
-	appendJsonString(out, pending.milestone);
 	out += ",\"details\":[";
 	for (size_t i = 0; i < pending.details.size(); ++i) {
 		out += i == 0 ? "" : ",";
@@ -197,7 +192,6 @@ ModuleExplanation CompiledModule::explain() const {
 	if (const auto& persistence = state_->persistence; persistence != nullptr) {
 		auto& p = report.persistability;
 		p.available = true;
-		p.milestone = "M5.3";
 		if (persistence->eligibility().eligible()) {
 			p.status = "eligible";
 		} else {
@@ -240,13 +234,39 @@ ModuleExplanation CompiledModule::explain() const {
 		report.importedModules = handle->importedModules();
 		module = handle->module();
 	}
+	// The functions as units of tiering: each has a tier, a count and variants of its own.
+	if (const auto table = functionTable(); table != nullptr) {
+		for (const auto& function : table->functions) {
+			const auto status = functionStatus(function.name);
+			ModuleExplanation::Tiering entry;
+			entry.name = function.name;
+			entry.tier = tierName(status.tier);
+			entry.promotion = promotionName(status.promotion.state);
+			entry.promotionError = status.promotion.error;
+			entry.calls = status.calls;
+			for (const auto& variant : status.variants) {
+				entry.variants.push_back(toString(variant.constraints));
+			}
+			entry.guardFailures = status.guardFailures;
+			report.tiering.push_back(std::move(entry));
+		}
+	}
+	const auto tierOf = [&report](const std::string& function) -> const std::string& {
+		for (const auto& entry : report.tiering) {
+			if (entry.name == function) {
+				return entry.tier;
+			}
+		}
+		return report.tier;
+	};
 	if (module != nullptr) {
 		report.functionsAvailable = true;
 		for (const auto& function : module->functions) {
 			ModuleExplanation::Function entry;
 			entry.name = std::string {module->name(function.nameId)};
-			entry.tier = report.tier;
-			entry.backend = report.backend;
+			entry.tier = tierOf(entry.name);
+			// a function that was promoted alone runs the backend of tier 1, whatever its module runs
+			entry.backend = entry.tier == report.tier ? report.backend : report.tiers.back().backend;
 			entry.blocks = function.blockCount;
 			entry.instructions = function.instCount;
 			entry.attributes = attributeNames(function.attrs);
@@ -287,6 +307,16 @@ std::string ModuleExplanation::toString() const {
 		out += fmt::format("function {}: {} blocks, {} instructions, {}{}, attributes [{}]\n", f.name, f.blocks,
 		                   f.instructions, f.tier, f.backend.empty() ? "" : " on " + f.backend, attributesText);
 	}
+	for (const auto& t : tiering) {
+		out += fmt::format("tiering {}: {}, {} calls counted, promotion {}{}\n", t.name, t.tier, t.calls, t.promotion,
+		                   t.promotionError.empty() ? "" : " (" + t.promotionError + ")");
+		for (const auto& variant : t.variants) {
+			out += fmt::format("  variant for {}\n", variant);
+		}
+		if (t.guardFailures != 0) {
+			out += fmt::format("  {} calls that no variant accepted\n", t.guardFailures);
+		}
+	}
 	for (const auto& k : kernels) {
 		out += fmt::format("kernel {}: on {}", k.name, k.device);
 		for (const auto& [resource, value] : k.resources) {
@@ -294,11 +324,11 @@ std::string ModuleExplanation::toString() const {
 		}
 		out += '\n';
 	}
-	out += fmt::format("persistability = {} ({})\n", persistability.status, persistability.milestone);
+	out += fmt::format("persistability = {}\n", persistability.status);
 	for (const auto& d : persistability.details) {
 		out += "  " + d + "\n";
 	}
-	out += fmt::format("inlining = {} ({})\n", inlining.status, inlining.milestone);
+	out += fmt::format("inlining = {}\n", inlining.status);
 	for (const auto& d : inlining.details) {
 		out += "  " + d + "\n";
 	}
@@ -348,6 +378,21 @@ std::string ModuleExplanation::toJson() const {
 		out += fmt::format(",\"blocks\":{},\"instructions\":{},\"exported\":{},\"attributes\":", f.blocks,
 		                   f.instructions, f.exported ? "true" : "false");
 		appendJsonStrings(out, f.attributes);
+		out += '}';
+	}
+	out += "],\"tiering\":[";
+	for (size_t i = 0; i < tiering.size(); ++i) {
+		const auto& t = tiering[i];
+		out += i == 0 ? "{\"name\":" : ",{\"name\":";
+		appendJsonString(out, t.name);
+		out += ",\"tier\":";
+		appendJsonString(out, t.tier);
+		out += ",\"promotion\":{\"status\":";
+		appendJsonString(out, t.promotion);
+		out += ",\"error\":";
+		appendJsonString(out, t.promotionError);
+		out += fmt::format("}},\"calls\":{},\"guardFailures\":{},\"variants\":", t.calls, t.guardFailures);
+		appendJsonStrings(out, t.variants);
 		out += '}';
 	}
 	out += "],\"kernels\":[";

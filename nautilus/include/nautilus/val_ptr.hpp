@@ -1308,18 +1308,32 @@ val<bool> inline operator!(const val<Element&>& element) {
 	}
 }
 
-// As for val<bool>, `&&` and `||` evaluate both operands, unless ENABLE_SHORT_CIRCUIT_BOOL leaves them to the built-in
-// operators, which branch on operator bool (see val_bool.hpp).
+namespace details {
+/// An element is an operand of `&&` and `||` like the val of its type: its truth is a load and a comparison, which the
+/// compiled code skips with the operand (see val_bool.hpp).
+template <typename Element>
+    requires std::is_arithmetic_v<Element>
+struct truth_of<val<Element&>> {
+	static constexpr bool traced = true;
+	static val<bool> get(const val<Element&>& element) {
+		return truthValue(element);
+	}
+};
+} // namespace details
+
+// `&&` and `||` of an element and a value that C++ knows (a literal, a static_val). Those of two values of the trace
+// are the operators of val_bool.hpp, and with ENABLE_SHORT_CIRCUIT_BOOL all of them are the built-in operators, which
+// branch on operator bool.
 #ifndef ENABLE_SHORT_CIRCUIT_BOOL
 #define NAUTILUS_ELEMENT_LOGICAL_OPERATOR(OP)                                                                          \
 	template <typename Element, details::is_condition Operand>                                                         \
-	    requires std::is_arithmetic_v<Element>                                                                         \
+	    requires(std::is_arithmetic_v<Element> && !details::traced_condition<Operand>)                                 \
 	val<bool> inline operator OP(const val<Element&>& left, const Operand& right) {                                    \
 		const val<bool>& truth = details::truthValue(left);                                                            \
 		return truth OP details::truthValue(right);                                                                    \
 	}                                                                                                                  \
 	template <details::is_condition Operand, typename Element>                                                         \
-	    requires(std::is_arithmetic_v<Element> && !details::is_element_val<Operand>)                                   \
+	    requires(std::is_arithmetic_v<Element> && !details::traced_condition<Operand>)                                 \
 	val<bool> inline operator OP(const Operand& left, const val<Element&>& right) {                                    \
 		const auto& truth = details::truthValue(left);                                                                 \
 		return truth OP details::truthValue(right);                                                                    \

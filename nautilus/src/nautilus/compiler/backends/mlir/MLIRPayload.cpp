@@ -249,7 +249,7 @@ void* resolveImport(const nir::Module& module, const nir::PayloadImport& import,
 bool transformsModule(const engine::Options& options) {
 	const auto& hooks = getLLVMBackendHooks();
 	return options.getOptionOrDefault("mlir.inline_invoke_calls", false) &&
-	       (hooks.preOptModuleTransform || hooks.jitSymbolContributor || hooks.callNameOverride);
+	       (hooks.preOptModuleTransform || hooks.jitSymbolAddress || hooks.callNameOverride);
 }
 
 /// Whether the plugin behind the transform can say what it put into a module (LLVMBackendHooks.hpp).
@@ -336,7 +336,8 @@ std::string importTransformedNames(llvm::Module& llvmModule, const std::map<std:
                                    std::vector<nir::PayloadImport>& imports) {
 	std::vector<llvm::GlobalValue*> declarations;
 	for (auto& global : llvmModule.global_values()) {
-		if (global.isDeclaration()) {
+		// a constant whose value the optimizer knew is one too
+		if (global.isDeclarationForLinker()) {
 			declarations.push_back(&global);
 		}
 	}
@@ -399,6 +400,13 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 		return {nullptr, "cancelled"};
 	}
 	const auto start = std::chrono::steady_clock::now();
+	auto phaseStart = start;
+	const auto endPhase = [&](const char* name) {
+		if (statistics != nullptr) {
+			statistics->recordTimingMs(name, phaseStart);
+		}
+		phaseStart = std::chrono::steady_clock::now();
+	};
 	auto& state = MLIRThreadState::current();
 	auto& context = state.context(options.getOptionOrDefault("mlir.enableMultithreading", false));
 	auto& machine = state.targetMachineFor(options.getOptionOrDefault<std::string>("engine.mlir.targetCpu", "host"),
@@ -410,6 +418,7 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 	}
 	auto lowered =
 	    lowerNirToMLIR(context, *module, compileContext.host, options, &intrinsics, nullptr, NirLinkage::Persistable);
+	endPhase("artifact.payloadLowering.ms");
 	if (cancelled()) {
 		return {nullptr, "cancelled"};
 	}
@@ -430,6 +439,7 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 		return {nullptr, "embeddedAddress"};
 	}
 	markAddressBarriers(*llvmModule);
+	endPhase("artifact.payloadMlir.ms");
 	if (cancelled()) {
 		return {nullptr, "cancelled"};
 	}
@@ -457,6 +467,7 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 			}
 		}
 	}
+	endPhase("artifact.payloadOptimize.ms");
 	if (cancelled()) {
 		return {nullptr, "cancelled"};
 	}
@@ -464,6 +475,7 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 	if (!object) {
 		throw RuntimeException("Could not generate the object of a payload: " + llvm::toString(object.takeError()));
 	}
+	endPhase("artifact.payloadCodegen.ms");
 
 	auto payload = std::make_shared<nir::NativePayload>();
 	const auto* begin = reinterpret_cast<const uint8_t*>((*object)->getBufferStart());
@@ -526,11 +538,19 @@ std::string MLIRNirBackend::payloadTarget(const engine::Options& options) const 
 	if (!platformHasPayloads()) {
 		return {};
 	}
-	const auto& machine = MLIRThreadState::current().targetMachineFor(
-	    options.getOptionOrDefault<std::string>("engine.mlir.targetCpu", "host"), CODEGEN_LEVEL, /*relocatable=*/true);
-	return std::string(LLVM_VERSION_STRING) + "\n" + machine.getTargetTriple().str() + "\n" +
-	       machine.createDataLayout().getStringRepresentation() + "\n" + machine.getTargetCPU().str() + "\n" +
-	       featuresOf(machine);
+	// A cache asks for every module that it looks up, and the text of a CPU never changes. Per thread, as the machines.
+	const auto cpu = options.getOptionOrDefault<std::string>("engine.mlir.targetCpu", "host");
+	static thread_local std::map<std::string, std::string> texts;
+	auto text = texts.find(cpu);
+	if (text == texts.end()) {
+		const auto& machine = MLIRThreadState::current().targetMachineFor(cpu, CODEGEN_LEVEL, /*relocatable=*/true);
+		text = texts
+		           .emplace(cpu, std::string(LLVM_VERSION_STRING) + "\n" + machine.getTargetTriple().str() + "\n" +
+		                             machine.createDataLayout().getStringRepresentation() + "\n" +
+		                             machine.getTargetCPU().str() + "\n" + featuresOf(machine))
+		           .first;
+	}
+	return text->second;
 }
 
 nirbackend::LoadedPayload MLIRNirBackend::loadPayload(const std::shared_ptr<const nir::Module>& module,

@@ -257,7 +257,8 @@ bool FlatTrace::atOperation() {
 
 bool FlatTrace::atBranch() {
 	const auto id = recordAhead();
-	return id != nir::NONE && recs[id].op == static_cast<uint16_t>(nir::Op::CondBr);
+	return id != nir::NONE && recs[id].op == static_cast<uint16_t>(nir::Op::CondBr) &&
+	       conds[recs[id].c].shortCircuit == 0;
 }
 
 const nir::Inst& FlatTrace::currentRecord() {
@@ -400,6 +401,71 @@ uint32_t FlatTrace::processControlFlowMerge(uint32_t op, const OperandConstants&
 		std::replace(preds.begin(), preds.end(), previousCurrent, merged);
 	});
 	return merged;
+}
+
+uint32_t FlatTrace::splitShortCircuit(uint32_t marker, bool isAnd, uint32_t probability) {
+	const uint32_t head = meta[marker].block;
+	const uint32_t rhs = createBlock();
+	const uint32_t join = createBlock();
+	blocks[rhs].region = blocks[head].region;
+	// the ids of a block increase, and so do those of the two halves: the branch that ends the head is a new record
+	auto& headOps = blocks[head].ops;
+	const auto position =
+	    static_cast<size_t>(std::upper_bound(headOps.begin(), headOps.end(), marker) - headOps.begin());
+	auto& rhsOps = blocks[rhs].ops;
+	rhsOps.append(headOps.begin() + position, headOps.end());
+	for (auto id : rhsOps) {
+		meta[id].block = rhs;
+	}
+	headOps.truncate(position);
+	if (!rhsOps.empty()) {
+		// the successors of the moved records have the new block as their predecessor
+		nir::Inst last = recs[rhsOps.back()];
+		forEachTarget(last, [&](uint32_t& target) {
+			auto& preds = blocks[target].preds;
+			std::replace(preds.begin(), preds.end(), head, rhs);
+		});
+	}
+	const auto condIndex = static_cast<uint32_t>(conds.size());
+	conds.push_back({probability, isAnd ? join : rhs});
+	conds.back().falseExplored = true;
+	conds.back().shortCircuit = isAnd ? SHORT_CIRCUIT_AND : SHORT_CIRCUIT_OR;
+	nir::Inst branch {};
+	branch.op = static_cast<uint16_t>(nir::Op::CondBr);
+	branch.a = marker;
+	branch.b = isAnd ? rhs : join;
+	branch.c = condIndex;
+	// an operation of its own: a replay steps over the marker and then enters the block of the right operand
+	appendTo(head, branch, RecGroup);
+	addPred(rhs, head);
+	addPred(join, head);
+	if (currentBlock_ == head) {
+		currentBlock_ = rhs;
+		cursor_ = blocks[rhs].ops.empty() ? 0 : static_cast<uint32_t>(blocks[rhs].ops.size() - 1);
+	}
+	return join;
+}
+
+bool FlatTrace::isShortCircuit(uint32_t marker) const {
+	const auto& ops = blocks[meta[marker].block].ops;
+	const auto next = std::upper_bound(ops.begin(), ops.end(), marker);
+	return next != ops.end() && recs[*next].op == static_cast<uint16_t>(nir::Op::CondBr) &&
+	       conds[recs[*next].c].shortCircuit != 0;
+}
+
+void FlatTrace::enterShortCircuit() {
+	const auto& ops = blocks[currentBlock_].ops;
+	if (cursor_ >= ops.size()) {
+		return;
+	}
+	const auto& record = recs[ops[cursor_]];
+	if (record.op != static_cast<uint16_t>(nir::Op::CondBr)) {
+		return;
+	}
+	const auto& cond = conds[record.c];
+	if (cond.shortCircuit != 0) {
+		setCurrentBlock(cond.shortCircuit == SHORT_CIRCUIT_AND ? record.b : cond.falseBlock);
+	}
 }
 
 FlatTrace::Checkpoint FlatTrace::checkpoint(uint32_t entryBlock) {

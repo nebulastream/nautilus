@@ -349,31 +349,32 @@ BaseReg A64VectorLowering::shift(bool left, const nir::Inst& inst, Shape s) {
 		cc.neg(full(amount, size), full(amount, size));
 	}
 	const Vec d = full(result, size), a = full(vec(inst.a), size), by = full(amount, size);
-	left || (inst.flags & 1) != 0 ? cc.ushl(d, a, by) : cc.sshl(d, a, by);
+	left || nir::hasUnsignedBit(inst.flags) ? cc.ushl(d, a, by) : cc.sshl(d, a, by);
 	return result;
 }
 
 BaseReg A64VectorLowering::compare(const nir::Inst& inst) {
 	const auto s = shapeOf(inst.a);
 	const uint32_t size = sizeOf(s.elem);
-	const unsigned predicate = inst.flags & 7;
+	const unsigned predicate = nir::cmpPredicate(inst.flags);
 	const Vec result = cc.newVecQ(), d = full(result, size);
 	Vec a = full(vec(inst.a), size), b = full(vec(inst.b), size);
-	if (predicate == 2 || predicate == 3) { // a < b, a <= b
+	if (predicate == nir::CMP_LT || predicate == nir::CMP_LE) { // a < b, a <= b
 		std::swap(a, b);
 	}
-	const bool isUnsigned = (inst.flags & 8) != 0, orEqual = predicate == 3 || predicate == 5;
+	const bool isUnsigned = nir::cmpIsUnsigned(inst.flags),
+	           orEqual = predicate == nir::CMP_LE || predicate == nir::CMP_GE;
 	if (isFloat(s.elem)) {
 		// false for NaN, except `!=`
-		predicate < 2 ? cc.fcmeq(d, a, b) : orEqual ? cc.fcmge(d, a, b) : cc.fcmgt(d, a, b);
-	} else if (predicate < 2) {
+		predicate < nir::CMP_LT ? cc.fcmeq(d, a, b) : orEqual ? cc.fcmge(d, a, b) : cc.fcmgt(d, a, b);
+	} else if (predicate < nir::CMP_LT) {
 		cc.cmeq(d, a, b);
 	} else if (orEqual) {
 		isUnsigned ? cc.cmhs(d, a, b) : cc.cmge(d, a, b);
 	} else {
 		isUnsigned ? cc.cmhi(d, a, b) : cc.cmgt(d, a, b);
 	}
-	if (predicate == 1) {
+	if (predicate == nir::CMP_NE) {
 		invert(result, result);
 	}
 	extend(result, result, size, maskLane(s.lanes), true);
@@ -401,45 +402,46 @@ BaseReg A64VectorLowering::cast(const nir::Inst& inst, Shape to) {
 		return m;
 	}
 	const uint32_t fromSize = sizeOf(from.elem), toSize = sizeOf(to.elem);
-	const unsigned kind = inst.flags & 15;
+	const auto kind = nir::castKind(inst.flags);
 	const Vec d = cc.newVecQ();
 	Vec v = vec(inst.a);
 	switch (kind) {
-	case 0:
-	case 1:
-		extend(d, v, fromSize, toSize, kind == 0);
+	case nir::CastKind::Sext:
+	case nir::CastKind::Zext:
+		extend(d, v, fromSize, toSize, kind == nir::CastKind::Sext);
 		break;
-	case 2:
+	case nir::CastKind::Trunc:
 		truncate(d, v, fromSize, toSize);
 		break;
-	case 3:
-	case 4:
+	case nir::CastKind::SiToFp:
+	case nir::CastKind::UiToFp:
 		if (fromSize < toSize) {
-			extend(d, v, fromSize, toSize, kind == 3);
+			extend(d, v, fromSize, toSize, kind == nir::CastKind::SiToFp);
 			v = d;
 		}
-		kind == 3 ? cc.scvtf(full(d, toSize), full(v, toSize)) : cc.ucvtf(full(d, toSize), full(v, toSize));
+		kind == nir::CastKind::SiToFp ? cc.scvtf(full(d, toSize), full(v, toSize))
+		                              : cc.ucvtf(full(d, toSize), full(v, toSize));
 		break;
-	case 5:
-	case 6:
+	case nir::CastKind::FpToSi:
+	case nir::CastKind::FpToUi:
 		// the instructions saturate and give 0 for NaN, as the operation does (D11)
 		if (fromSize < toSize) {
 			cc.fcvtl(d.d2(), v.s2());
 			v = d;
 		}
-		if (const uint32_t at = std::max(fromSize, toSize); kind == 5) {
+		if (const uint32_t at = std::max(fromSize, toSize); kind == nir::CastKind::FpToSi) {
 			cc.fcvtzs(full(d, at), full(v, at));
 		} else {
 			cc.fcvtzu(full(d, at), full(v, at));
 		}
 		if (fromSize > toSize) {
-			kind == 5 ? cc.sqxtn(d.s2(), d.d2()) : cc.uqxtn(d.s2(), d.d2());
+			kind == nir::CastKind::FpToSi ? cc.sqxtn(d.s2(), d.d2()) : cc.uqxtn(d.s2(), d.d2());
 		}
 		break;
-	case 7:
+	case nir::CastKind::FpExt:
 		cc.fcvtl(d.d2(), v.s2());
 		break;
-	case 8:
+	case nir::CastKind::FpTrunc:
 		cc.fcvtn(d.s2(), v.d2());
 		break;
 	default:
@@ -451,11 +453,63 @@ BaseReg A64VectorLowering::cast(const nir::Inst& inst, Shape to) {
 
 // ---- memory and lanes ----
 
-/// Every lane is stored: one that is on to the next place, the others to a slot of the frame.
+namespace {
+
+/// The bytes that `tbl` takes to move the set lanes of a vector of `lanes` lanes of 16 / `lanes` bytes to the front,
+/// one row of 16 for each combination of set lanes; the bytes past them are out of range, which `tbl` makes 0.
+template <uint32_t lanes>
+const std::array<std::array<uint8_t, 16>, size_t(1) << lanes>& packOrders() {
+	static const auto orders = [] {
+		std::array<std::array<uint8_t, 16>, size_t(1) << lanes> rows {};
+		constexpr uint32_t size = 16 / lanes;
+		for (uint32_t set = 0; set < rows.size(); ++set) {
+			rows[set].fill(0xFF);
+			uint32_t to = 0;
+			for (uint32_t k = 0; k < lanes; ++k) {
+				if ((set >> k & 1) != 0) {
+					for (uint32_t byte = 0; byte < size; ++byte) {
+						rows[set][to * size + byte] = static_cast<uint8_t>(k * size + byte);
+					}
+					++to;
+				}
+			}
+		}
+		return rows;
+	}();
+	return orders;
+}
+
+} // namespace
+
+/// Every lane is stored: one that is on to the next place, the others to a slot of the frame. A padded one of four
+/// 32-bit or two 64-bit lanes moves the set lanes to the front with one table lookup and stores the whole register.
 void A64VectorLowering::storePacked(const nir::Inst& inst) {
 	const auto s = shapeOf(inst.b);
 	const uint32_t size = sizeOf(s.elem);
 	const Vec value = vec(inst.b), on = vec(inst.c);
+	if ((inst.flags & 1) != 0 && s.lanes * size == 16 && (s.lanes == 4 || s.lanes == 2)) {
+		// lane k of the mask (all ones or zero) gives bit k of the row's number
+		const std::array<uint32_t, 4> fourBits {1, 2, 4, 8};
+		const std::array<uint64_t, 2> twoBits {1, 2};
+		const Vec bits = cc.newVecQ(), order = cc.newVecQ(), packed = cc.newVecQ();
+		constant(bits, s.lanes == 4 ? static_cast<const void*>(fourBits.data()) : twoBits.data());
+		cc.and_(bits.b16(), on.b16(), bits.b16());
+		const Gp row = cc.newInt64(), table = cc.newInt64();
+		if (s.lanes == 4) {
+			cc.addv(bits.s(), bits.s4());
+			cc.umov(row.w(), bits.s(0));
+		} else {
+			cc.addp(bits.d(), bits.d2());
+			cc.umov(row.x(), bits.d(0));
+		}
+		const void* rows = s.lanes == 4 ? static_cast<const void*>(packOrders<4>().data()) : packOrders<2>().data();
+		cc.mov(table.x(), Imm(reinterpret_cast<uintptr_t>(rows)));
+		cc.add(table.x(), table.x(), row.x(), arm::lsl(4));
+		cc.ldr(order.q(), a64::ptr(table.x()));
+		cc.tbl(packed.b16(), value.b16(), order.b16());
+		cc.str(packed.q(), a64::ptr(in_.gpOperand(inst.a).x()));
+		return;
+	}
 	if (!sink_) {
 		sink_ = cc.newStack(8, 8);
 	}

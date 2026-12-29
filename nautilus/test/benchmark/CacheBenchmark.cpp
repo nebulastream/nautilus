@@ -1,5 +1,6 @@
 // What a request costs with the cache plugin (docs/cache-plugin.md), by the level that answers it. Every sample is the
 // compile of a module and the first call of its function: `mlir` generates its code on the first lookup only.
+#include "Backends.hpp"
 #include "TemporaryDirectory.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Engine.hpp"
@@ -53,13 +54,7 @@ Options optionsFor(const std::string& backend, const std::string& directory = ""
 } // namespace
 
 TEST_CASE("Cache Benchmark") {
-	std::vector<std::string> backends;
-#ifdef ENABLE_ASMJIT_BACKEND
-	backends.emplace_back("asmjit");
-#endif
-#ifdef ENABLE_MLIR_BACKEND
-	backends.emplace_back("mlir");
-#endif
+	const auto backends = testing::availableBackends({"asmjit", "mlir"});
 	for (const auto& backend : backends) {
 		int64_t seed = 0;
 		const testing::TemporaryDirectory directory;

@@ -92,6 +92,11 @@ public:
 
 	void registerSymbols(llvm::function_ref<llvm::orc::SymbolMap(llvm::orc::MangleAndInterner)> symbolMapFn);
 
+	/// What the optimized module refers to and does not define. Empty for a linked object.
+	const std::vector<std::string>& declaredSymbols() const {
+		return declaredSymbols_;
+	}
+
 	llvm::Expected<void*> lookup(llvm::StringRef name);
 
 	/// Generates the machine code of the whole module now. ORC otherwise
@@ -117,6 +122,7 @@ private:
 	ModuleIndex moduleIndex_ = NO_MODULE;
 	/// A function the module defines; looking it up materializes the module.
 	std::string definedFunction_;
+	std::vector<std::string> declaredSymbols_;
 };
 
 } // namespace nautilus::compiler::mlir

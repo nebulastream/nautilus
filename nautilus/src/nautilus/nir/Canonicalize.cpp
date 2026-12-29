@@ -365,10 +365,10 @@ private:
 			uint32_t argc = l[0];
 			out.push_back(argc);
 			args(l + 1, argc);
-			out.push_back(l[1 + argc]);
-			out.push_back(l[2 + argc] == NONE ? NONE : pointer(l[2 + argc]));
+			out.push_back(callList(l).unwind());
+			out.push_back(callList(l).thunk() == NONE ? NONE : pointer(callList(l).thunk()));
 			if (static_cast<Op>(oi.op) == Op::CallIndirect) {
-				out.push_back(l[3 + argc]);
+				out.push_back(callList(l).attrs());
 			}
 			break;
 		}
@@ -378,11 +378,11 @@ private:
 			break;
 		case Op::CondBr: {
 			uint32_t tc = l[1];
-			uint32_t fc = l[3 + tc];
+			uint32_t fc = condBrList(l).falseArgc();
 			out.push_back(l[0]);
 			out.push_back(tc);
 			args(l + 2, tc);
-			out.push_back(l[2 + tc]);
+			out.push_back(condBrList(l).falseBlock());
 			out.push_back(fc);
 			args(l + 4 + tc, fc);
 			break;

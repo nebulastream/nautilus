@@ -682,36 +682,16 @@ decltype(auto) toLogicalOperand(const T& value) {
 	}
 }
 
-template <typename LHS, typename RHS>
-concept number_logical_operands = (is_number_val<LHS>::value && logical_operand<const RHS&>) ||
-                                  (is_number_val<RHS>::value && logical_operand<const LHS&>);
-
 } // namespace details
 
-// Logical operators with a val of a number. They convert their operands to val<bool> and stay data operations. Without
-// these overloads, the built-in operators would convert the operands to a native bool, which is a branch of the trace.
+// `!` of a val of a number converts it to a val<bool> and stays a data operation. Without this overload, the built-in
+// operator would convert the operand to a native bool, which is a branch of the trace. `&&` and `||` are in
+// val_bool.hpp.
 template <typename T>
     requires(details::is_number_val<val<T>>::value)
 auto inline operator!(const val<T>& value) {
 	return !details::toLogicalOperand(value);
 }
-
-// See val_bool.hpp: with ENABLE_SHORT_CIRCUIT_BOOL, && and || are the built-in operators.
-#ifndef ENABLE_SHORT_CIRCUIT_BOOL
-
-template <typename LHS, typename RHS>
-    requires(details::number_logical_operands<LHS, RHS>)
-auto inline operator&&(const LHS& left, const RHS& right) {
-	return details::toLogicalOperand(left) && details::toLogicalOperand(right);
-}
-
-template <typename LHS, typename RHS>
-    requires(details::number_logical_operands<LHS, RHS>)
-auto inline operator||(const LHS& left, const RHS& right) {
-	return details::toLogicalOperand(left) || details::toLogicalOperand(right);
-}
-
-#endif // !ENABLE_SHORT_CIRCUIT_BOOL
 
 // Bitwise NOT for integral types. Promotes as in C++: `~` of a val<uint16_t> or a val<bool> is a val<int>.
 template <is_integral_val LHS>
@@ -725,3 +705,9 @@ auto inline operator~(LHS left) {
 }
 
 } // namespace nautilus
+
+// the macros that generate the operators above are not for the code that includes this header
+#undef DEFINE_ARITHMETIC_OPERATOR
+#undef DEFINE_BINARY_OPERATOR_HELPER
+#undef DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION
+#undef COMMON_RETURN_TYPE

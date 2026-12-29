@@ -5,41 +5,18 @@
 
 namespace nautilus::compiler {
 
-std::filesystem::path getRootPath(const engine::Options&, const nautilus::compiler::CompilationUnitID& id,
-                                  const bool shallCreateFolder) {
-	auto path = std::filesystem::temp_directory_path() / "dump" / id;
-	if (shallCreateFolder and not std::filesystem::exists(path)) {
-		std::filesystem::create_directories(path);
-	}
-	return path;
+namespace {
+std::filesystem::path rootPathOf(const CompilationUnitID& id) {
+	return std::filesystem::temp_directory_path() / "dump" / id;
 }
+} // namespace
 
 DumpHandler::DumpHandler(const engine::Options& options, const nautilus::compiler::CompilationUnitID& id)
     : options(options), id(id) {
 	if (options.hasDumpOptions()) {
-		rootPath = getRootPath(options, id, shallCreateFolder());
+		rootPath = rootPathOf(id);
 		hasRootPath = true;
 	}
-}
-
-bool DumpHandler::shallCreateFolder() const {
-	// We should only create a folder, if we dump to a file later on.
-	// This means that we must check if we generally dump something and dump something to a file
-	bool generallyDump = shouldDump("after_nir_tracing");
-	generallyDump = generallyDump or shouldDump("after_nir_conversion");
-	generallyDump = generallyDump or shouldDump("after_each_nir_pass");
-	generallyDump = generallyDump or shouldDump("after_nir_passes");
-	generallyDump = generallyDump or shouldDump("graph");
-	generallyDump = generallyDump or shouldDump("after_mlir_generation");
-	generallyDump = generallyDump or shouldDump("after_mlir_lowering");
-	generallyDump = generallyDump or shouldDump("before_llvm_optimization");
-	generallyDump = generallyDump or shouldDump("after_llvm_generation");
-	generallyDump = generallyDump or shouldDump("after_cpp_generation");
-	generallyDump = generallyDump or shouldDump("after_tbc_generation");
-	generallyDump = generallyDump or shouldDump("after_asmjit_generation");
-	generallyDump = generallyDump or shouldDump("after_asmjit_assembly");
-	generallyDump = generallyDump or options.getOptionOrDefault("dump.copySites", false);
-	return generallyDump and dumpToFile();
 }
 
 void DumpHandler::dump(std::string_view dumpName, std::string_view extension,
@@ -56,8 +33,14 @@ void DumpHandler::forceDump(std::string_view dumpName, std::string_view extensio
 		fmt::println("{}", content);
 	}
 	if (dumpToFile()) {
-		// Without a `dump.*` option the folder was not resolved (and, as before, is not created)
-		const auto root = hasRootPath ? rootPath : getRootPath(options, id, false);
+		// The folder is created by the first dump that is written to a file. Which dumps there are is known to the
+		// stages that write them (backends and plugins have their own), not here.
+		const auto root = hasRootPath ? rootPath : rootPathOf(id);
+		if (!folderCreated) {
+			std::error_code ignored; // a folder that cannot be created shows as the file that cannot be written
+			std::filesystem::create_directories(root, ignored);
+			folderCreated = true;
+		}
 		auto filePath = root / fmt::format("{}.{}", dumpName, extension);
 		common::File::createFile(filePath.string(), content);
 		fmt::println("{} -- {} -- file://{}", dumpName, id, filePath.native());

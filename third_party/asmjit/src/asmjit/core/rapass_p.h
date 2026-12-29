@@ -37,6 +37,8 @@ enum class RABlockFlags : uint32_t {
   kIsAllocated = 0x00000008u,
   //! Block is a function-exit.
   kIsFuncExit = 0x00000010u,
+  //! [Nautilus] Block is the first one of a loop that contains other loops (set by `buildCFGLoops()`).
+  kIsOuterLoopHeader = 0x00000020u,
 
   //! Block has a terminator (jump, conditional jump, ret).
   kHasTerminator = 0x00000100u,
@@ -132,6 +134,9 @@ public:
   //! Register assignment on entry.
   PhysToWorkMap* _entryPhysToWorkMap = nullptr;
 
+  //! [Nautilus] See `loopEnd()`.
+  uint32_t _loopEnd = 0;
+
   //! \}
 
   //! \name Construction & Destruction
@@ -161,6 +166,7 @@ public:
   ASMJIT_INLINE_NODEBUG bool isTargetable() const noexcept { return hasFlag(RABlockFlags::kIsTargetable); }
   ASMJIT_INLINE_NODEBUG bool isAllocated() const noexcept { return hasFlag(RABlockFlags::kIsAllocated); }
   ASMJIT_INLINE_NODEBUG bool isFuncExit() const noexcept { return hasFlag(RABlockFlags::kIsFuncExit); }
+  ASMJIT_INLINE_NODEBUG bool isLoopHeader() const noexcept { return _loopEnd != 0; }
   ASMJIT_INLINE_NODEBUG bool hasTerminator() const noexcept { return hasFlag(RABlockFlags::kHasTerminator); }
   ASMJIT_INLINE_NODEBUG bool hasConsecutive() const noexcept { return hasFlag(RABlockFlags::kHasConsecutive); }
   ASMJIT_INLINE_NODEBUG bool hasJumpTable() const noexcept { return hasFlag(RABlockFlags::kHasJumpTable); }
@@ -171,6 +177,11 @@ public:
   }
 
   ASMJIT_INLINE_NODEBUG void makeReachable() noexcept { _flags |= RABlockFlags::kIsReachable; }
+  ASMJIT_INLINE_NODEBUG bool isOuterLoopHeader() const noexcept { return hasFlag(RABlockFlags::kIsOuterLoopHeader); }
+  ASMJIT_INLINE_NODEBUG void makeOuterLoopHeader() noexcept { _flags |= RABlockFlags::kIsOuterLoopHeader; }
+  //! [Nautilus] The id of the first block after the loop that starts here, zero if none does.
+  ASMJIT_INLINE_NODEBUG uint32_t loopEnd() const noexcept { return _loopEnd; }
+  ASMJIT_INLINE_NODEBUG void setLoopEnd(uint32_t blockId) noexcept { _loopEnd = blockId; }
   ASMJIT_INLINE_NODEBUG void makeTargetable() noexcept { _flags |= RABlockFlags::kIsTargetable; }
   ASMJIT_INLINE_NODEBUG void makeAllocated() noexcept { _flags |= RABlockFlags::kIsAllocated; }
 

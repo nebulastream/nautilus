@@ -1,6 +1,8 @@
 # Nautilus 0.4: Design
 
-Status: proposal · Release: Nautilus 0.4 (current: 0.3) · Branch: `nautilus-0.4`
+Status: implemented on `nautilus-0.4`. These documents are the record of the design: where one differs from the
+code, the code and the `AGENTS.md` files next to it are right. What is left to do is in
+[19-code-quality.md](19-code-quality.md).
 
 This is the main design document for Nautilus 0.4. Every change described
 here ships together in the 0.4 release. Each component has its own
@@ -161,6 +163,8 @@ Details and rationale: [02-nir.md](02-nir.md).
 | 16 | [Implementation plan](16-implementation-plan.md) | Work packages per milestone with files, tests and done-when checks, grouped into 19 PRs; build alongside, one cut-over, no bridge; recorded 0.3 baselines and the API-compat suite; CI legs; dependency graph, tracks and effort | 01–15, 17 |
 | 17 | [GPU backends](17-gpu.md) | The GPU plugin rebuilt last (M7); Metal production ready, CUDA experimental: device compilers (NVRTC, Metal) plus a host runtime instead of generated host code; `gpu` extension ops with CPU fallbacks; `gpu.launch`; a memory model with device buffers (D20); errors as exceptions; shared memory, atomics, warp ops; caching; validation without a GPU runner (D21); division on the device (D19) | 0.3 GPU plugin |
 | 18 | [Rust API](18-rust-api.md) | Implemented: a Rust crate on the C API, as a plugin: `Val<T>`, `Var<T>`, control flow with closures, `invoke` of Rust functions, safe slices, an optional macro for native syntax, the plugins | 09 |
+| 19 | [Code quality after the cut-over](19-code-quality.md) | Plan: what an audit of every component found, and the order of the work: gates and hygiene, one source of truth for the encoding of NIR, for names, options and errors, then the split of the large files, then plugins and tests | all |
+| 20 | [Function tiering](20-function-tiering.md) | Implemented: functions are promoted one by one when they are hot (`engine.tiered.promotion=hot`, the default), from a slice of the module; specialized variants for the integer arguments that steer a function, with guards in the handles | 11, 03, the specialization plugin |
 | — | [Validation of 0.4.0](validation-0.4.0.md) | The release criteria of §6: what holds, what is open and what it needs | — |
 | — | [P0 baseline](p0-baseline.md) | Measurements behind this design | design study (closed #562) |
 
@@ -336,7 +340,7 @@ the migration guide from 0.3.
 | D5 | Cache and serialization PRs | **Decided:** ported onto NIR; no separate 0.3 formats |
 | D6 | Keep `bc` beside `tbc` | **Decided:** drop `bc` in 0.4, in M1, so it is never ported to NIR; `tbc` is the interpreting backend ([05 §6](05-backends.md)) |
 | D7 | Scope of the unified IR | **Decided:** as in §3.1: one encoding with trace and SSA levels; in-memory = wire layout for canonical sections (little-endian, 8-byte-aligned); NIR down to legalization only; MLIR stays a backend |
-| D8 | Promotion policy | **Decided:** `eager` stays the default, plus opt-in `manual`; no call-count policy in 0.4 ([11 §4.4](11-tiered-compilation.md)) |
+| D8 | Promotion policy | **Decided, then revised:** `eager` stayed the default with opt-in `manual` and no call-count policy ([11 §4.4](11-tiered-compilation.md)); [20](20-function-tiering.md) makes `hot` the default, which counts calls per function and promotes functions one by one |
 | D9 | How performance gates are measured | **Decided:** gates are callgrind instruction counts in a pinned CI container image, expressed as ratios against the recorded 0.3 baseline of the same function in the same container; µs/op targets are checked on one dedicated reference machine at milestone exits only; shared runners report wall clock only ([10 §2](10-observability.md)) |
 | D10 | Integer edge cases | **Decided:** wrap on overflow; division by zero and `MIN / -1` throw `nautilus::ArithmeticException` (a cold-path call to a runtime helper through the capture thunk); shift amounts masked, emitted only where the target does not mask; lowered by every backend in its M4 port ([06 §4](06-semantics.md)) |
 | D11 | Floating-point semantics | **Decided:** IEEE strict, no fast-math in 0.4; saturating float→int casts ([06 §4.1](06-semantics.md)) |

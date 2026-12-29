@@ -406,6 +406,13 @@ int64_t reassociationMixReference(int64_t a, int64_t b, int32_t n) {
 	return static_cast<int64_t>(p ^ (q << 1) ^ (r << 2) ^ (s << 3));
 }
 
+// A count of the rows in one of two ranges for which two bools hold.
+val<int64_t> countInRanges(val<int64_t> x, val<int64_t> count, val<bool> a, val<bool> b) {
+	val<bool> passes = (x >= 0 && x <= 3) || (x >= 100 && x <= 5000);
+	passes = passes && a && b;
+	return count + select(passes, val<int64_t>(1), val<int64_t>(0));
+}
+
 // A select on an integer and on a float compare, and two selects on one compare.
 val<double> fusedSelectMix(val<int64_t> x, val<int64_t> y, val<double> f) {
 	val<bool> less = x < y;
@@ -1144,6 +1151,95 @@ TEST_CASE("AsmJit select fusion: counters and differential correctness") {
 	}
 	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.fusedSelects") >= 2);
 	REQUIRE(off.getStatistics()->find("asmjit.lowering.fusedSelects") == nullptr);
+}
+
+TEST_CASE("AsmJit condition chains: counters and differential correctness") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableBranchFusion", true).registerFunction(countInRanges);
+	auto off = makeAsmJitOptionEngine("asmjit.enableBranchFusion", false).registerFunction(countInRanges);
+	for (int64_t x : {-1, 0, 3, 4, 99, 100, 5000, 5001}) {
+		for (int bools = 0; bools < 4; ++bools) {
+			const bool a = (bools & 1) != 0, b = (bools & 2) != 0;
+			const bool passes = ((x >= 0 && x <= 3) || (x >= 100 && x <= 5000)) && a && b;
+			INFO("countInRanges x=" << x << " a=" << a << " b=" << b);
+			REQUIRE(on(x, 7, a, b) == 7 + (passes ? 1 : 0));
+			REQUIRE(off(x, 7, a, b) == 7 + (passes ? 1 : 0));
+		}
+	}
+	REQUIRE(off.getStatistics()->find("asmjit.lowering.fusedIncrements") == nullptr);
+#if (defined(__aarch64__) || defined(_M_ARM64)) && !defined(ENABLE_SHORT_CIRCUIT_BOOL)
+	// one `ccmp` in the range that becomes a bool, one in the other, and one for each of the three bools
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.chainedCompares") == 5);
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.fusedIncrements") == 1);
+#endif
+}
+
+/// The first branch knows the bool on one side, and computes it on the other.
+static val<int64_t> decidedTwice(val<int64_t> x, val<int64_t> y) {
+	val<bool> both = false;
+	if (x > 3) {
+		both = y > 3;
+	}
+	if (both) {
+		return x * y;
+	}
+	return x - y * 7;
+}
+
+TEST_CASE("AsmJit branch threading: counters and differential correctness") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableBranchThreading", true).registerFunction(decidedTwice);
+	auto off = makeAsmJitOptionEngine("asmjit.enableBranchThreading", false).registerFunction(decidedTwice);
+	for (int64_t x : {-9, 0, 3, 4, 1000}) {
+		for (int64_t y : {-9, 0, 3, 4, 1000}) {
+			INFO("decidedTwice differential x=" << x << " y=" << y);
+			const int64_t expected = x > 3 && y > 3 ? x * y : x - y * 7;
+			REQUIRE(on(x, y) == expected);
+			REQUIRE(off(x, y) == expected);
+		}
+	}
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.threadedBranches") == 2);
+	REQUIRE(off.getStatistics()->find("asmjit.lowering.threadedBranches") == nullptr);
+}
+
+/// The end of the loop decides the branch behind it: a threaded edge with copies must not cost the rotation.
+static val<int64_t> searchLoop(val<int64_t*> values, val<int64_t> n, val<int64_t> key) {
+	val<bool> found = false;
+	val<int64_t> at = -1;
+	val<int64_t> i = 0;
+	val<int64_t> sum = 0;
+	while (i < n) {
+		val<int64_t> v = values[i];
+		if (v == key) {
+			found = true;
+			at = i * 5;
+			break;
+		}
+		sum = sum * 3 + v;
+		i = i + 1;
+	}
+	if (found) {
+		return sum * at;
+	}
+	return sum - n * 7 + at;
+}
+
+TEST_CASE("AsmJit branch threading: keeps the rotation of a loop") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableBranchThreading", true).registerFunction(searchLoop);
+	auto off = makeAsmJitOptionEngine("asmjit.enableBranchThreading", false).registerFunction(searchLoop);
+	std::vector<int64_t> values = {4, 7, -2, 9, 11, 5};
+	for (int64_t key : {4, -2, 5, 6}) {
+		for (int64_t n : {-1, 0, 1, 3, 6}) {
+			int64_t sum = 0, i = 0;
+			while (i < n && values[static_cast<size_t>(i)] != key) {
+				sum = sum * 3 + values[static_cast<size_t>(i++)];
+			}
+			INFO("searchLoop key=" << key << " n=" << n);
+			REQUIRE(on(values.data(), n, key) == (i < n ? sum * i * 5 : sum - n * 7 - 1));
+			REQUIRE(off(values.data(), n, key) == (i < n ? sum * i * 5 : sum - n * 7 - 1));
+		}
+	}
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.threadedBranches") > 0);
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.rotatedLoops") ==
+	        getCounter(off.getStatistics(), "asmjit.lowering.rotatedLoops"));
 }
 
 TEST_CASE("AsmJit load folding: counters and differential correctness") {

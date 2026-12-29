@@ -437,6 +437,31 @@ TEST_CASE("C API: the tiers of an executable", "[c-api]") {
 		CHECK(std::string(text.data).find("tbc") != std::string::npos);
 		nautilus_string_dispose(text);
 	}
+	SECTION("two tiers, promoted when the function is hot") {
+		const auto options = withOption("engine.tier0.backend", "tbc");
+		REQUIRE(nautilus_options_set_string(options.get(), str("engine.tier1.backend"), str("cpp")) == NAUTILUS_OK);
+		REQUIRE(nautilus_options_set_int(options.get(), str("engine.tiered.hotThreshold"), 3) == NAUTILUS_OK);
+		const Engine engine(nautilus_engine_create(options.get()));
+		const Executable executable(nautilus_engine_compile(engine.get(), module.get(), nullptr));
+		INFO(lastError());
+		REQUIRE(executable != nullptr);
+		const auto increment = nautilus_executable_find(executable.get(), str("increment"));
+		// nothing is queued before the function was called often enough
+		CHECK(nautilus_executable_wait_for_promotion(executable.get(), INT64_MAX));
+		CHECK(nautilus_executable_tier(executable.get()) == 0);
+		for (int64_t i = 0; i < 3; ++i) {
+			const auto argument = nautilus_scalar_i64(i);
+			NautilusScalar result;
+			REQUIRE(nautilus_callable_call(increment, &argument, 1, &result) == NAUTILUS_OK);
+			CHECK(result.as.i64 == i + 1);
+		}
+		CHECK(nautilus_executable_wait_for_promotion(executable.get(), INT64_MAX));
+		CHECK(nautilus_executable_tier(executable.get()) == 1);
+		const auto argument = nautilus_scalar_i64(41);
+		NautilusScalar result;
+		REQUIRE(nautilus_callable_call(increment, &argument, 1, &result) == NAUTILUS_OK);
+		CHECK(result.as.i64 == 42);
+	}
 #endif
 }
 

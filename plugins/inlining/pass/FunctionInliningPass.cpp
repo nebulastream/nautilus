@@ -42,6 +42,7 @@ public:
 		annotationsToAttributes(M);
 
 		SymbolMap symbolMap;
+		const llvm::TargetLibraryInfoImpl library(llvm::Triple(M.getTargetTriple()));
 		std::vector<std::pair<llvm::Function*, std::string>> bitcodes;
 		llvm::Function* ctor = nullptr;
 		std::shared_ptr<llvm::IRBuilder<>> ctorBuilder;
@@ -64,9 +65,10 @@ public:
 					//               into `bitcodes`. A missing optional result is a
 					//               soft failure — we log but don't abort compilation.
 					bool serialized = false;
+					std::string failure;
 					llvm::CrashRecoveryContext CRC;
 					const bool crashFree = CRC.RunSafely([&] {
-						auto result = serializeFunctionWithDependencySymbols(F, symbolMap);
+						auto result = serializeFunctionWithDependencySymbols(F, symbolMap, library, failure);
 						if (result.has_value()) {
 							bitcodes.emplace_back(&F, std::move(*result));
 							serialized = true;
@@ -75,7 +77,7 @@ public:
 					if (!crashFree || !serialized) {
 						llvm::errs() << "Failed to serialize inline function. To get rid of this warning, remove the "
 						                "NAUTILUS_INLINE tag from this function: "
-						             << F.getName() << "\n";
+						             << F.getName() << (failure.empty() ? "" : ": ") << failure << "\n";
 					}
 				}
 			}
@@ -98,7 +100,7 @@ public:
 			ctorBuilder->CreateRetVoid();
 			appendToGlobalCtors(M, ctor, NAUTILUS_INLINE_CTOR_PRIORITY);
 		}
-		return llvm::PreservedAnalyses::all();
+		return llvm::PreservedAnalyses::none();
 	}
 
 private:
@@ -146,7 +148,10 @@ private:
 
 extern "C" LLVM_ATTRIBUTE_WEAK LLVM_ATTRIBUTE_VISIBILITY_DEFAULT llvm::PassPluginLibraryInfo llvmGetPassPluginInfo() {
 	return {LLVM_PLUGIN_API_VERSION, "NautilusInlineRegistrationPass", "0.0.1", [](llvm::PassBuilder& PB) {
-		        PB.registerOptimizerLastEPCallback([](llvm::ModulePassManager& MPM, auto&&...) {
+		        // After the functions are simplified and before loops are vectorized and unrolled. Clang does that for
+		        // the CPU of the application, and the JIT could not undo it: it does it for the CPU that the code runs
+		        // on.
+		        PB.registerOptimizerEarlyEPCallback([](llvm::ModulePassManager& MPM, auto&&...) {
 			        MPM.addPass(nautilus::passes::NautilusInlineRegistrationPass {});
 		        });
 	        }};

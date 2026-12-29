@@ -1,3 +1,4 @@
+#include "Backends.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/common/Arena.hpp"
 #include "nautilus/compiler/TieredCompiler.hpp"
@@ -40,6 +41,7 @@ TEST_CASE("Tiered Compilation Latency Benchmark") {
 				    config.tier0.backend = "tbc";
 				    config.tier1.backend = "mlir";
 				    config.backgroundPromotion = true;
+				    config.policy = PromotionPolicy::eager; // the promotion of the module is part of what is measured
 				    common::ArenaPool traceArenaPool;
 				    auto engine = NautilusEngine(
 				        std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool));
@@ -68,18 +70,9 @@ TEST_CASE("Tiered Compilation Latency Benchmark") {
 		    });
 #endif
 
-		std::vector<std::string> backends;
-#ifdef ENABLE_MLIR_BACKEND
-		backends.emplace_back("mlir");
-#endif
-#ifdef ENABLE_C_BACKEND
-		backends.emplace_back("cpp");
-#endif
-#ifdef ENABLE_TBC_BACKEND
-		backends.emplace_back("tbc");
-#endif
+		const auto backends = testing::availableBackends({"mlir", "cpp", "tbc"});
 
-		for (auto& backend : backends) {
+		for (const auto& backend : backends) {
 			Catch::Benchmark::Benchmark("single_compile_" + backend + "_" + name)
 			    .operator=([&registerFn, &backend](Catch::Benchmark::Chronometer meter) {
 				    meter.measure([&registerFn, &backend] {
@@ -97,18 +90,9 @@ TEST_CASE("Tiered Compilation Latency Benchmark") {
 }
 
 TEST_CASE("Tiered Execution Throughput Benchmark") {
-	std::vector<std::string> backends;
-#ifdef ENABLE_TBC_BACKEND
-	backends.emplace_back("tbc");
-#endif
-#ifdef ENABLE_MLIR_BACKEND
-	backends.emplace_back("mlir");
-#endif
-#ifdef ENABLE_C_BACKEND
-	backends.emplace_back("cpp");
-#endif
+	const auto backends = testing::availableBackends({"tbc", "mlir", "cpp"});
 
-	for (auto& backend : backends) {
+	for (const auto& backend : backends) {
 		Catch::Benchmark::Benchmark("exec_" + backend + "_addOne")
 		    .operator=([&backend](Catch::Benchmark::Chronometer meter) {
 			    Options opts;
@@ -147,6 +131,7 @@ TEST_CASE("Tiered End-to-End Benchmark") {
 	Catch::Benchmark::Benchmark("e2e_tiered_tbc_to_mlir").operator=([](Catch::Benchmark::Chronometer meter) {
 		meter.measure([] {
 			TieredCompilationConfig config;
+			config.policy = PromotionPolicy::eager;
 			config.tier0.backend = "tbc";
 			config.tier1.backend = "mlir";
 			common::ArenaPool traceArenaPool;

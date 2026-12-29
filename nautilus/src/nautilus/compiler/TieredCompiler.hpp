@@ -11,7 +11,12 @@
 
 namespace nautilus::engine::details {
 struct ModuleState;
-}
+struct FunctionTable;
+} // namespace nautilus::engine::details
+
+namespace nautilus::nir {
+class Module;
+} // namespace nautilus::nir
 
 namespace nautilus::persist {
 struct Persistence;
@@ -31,11 +36,14 @@ namespace nautilus::engine {
 /// the background tier-1 compilation swaps in its executable.
 inline constexpr auto INTERPRETER_BACKEND = "interpreter";
 
-/// When a module is promoted to tier 1 (`engine.tiered.promotion`, 11-tiered-compilation.md §4.4).
+/// When the code of a module is promoted to tier 1 (`engine.tiered.promotion`, 11-tiered-compilation.md §4.4,
+/// 20-function-tiering.md §2).
 enum class PromotionPolicy {
-	/// Queued right after conversion, before the tier-0 code generation.
+	/// Function by function: a function is promoted, alone, once its handles counted `hotThreshold` calls.
+	hot,
+	/// The whole module, queued right after conversion, before the tier-0 code generation.
 	eager,
-	/// Only on `CompiledModule::promote()`.
+	/// Only on `CompiledModule::promote()` (the module) or `CompiledModule::promote(name)` (one function).
 	manual,
 };
 
@@ -69,7 +77,18 @@ struct TieredCompilationConfig {
 	bool backgroundPromotion {true};
 
 	/// When a two-tier module is promoted. The options constructor reads it from `engine.tiered.promotion`.
-	PromotionPolicy policy {PromotionPolicy::eager};
+	PromotionPolicy policy {PromotionPolicy::hot};
+
+	/// The number of calls through its handles that makes a function hot (`engine.tiered.hotThreshold`), at least 1.
+	uint64_t hotThreshold {DEFAULT_HOT_THRESHOLD};
+	static constexpr uint64_t DEFAULT_HOT_THRESHOLD = 32;
+
+	/// Whether a hot function whose integer arguments were the same on every counted call also gets a variant that
+	/// is compiled for these arguments (`engine.tiered.specialize`, 20-function-tiering.md §5).
+	bool specialize {true};
+
+	/// How many specialized variants a function may have (`engine.tiered.maxVariants`); 0 is `specialize` off.
+	uint32_t maxVariants {2};
 
 	/// Whether a promotion compiles with the tier-0 backend first, with the optional passes that the caller's tier-0
 	/// compile left out, if they have something to do in the module (`engine.tiered.optimizeTier0`).
@@ -231,6 +250,11 @@ private:
 	createPromotion(const std::shared_ptr<engine::details::ModuleState>& state,
 	                std::shared_ptr<const CompilationUnit> unit, const engine::ModuleOptions& options,
 	                std::shared_ptr<CacheRequest> request = nullptr) const;
+
+	/// The table of the functions of @p module that handles can call, for a module whose functions are promoted one
+	/// by one: counted if the policy is `hot`.
+	[[nodiscard]] std::shared_ptr<engine::details::FunctionTable> makeFunctionTable(engine::details::ModuleState& owner,
+	                                                                                const nir::Module& module) const;
 
 	CompilationPipeline pipeline_;
 	engine::TieredCompilationConfig config_;

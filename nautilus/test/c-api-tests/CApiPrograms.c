@@ -337,13 +337,14 @@ static NautilusStatus build_scalars(NautilusModuleRef module, const char* name) 
 	const NautilusValue differ = op(f, NAUTILUS_OP_XOR, less_unsigned, less_signed);
 	const NautilusValue half = op(f, NAUTILUS_OP_DIV, nautilus_build_cast(f, a, NAUTILUS_TYPE_F64),
 	                              nautilus_build_float(f, NAUTILUS_TYPE_F64, 2.0));
-	const NautilusValue scaled = nautilus_build_neg(
-	    f, op(f, NAUTILUS_OP_SUB, half, nautilus_build_float(f, NAUTILUS_TYPE_F64, 0.75)));
+	const NautilusValue scaled =
+	    nautilus_build_neg(f, op(f, NAUTILUS_OP_SUB, half, nautilus_build_float(f, NAUTILUS_TYPE_F64, 0.75)));
 	const NautilusValue sum =
 	    op(f, NAUTILUS_OP_ADD, nautilus_build_cast(f, unsigned_part, NAUTILUS_TYPE_I64),
 	       op(f, NAUTILUS_OP_ADD, signed_part, nautilus_build_cast(f, scaled, NAUTILUS_TYPE_I64)));
-	const NautilusValue logic = op(f, NAUTILUS_OP_OR, op(f, NAUTILUS_OP_AND, less_signed, nautilus_build_not(f, differ)),
-	                               cmp(f, NAUTILUS_CMP_EQ, a, i64(f, 0)));
+	const NautilusValue logic =
+	    op(f, NAUTILUS_OP_OR, op(f, NAUTILUS_OP_AND, less_signed, nautilus_build_not(f, differ)),
+	       cmp(f, NAUTILUS_CMP_EQ, a, i64(f, 0)));
 	nautilus_build_return(
 	    f, nautilus_build_select(f, logic, sum,
 	                             op(f, NAUTILUS_OP_SHL, sum, nautilus_build_cast(f, differ, NAUTILUS_TYPE_I64))));
@@ -360,11 +361,16 @@ static int64_t reference_scalars(int64_t a, int64_t b) {
 }
 
 const CApiProgram c_api_programs[] = {
-    {"branches", build_branches, reference_branches}, {"returns", build_returns, reference_returns},
-    {"sum", build_sum, reference_sum},                {"exits", build_exits, reference_exits},
-    {"while", build_while, reference_while},          {"forever", build_forever, reference_forever},
-    {"calls", build_calls, reference_calls},          {"native", build_native, reference_native},
-    {"memory", build_memory, reference_memory},       {"scalars", build_scalars, reference_scalars},
+    {"branches", build_branches, reference_branches},
+    {"returns", build_returns, reference_returns},
+    {"sum", build_sum, reference_sum},
+    {"exits", build_exits, reference_exits},
+    {"while", build_while, reference_while},
+    {"forever", build_forever, reference_forever},
+    {"calls", build_calls, reference_calls},
+    {"native", build_native, reference_native},
+    {"memory", build_memory, reference_memory},
+    {"scalars", build_scalars, reference_scalars},
 };
 const size_t c_api_program_count = sizeof(c_api_programs) / sizeof(c_api_programs[0]);
 
@@ -402,7 +408,7 @@ int c_api_check_programs(NautilusOptionsRef options) {
 			failures += report(program->name);
 			continue;
 		}
-		int64_t (*function)(int64_t, int64_t) = (int64_t(*)(int64_t, int64_t)) pointer;
+		int64_t (*function)(int64_t, int64_t) = (int64_t (*)(int64_t, int64_t)) pointer;
 		for (size_t i = 0; i < argument_count; i++) {
 			for (size_t j = 0; j < argument_count; j++) {
 				const int64_t a = arguments[i], b = arguments[j];

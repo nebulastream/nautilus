@@ -83,10 +83,10 @@ struct VectorRecorder {
 	void scatter(const Ref& base, const Ref& indices, const Ref& v) const {
 		emit(VOp::Scatter, nir::TypeId::Void, {base, loadIndices(indices), v, all()});
 	}
-	/// Returns the number of the lanes that it stores, an `i64`.
-	[[nodiscard]] Ref compressStore(const Ref& to, const Ref& selected, const Ref& v) const {
+	/// Returns the number of the lanes that it stores, an `i64`. A padded one may write every lane's element.
+	[[nodiscard]] Ref compressStore(const Ref& to, const Ref& selected, const Ref& v, bool padded = false) const {
 		const auto on = isSet(selected);
-		emit(VOp::StorePacked, nir::TypeId::Void, {to, v, on});
+		emit(VOp::StorePacked, nir::TypeId::Void, {to, v, on}, {}, padded ? 1 : 0);
 		return emit(VOp::Count, nir::TypeId::I64, {on});
 	}
 	[[nodiscard]] Ref shuffle(const Ref& a, const Ref& b, std::span<const uint32_t> from) const {

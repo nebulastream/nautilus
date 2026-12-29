@@ -1,6 +1,7 @@
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/ExtensionIds.hpp"
+#include "nautilus/nir/Names.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include <algorithm>
 #include <bit>
@@ -13,33 +14,15 @@
 namespace nautilus::nir {
 
 std::string typeName(TypeId t) {
-	switch (t) {
-	case TypeId::Void:
-		return "void";
-	case TypeId::Bool:
-		return "bool";
-	case TypeId::I8:
-		return "i8";
-	case TypeId::I16:
-		return "i16";
-	case TypeId::I32:
-		return "i32";
-	case TypeId::I64:
-		return "i64";
-	case TypeId::F32:
-		return "f32";
-	case TypeId::F64:
-		return "f64";
-	case TypeId::Ptr:
-		return "ptr";
-	default:
-		// an extension type prints as `!` and its registered name (13 §9.1); one the registry does not know keeps a
-		// placeholder
-		if (auto* info = ext::ExtensionRegistry::instance().type(static_cast<uint8_t>(t))) {
-			return "!" + info->name;
-		}
-		return "!ext.t" + std::to_string(static_cast<unsigned>(t));
+	if (static_cast<size_t>(t) < CORE_TYPE_NAMES.size()) {
+		return std::string(CORE_TYPE_NAMES[static_cast<size_t>(t)]);
 	}
+	// an extension type prints as `!` and its registered name (13 §9.1); one the registry does not know keeps a
+	// placeholder
+	if (auto* info = ext::ExtensionRegistry::instance().type(static_cast<uint8_t>(t))) {
+		return "!" + info->name;
+	}
+	return "!ext.t" + std::to_string(static_cast<unsigned>(t));
 }
 
 namespace {
@@ -90,15 +73,12 @@ std::string fname(std::string_view s) {
 	return "@" + (isBareName(s) ? std::string(s) : quote(s));
 }
 
-const char* const attrNames[] = {"noArgRead", "noArgWrite", "noOtherRead", "noOtherWrite",
-                                 "noUnwind",  "willReturn", "declared"};
-
 std::string attrsText(uint32_t attrs) {
 	std::string out;
-	for (uint32_t bit = 0; bit < 7; ++bit) {
+	for (uint32_t bit = 0; bit < ATTRIBUTE_NAMES.size(); ++bit) {
 		if (attrs & (1u << bit)) {
 			out += out.empty() ? "" : ", ";
-			out += attrNames[bit];
+			out += ATTRIBUTE_NAMES[bit];
 		}
 	}
 	return out.empty() ? "" : " attrs(" + out + ")";
@@ -486,23 +466,26 @@ private:
 			bool fl = isFloatOperand(insts, inst.a);
 			std::string mn = name;
 			if (!fl) {
-				mn += (inst.flags & 1) ? ".u" : ".s";
-				if (inst.flags & 2) {
+				mn += hasUnsignedBit(inst.flags) ? ".u" : ".s";
+				if (isChecked(inst.flags)) {
 					mn += ".checked";
 				}
 			}
-			text = mn + " " + A() + ", " + B() + ((inst.flags & 2) ? unwind(inst.c) : "");
+			text = mn + " " + A() + ", " + B() + (isChecked(inst.flags) ? unwind(inst.c) : "");
 			break;
 		}
 		case Op::Shr:
-			text = std::string(inst.flags & 1 ? "shr.u " : "shr.s ") + A() + ", " + B();
+			text = std::string(hasUnsignedBit(inst.flags) ? "shr.u " : "shr.s ") + A() + ", " + B();
 			break;
 		case Op::Cmp: {
-			static const char* const preds[] = {"eq", "ne", "lt", "le", "gt", "ge", "?6", "?7"};
-			std::string mn = std::string("cmp.") + preds[inst.flags & 7];
-			bool ordered = (inst.flags & 7) >= 2 && (inst.flags & 7) <= 5;
+			const auto predicate = cmpPredicate(inst.flags);
+			// 6 and 7 are not predicates; the verifier rejects them, and a dump still shows them
+			std::string mn =
+			    "cmp." + (predicate < CMP_PREDICATE_NAMES.size() ? std::string(CMP_PREDICATE_NAMES[predicate])
+			                                                     : "?" + std::to_string(predicate));
+			bool ordered = isOrder(predicate);
 			if (ordered && isInteger(typeOfOperand(insts, inst.a))) {
-				mn += (inst.flags & 8) ? ".u" : ".s";
+				mn += cmpIsUnsigned(inst.flags) ? ".u" : ".s";
 			}
 			text = mn + " " + A() + ", " + B();
 			break;
@@ -511,10 +494,8 @@ private:
 			text = name + " " + A() + ", " + B() + ", " + operand(inst.c);
 			break;
 		case Op::Cast: {
-			static const char* const kinds[] = {"sext",   "zext",  "trunc",   "sitofp",  "uitofp",   "fptosi",
-			                                    "fptoui", "fpext", "fptrunc", "bitcast", "ptrtoint", "inttoptr"};
-			auto k = inst.flags & 0xF;
-			text = std::string("cast.") + (k < 12 ? kinds[k] : "?") + " " + A() + " : " +
+			const auto k = static_cast<size_t>(castKind(inst.flags));
+			text = "cast." + std::string(k < CAST_KIND_NAMES.size() ? CAST_KIND_NAMES[k] : "?") + " " + A() + " : " +
 			       typeName(static_cast<TypeId>(inst.type));
 			break;
 		}
@@ -529,18 +510,18 @@ private:
 			break;
 		case Op::Call: {
 			const uint32_t* l = m_.extra.data() + inst.c;
-			text = "call #c" + std::to_string(inst.a) + args(l + 1, l[0]) + unwind(l[1 + l[0]]);
-			if (l[2 + l[0]] != NONE) {
-				text += " thunk #p" + std::to_string(l[2 + l[0]]);
+			text = "call #c" + std::to_string(inst.a) + args(l + 1, l[0]) + unwind(callList(l).unwind());
+			if (callList(l).thunk() != NONE) {
+				text += " thunk #p" + std::to_string(callList(l).thunk());
 			}
 			break;
 		}
 		case Op::CallIndirect: {
 			const uint32_t* l = m_.extra.data() + inst.c;
-			text = "call.indirect " + A() + args(l + 1, l[0]) + " : " + signature(inst.b) + attrsText(l[3 + l[0]]) +
-			       unwind(l[1 + l[0]]);
-			if (l[2 + l[0]] != NONE) {
-				text += " thunk #p" + std::to_string(l[2 + l[0]]);
+			text = "call.indirect " + A() + args(l + 1, l[0]) + " : " + signature(inst.b) +
+			       attrsText(callList(l).attrs()) + unwind(callList(l).unwind());
+			if (callList(l).thunk() != NONE) {
+				text += " thunk #p" + std::to_string(callList(l).thunk());
 			}
 			break;
 		}
@@ -567,9 +548,9 @@ private:
 		case Op::CondBr: {
 			const uint32_t* l = m_.extra.data() + inst.c;
 			uint32_t tc = l[1];
-			uint32_t fc = l[3 + tc];
+			uint32_t fc = condBrList(l).falseArgc();
 			text = "condbr " + A() + ", ^b" + std::to_string(inst.b) + (tc ? args(l + 2, tc) : "") + ", ^b" +
-			       std::to_string(l[2 + tc]) + (fc ? args(l + 4 + tc, fc) : "");
+			       std::to_string(condBrList(l).falseBlock()) + (fc ? args(l + 4 + tc, fc) : "");
 			if (l[0] != NONE) {
 				text += " prob " + std::to_string(l[0]);
 			}
@@ -667,7 +648,7 @@ private:
 	}
 
 	static std::string align(uint8_t flags) {
-		auto k = flags & 0xF;
+		auto k = alignmentCode(flags);
 		return k == 0 ? "" : " align " + std::to_string(1u << (k - 1));
 	}
 

@@ -369,6 +369,39 @@ val<int64_t> registerPressure(val<int64_t*> a, val<int64_t*> b, val<int64_t*> c,
 	}
 	return s0 ^ s1 ^ s2 ^ s3 ^ s4 ^ s5;
 }
+// a filter per batch, right after a call, and a deeper loop that reads more columns than there are registers. The
+// columns win the registers, but the call has emptied most of them: the filter's loop has to use those instead of the
+// stack
+void nextBatch(int64_t) {
+}
+val<int64_t> filterAfterCall(val<int64_t*> columns, val<int32_t*> keys, val<int32_t*> selection, val<int32_t> n) {
+	constexpr int COLUMNS = 24;
+	std::array<val<int64_t>, COLUMNS> column;
+	for (static_val<int> c = 0; c < COLUMNS; c++) {
+		column[c] = columns[c];
+	}
+	val<int64_t> sum = 0;
+	for (val<int64_t> batch = 0; batch < 8; batch = batch + 1) {
+		invoke({.modRefInfo = ModRefInfo::Ref, .noUnwind = true}, nextBatch, batch);
+		val<int64_t> selected = 0;
+		for (val<int32_t> i = 0; i < n; i = i + 1) {
+			val<int32_t> key = keys[i];
+			selection[selected] = i;
+			selected = selected + select(key < 500, val<int64_t>(1), val<int64_t>(0));
+		}
+		for (val<int64_t> s = 0; s < selected; s = s + 64) {
+			val<int32_t> row = selection[s];
+			val<int64_t> hash = row;
+			for (val<int32_t> round = 0; round < 2; round = round + 1) {
+				for (static_val<int> c = 0; c < COLUMNS; c++) {
+					hash = (hash ^ column[c]) + (hash << 1);
+				}
+			}
+			sum = sum + hash;
+		}
+	}
+	return sum;
+}
 // a column of bools that decides a branch, and one that is written
 val<int32_t> boolColumn(val<bool*> in, val<bool*> out, val<int32_t*> x, val<int32_t> n) {
 	val<int32_t> c = 0;
@@ -426,6 +459,19 @@ val<double> selectF64(val<double*> x, val<double*> y, val<int32_t> n, val<double
 	}
 	return s;
 }
+// a filter of ranges and of two dictionaries, which marks the rows that pass without a branch
+val<int64_t> filterRanges(val<int64_t*> x, val<uint8_t*> first, val<uint8_t*> second, val<int32_t*> selection,
+                          val<int64_t> n) {
+	val<int64_t> selected = 0;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		val<int64_t> v = x[i];
+		val<bool> passes = v <= 11 || (v >= 100 && v <= 200) || (v >= 300 && v <= 400);
+		passes = passes && first[i] != 0 && second[i] != 0;
+		selection[selected] = static_cast<val<int32_t>>(i);
+		selected = selected + select(passes, val<int64_t>(1), val<int64_t>(0));
+	}
+	return selected;
+}
 // a column with a bitmap of its valid rows
 val<int64_t> validitySum(val<uint8_t*> valid, val<int64_t*> x, val<int32_t> n) {
 	val<int64_t> s = 0;
@@ -480,6 +526,7 @@ static double us(Clock::duration d) {
 namespace {
 constexpr int N = 1 << 16;
 std::vector<int32_t> i32Data(1 << 20, 3);
+std::vector<int32_t> i32Out(N);
 std::vector<int64_t> i64X(N, 2), i64Y(N, 5), i64Z(N);
 std::vector<double> f64X(N, 1.25), f64Y(N, 0.5);
 std::vector<float> f32X(N, 1.5f), f32Y(N, 0.75f);
@@ -606,6 +653,12 @@ static std::vector<Entry> entries() {
 	}));
 	e.push_back(entry("registerPressure", registerPressure,
 	                  [](auto& fn) { return fn(i64X.data(), i64Y.data(), smallI64.data(), i64X.data(), 1024, 16); }));
+	e.push_back(entry("filterAfterCall", filterAfterCall,
+	                  [](auto& fn) { return fn(i64X.data(), randomI32.data(), i32Out.data(), 4096); }));
+	e.push_back(entry("filterRanges", filterRanges, [](auto& fn) {
+		return fn(i64X.data(), reinterpret_cast<uint8_t*>(randomI32.data()), reinterpret_cast<uint8_t*>(i64Y.data()),
+		          i32Out.data(), int64_t {N});
+	}));
 	e.push_back(entry("boolColumn", boolColumn,
 	                  [](auto& fn) { return fn(boolIn.data(), boolOut.data(), randomI32.data(), N); }));
 	e.push_back(entry("inList", inList, [](auto& fn) { return fn(randomI32.data(), N); }));
