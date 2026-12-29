@@ -14,15 +14,7 @@ if (ENABLE_MLIR_BACKEND)
     target_include_directories(nautilus-c-api-tests SYSTEM PRIVATE ${MLIR_INCLUDE_DIRS})
 endif ()
 
-if (EMSCRIPTEN)
-    target_sources(nautilus-c-api-tests PRIVATE WasmTest.cpp)
-endif ()
-
-if (ENABLE_C_API_SHARED_LIBRARY AND EMSCRIPTEN)
-    # the module that a JavaScript program loads
-    add_test(NAME nautilus-c-api-wasm-module-test
-            COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_CURRENT_SOURCE_DIR}/WasmModuleTest.mjs $<TARGET_FILE:nautilus-c>)
-elseif (ENABLE_C_API_SHARED_LIBRARY)
+if (ENABLE_C_API_SHARED_LIBRARY)
     add_executable(nautilus-c-api-shared-library-test SharedLibraryTest.c CApiPrograms.c CIrPrograms.c)
     target_include_directories(nautilus-c-api-shared-library-test PRIVATE ${PROJECT_SOURCE_DIR}/nautilus/include)
     target_link_libraries(nautilus-c-api-shared-library-test PRIVATE nautilus-c)

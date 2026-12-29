@@ -144,6 +144,7 @@ Common build options (see `CMakeLists.txt` for the full list):
 | `ENABLE_RUST_PLUGIN` | OFF | Test the [Rust API](docs/rust-api.md) |
 | `ENABLE_GPU_PLUGIN` | OFF | Enable the GPU plugin (kernels on CUDA and Metal devices, and on the host for tests) |
 | `ENABLE_LINT_PLUGIN` | OFF | Enable the clang-tidy checks for code that is traced wrongly ([`plugins/lint`](plugins/lint/README.md)) |
+| `ENABLE_WASM_PLUGIN` | ON with Emscripten | Build for WebAssembly: the C API on the `tbc` interpreter ([docs](docs/wasm-plugin.md)) |
 
 More runnable examples, including backend selection, runtime calls, and
 plugins, are available in [`example/`](example).
@@ -175,6 +176,7 @@ The [`docs/`](docs) directory has in-depth guides:
 | [Specialization](docs/specialization.md) | The specialization plugin: assumptions, profiles, and functions that specialize themselves speculatively |
 | [GPU](docs/gpu.md) | The GPU plugin: kernels, launches, device memory, CUDA and Metal |
 | [Cache Plugin](docs/cache-plugin.md) | Reusing compiled modules in memory and between processes |
+| [WebAssembly Plugin](docs/wasm-plugin.md) | The C API in the browser and in Node |
 | [Standard Library Plugin](docs/std-plugin.md) | Wrapping C++ standard library functions |
 
 ## Project Layout

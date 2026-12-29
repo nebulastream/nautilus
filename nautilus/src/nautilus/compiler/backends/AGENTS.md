@@ -31,9 +31,8 @@ parts follow each other their includes are between `clang-format off` and `on`, 
 - **Exceptions:** backends without unwind tables (`asmjit`, `tbc`) catch
   through capture thunks (`CapturedExceptionTransport`); MLIR code unwinds
   natively.
-- **WebAssembly** (preset `wasm`) has the interpreter of `tbc` and the C API. `wasm/DyncallWasm.cpp` implements the
-  functions of dyncall that Nautilus uses, through JavaScript; a new use of dyncall needs its function there. A
-  function pointer must be called with the exact signature of its function: a cast that adds or drops parameters traps.
+- **WebAssembly** has only the interpreter of `tbc`, with a dyncall of its own (`plugins/wasm`): a new use of dyncall
+  needs its function in `plugins/wasm/src/Dyncall.cpp`.
 - **Every backend change** needs `nautilus-execution-tests` on that backend and
   the fuzzer replay; for `asmjit`, also diff the assembly dumps before and
   after (`perf-investigation` skill). Patches to `third_party/asmjit` must keep

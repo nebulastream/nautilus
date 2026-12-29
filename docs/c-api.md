@@ -292,42 +292,4 @@ The [Rust API](rust-api.md) is a complete binding. Generators of bindings can re
 bindgen; `-DENABLE_C_API_RUST_TEST=ON` adds it to the tests. The few `static inline` functions, such as
 `nautilus_string_ref`, only fill in a struct, which a binding does itself.
 
-## WebAssembly
-
-The C API also runs in WebAssembly, on the interpreter of the `tbc` backend: the other backends and `tbc.mode=jit`
-generate native code. With an activated [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html):
-
-```bash
-source <emsdk>/emsdk_env.sh
-cmake --preset wasm
-cmake --build --preset wasm --target nautilus-c
-```
-
-This makes `nautilus-c.mjs` and `nautilus-c.wasm` in `build/wasm/nautilus`, an ES module that exports the
-`nautilus_*` functions, `malloc` and `free`:
-
-```js
-import createNautilus from './nautilus-c.mjs';
-const nautilus = await createNautilus();
-const module = nautilus._nautilus_module_create();
-```
-
-JavaScript calls the functions with the conventions of WebAssembly. Pointers and 64-bit integers are BigInts (`_malloc`
-and `_free` use numbers), a struct argument such as a `NautilusValue` is the address of the struct, and a struct result
-is written to an address that is passed as the first argument. `nautilus/test/c-api-tests/WasmModuleTest.mjs` is a
-complete example. A C or C++ program that Emscripten compiles links the library `nautilus::nautilus` instead, as it does
-elsewhere, and is compiled with `-m64`.
-
-What is different from other platforms:
-
-- **64-bit memory.** Nautilus needs a WebAssembly engine with 64-bit memories (Memory64), which Node 24 has and Node 22
-  has not.
-- **A JavaScript host.** Native functions and `nautilus_executable_function_pointer` go through JavaScript, so a browser
-  or Node can run Nautilus, but not a standalone runtime. Such a call takes about 0.1 µs. `addFunction` makes a JavaScript
-  function callable for `nautilus_build_call_native`.
-- **Exact signatures.** A native function must have the signature it is declared with, and a function pointer must be
-  cast to the signature of its function. Otherwise the call ends the program with a `TypeError` or a `RuntimeError`,
-  also where other platforms tolerate the difference.
-- **No threads.** The module is built without them, so nothing is promoted in the background.
-- **No tracing.** C++ functions with `val<T>` cannot be traced, because a program cannot read its call stack;
-  registering one throws an exception that says so.
+The [WebAssembly plugin](wasm-plugin.md) makes a module of the C API for JavaScript.

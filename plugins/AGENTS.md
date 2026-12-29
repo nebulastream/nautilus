@@ -15,6 +15,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 | `rust` | not a library but a cargo workspace: the Rust API on `libnautilus-c` (`docs/rust-api.md`; `ENABLE_RUST_PLUGIN`, off by default) |
 | `cache` | finds the code of a module again, in memory and on disk (`docs/cache-plugin.md`; `ENABLE_CACHE_PLUGIN`, off by default, on in the presets) |
 | `lint` | clang-tidy checks of the C++ code of users, no runtime library (`plugins/lint/README.md`; `ENABLE_LINT_PLUGIN`, off by default, needs `libclang-<version>-dev`) |
+| `wasm` | the build for WebAssembly: the C API as a JavaScript module (`docs/wasm-plugin.md`; `ENABLE_WASM_PLUGIN`, on with Emscripten and only there) |
 
 - Plugins register intrinsics and backend lowerings at static-initialization
   time (see `builtin/src/BuiltinPluginInit.cpp`). A lowering must behave
@@ -158,3 +159,19 @@ the runtime.
   methods that call the operations by name (`plugins/extension.rs`; a composed operation if one is not enough, 04 §3.3.1). What may throw is an intrinsic of the plugin instead.
 - Tests run each case on every backend that the library has (`tests/common/mod.rs`). A library with MLIR finds more:
   the lowerings of the plugins are used there only.
+
+## The WebAssembly plugin
+
+It adds no operations; it makes the core run in WebAssembly, with the preset `wasm` and an activated Emscripten SDK.
+
+| Path | Content |
+|---|---|
+| `plugins/wasm/cmake/NautilusWasm.cmake` | what has to be set before the libraries are defined: no native backends, WebAssembly exceptions, the replacement of dyncall |
+| `plugins/wasm/src/Dyncall.cpp` | the functions of dyncall that Nautilus uses, through JavaScript. A new use of dyncall in `tbc` needs its function there |
+| `plugins/wasm/CMakeLists.txt` | the module `nautilus-wasm`, and the options that every program with Nautilus links with |
+| `plugins/wasm/test/` | a JavaScript program that uses the module, and that tracing C++ fails with an explanation |
+
+- The tests of the C API and the `.nir` run programs of the core run there too: `ctest --preset wasm`.
+- What stays in the core are three places behind `__EMSCRIPTEN__`: the export macro (`nautilus/c/common.h`), the tags
+  (`TagRecorder.cpp`), and tests that need threads or trace C++.
+- A function pointer must be called with the exact signature of its function: a cast that adds or drops parameters traps.

@@ -64,18 +64,14 @@ function(nautilus_add_test target)
     if (NOT APPLE)
         target_link_options(${target} PRIVATE -Wl,--build-id)
     endif ()
-    if (EMSCRIPTEN)
-        # the files of the machine, for the reference files and dumps; and the exit code of main()
-        target_link_options(${target} PRIVATE -sNODERAWFS=1 -sEXIT_RUNTIME=1)
-    endif ()
     include(Catch) # here, as it sets a variable that a plugin directory would not see
     catch_discover_tests(${target} TEST_PREFIX "${TEST_TEST_PREFIX}" TEST_SPEC ${TEST_TEST_SPEC}
             EXTRA_ARGS --allow-running-no-tests)
 endfunction()
 
-if (EMSCRIPTEN)
-    # The other tests trace C++ functions, which is not possible in WebAssembly (docs/c-api.md). The .nir programs below
-    # cover the backend.
+if (ENABLE_WASM_PLUGIN)
+    # The other tests trace C++ functions, which is not possible in WebAssembly (docs/wasm-plugin.md). The .nir programs
+    # below cover the backend.
     add_subdirectory(c-api-tests)
 else ()
     add_subdirectory(benchmark)
@@ -199,7 +195,7 @@ endif ()
 
 # An installed Nautilus can be found, linked and run by another project. Not with a sanitizer, whose flags the project
 # would need too, and not in an interpreter-only build, where a division by zero is that of the host.
-if (ENABLE_COMPILER AND ENABLE_TRACING AND CMAKE_BUILD_TYPE AND NOT (EMSCRIPTEN OR ENABLE_ADDRESS_SANITIZER OR
+if (ENABLE_COMPILER AND ENABLE_TRACING AND CMAKE_BUILD_TYPE AND NOT (ENABLE_WASM_PLUGIN OR ENABLE_ADDRESS_SANITIZER OR
         ENABLE_THREAD_SANITIZER OR ENABLE_UB_SANITIZER OR ENABLE_LEAK_SANITIZER))
     add_test(NAME package-consumer
             COMMAND ${CMAKE_COMMAND} -DBUILD=${CMAKE_BINARY_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/package-test

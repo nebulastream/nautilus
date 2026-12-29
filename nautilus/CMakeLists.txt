@@ -19,11 +19,6 @@ get_source(nautilus NAUTILUS_SOURCE_FILES)
 # Add Library
 # nautilus tracing requires frame-pointers
 target_compile_options(nautilus INTERFACE -fno-omit-frame-pointer)
-if (EMSCRIPTEN)
-    # what every program with Nautilus needs: its exceptions, and more than the 64 KB of stack that are the default
-    target_compile_options(nautilus INTERFACE -fwasm-exceptions)
-    target_link_options(nautilus INTERFACE -fwasm-exceptions -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB)
-endif ()
 target_sources(nautilus PRIVATE ${NAUTILUS_SOURCE_FILES})
 target_include_directories(nautilus PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -91,18 +86,7 @@ if (ENABLE_C_API_SHARED_LIBRARY)
             src/nautilus/api/c/EngineCApi.cpp
             src/nautilus/api/c/ImageCApi.cpp
             src/nautilus/api/c/IrCApi.cpp)
-    if (EMSCRIPTEN)
-        # WebAssembly has no shared libraries to load; what a binding uses is a module: nautilus-c.mjs and nautilus-c.wasm
-        add_executable(nautilus-c ${NAUTILUS_C_API_SOURCES})
-        set_target_properties(nautilus-c PROPERTIES SUFFIX ".mjs")
-        target_link_options(nautilus-c PRIVATE
-                --no-entry -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createNautilus
-                # to pass strings and structs, and to give JavaScript functions to nautilus_build_call_native()
-                -sEXPORTED_FUNCTIONS=_malloc,_free
-                -sEXPORTED_RUNTIME_METHODS=addFunction,removeFunction,HEAPU8,HEAP32,HEAPU32,HEAP64,HEAPU64,HEAPF32,HEAPF64)
-    else ()
-        add_library(nautilus-c SHARED ${NAUTILUS_C_API_SOURCES})
-    endif ()
+    add_library(nautilus-c SHARED ${NAUTILUS_C_API_SOURCES})
     target_include_directories(nautilus-c PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(nautilus-c PRIVATE nautilus fmt::fmt)
     if (ENABLE_SIMD_PLUGIN)
@@ -115,14 +99,10 @@ if (ENABLE_C_API_SHARED_LIBRARY)
     target_compile_definitions(nautilus-c PRIVATE NAUTILUS_C_API_BUILD)
     set_target_properties(nautilus-c PROPERTIES
             CXX_VISIBILITY_PRESET hidden
-            VISIBILITY_INLINES_HIDDEN ON)
-    if (NOT EMSCRIPTEN)
-        set_target_properties(nautilus-c PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION 0)
-    endif ()
-    if (EMSCRIPTEN)
-        # NAUTILUS_C_API exports the functions (nautilus/c/common.h)
-        install(FILES $<TARGET_FILE_DIR:nautilus-c>/nautilus-c.wasm DESTINATION ${CMAKE_INSTALL_BINDIR})
-    elseif (APPLE)
+            VISIBILITY_INLINES_HIDDEN ON
+            VERSION ${PROJECT_VERSION}
+            SOVERSION 0)
+    if (APPLE)
         target_link_options(nautilus-c PRIVATE
                 "LINKER:-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/src/nautilus/api/c/exports.txt")
     elseif (UNIX)

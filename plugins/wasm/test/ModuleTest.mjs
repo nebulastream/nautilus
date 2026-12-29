@@ -1,7 +1,7 @@
-// Uses the C API from JavaScript, through the module nautilus-c.mjs: node WasmModuleTest.mjs <nautilus-c.mjs>
+// Uses the C API from JavaScript, through the module nautilus-wasm.mjs: node ModuleTest.mjs <nautilus-wasm.mjs>
 //
-// Pointers and 64-bit integers are BigInts, except that _malloc() and _free() take and return numbers. A struct argument is the address of the struct, and a struct result is
-// written to an address that is the first argument.
+// Pointers and 64-bit integers are BigInts, except that _malloc() and _free() take and return numbers. A struct argument
+// is the address of the struct, and a struct result is written to an address that is the first argument.
 import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
 

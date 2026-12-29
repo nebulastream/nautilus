@@ -2,9 +2,6 @@
 # (docs/plans/nautilus-0.4/16-implementation-plan.md, M4.0).
 add_executable(nautilus-nir-run main.cpp)
 target_link_libraries(nautilus-nir-run PRIVATE nautilus)
-if (EMSCRIPTEN)
-    target_link_options(nautilus-nir-run PRIVATE -sNODERAWFS=1 -sEXIT_RUNTIME=1)
-endif ()
 if (ENABLE_SIMD_PLUGIN)
     target_link_libraries(nautilus-nir-run PRIVATE nautilus-simd-registered)
 endif ()
