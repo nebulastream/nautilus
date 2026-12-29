@@ -139,8 +139,8 @@ TEST_CASE("Wasm: traced functions compute in WebAssembly what they compute here"
 	REQUIRE(lines.size() == 9);
 	CHECK(std::vector(lines.begin(), lines.begin() + 5) == here);
 	CHECK(lines[5] == "-2.5");
-	CHECK(lines[6] == "throws ArithmeticException");
-	CHECK(lines[7] == "throws ArithmeticException");
+	CHECK(lines[6] == "throws ArithmeticError");
+	CHECK(lines[7] == "throws ArithmeticError");
 	CHECK(lines[8] == "throws HostError");
 }
 

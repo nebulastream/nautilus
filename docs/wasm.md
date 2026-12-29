@@ -28,15 +28,13 @@ std::cout << binary.toString();
 `wasm::compileImage(image)` does the same for the image of a module (`saveModule`), without an engine and without tracing.
 Modules that the compiled module imports functions from are bundled into the binary.
 
-A host in JavaScript:
+In JavaScript, the library of the plugin (`plugins/wasm/js`) calls it:
 
 ```js
-const memory = () => instance.exports.memory.buffer;
-const { instance } = await WebAssembly.instantiate(bytes, { env: { hash: (x) => x * 31n } });
+import { instantiate } from 'nautilus-wasm';
 
-const base = instance.exports.__heap_base.value;      // free memory starts here
-new BigInt64Array(memory(), base, 3).set([1n, 2n, 3n]);
-instance.exports.query(base, 3n);
+const query = await instantiate(fetch('query.wasm'), { functions: { hash: (x) => x * 31n } });
+const sum = query.functions.query(BigInt64Array.of(1n, 2n, 3n), 3);
 ```
 
 ## Types
@@ -66,7 +64,7 @@ with a name:
 | `env.fmod` | `Runtime` | the remainder of two `double`s (`%` in JavaScript) |
 | `env.<name>`, a mutable `i32` global | `Binding`, `Address` | the address of a runtime binding or of a named object |
 
-The host sets a global to an address in the memory of the module, before the first call and after it instantiated the
+The JavaScript library does all of this. Another host sets a global to an address in the memory of the module, before the first call and after it instantiated the
 module. `Import::size` and `align` say what a binding needs. An address that has no name is a `WasmError` with the code
 `pointer.processLocal`.
 
@@ -77,6 +75,67 @@ and `memset`, and of the [std plugin](std-plugin.md) `fabs`, `sqrt`, `ceil`, `fl
 The [vectors](simd.md) of the SIMD plugin become scalar code, with as many lanes as a vector of the machine that traced the
 code has. A 128-bit integer ([builtin plugin](builtin.md)) is two 64-bit ones, and the operations without an expansion, such
 as `builtin.i128_mul@1`, are imports that take pointers to 16 bytes.
+
+## From JavaScript
+
+`plugins/wasm/js` is a package of plain ES modules for browsers and Node.js, without dependencies and without a build step.
+Copy the directory, or install it with `npm install <path>`; `cmake --install` puts it into `share/nautilus/wasm/js`.
+`index.d.ts` has its types for TypeScript.
+
+`instantiate(source, options)` takes the binary, a `Response`, a `WebAssembly.Module`, or a promise of one, and returns the
+module: `functions`, `objects`, `memory`, and what it is made of (`module`, `instance`, `interface`).
+
+**Arguments and results** are checked and converted as the C++ types of the traced function say. A wrong number of arguments,
+a wrong type or a value that is out of range is a `TypeError` or a `RangeError`.
+
+| `val<T>` | argument | result |
+|---|---|---|
+| `bool` | a boolean | a boolean |
+| integers up to 32 bits | a number in the range of the type | a number, with the sign of the type |
+| 64-bit integers | a `BigInt` or a safe integer | a `BigInt`, signed: `BigInt.asUintN(64, x)` is the unsigned one |
+| `float`, `double` | a number | a number |
+| pointers | see below | the address, a number |
+
+**A pointer argument** can be:
+
+- **a typed array, a `DataView` or an `ArrayBuffer`:** it is copied into the memory for the call, and what the function wrote is
+  in the array afterwards. Two arguments may be the same array, but not overlapping parts of one;
+- **a string:** as UTF-8 with a 0 at its end;
+- **a `Block`:** a part of the memory that stays until it is freed. Data that several calls read belongs there, because
+  nothing is copied;
+- **an address or `null`.**
+
+```js
+const { memory, functions } = query;
+const column = memory.from(BigInt64Array.of(1n, 2n, 3n));   // a copy in the memory of the module
+const result = memory.allocate(Float64Array, 4);            // zeroed
+functions.query(column, column.length);
+console.log(result.array);                                  // a view, not a copy
+column.free();
+```
+
+When a memory grows, JavaScript detaches the arrays that view it, so read `Block.array` again after a call or an allocation
+instead of keeping it. `memory.view(Type, address, length)` and `memory.readString(address)` read what an address points to.
+
+**What the module needs** ([above](#what-the-host-supplies)) goes into the options; a missing entry is a
+`WebAssembly.LinkError` that lists all of them with their types.
+
+| Option | |
+|---|---|
+| `functions` | the native functions, by name; their arguments and results are converted as above |
+| `objects` | the contents of runtime bindings and named addresses, as a typed array. A binding without contents is zeroed. Both are in `module.objects` as `Block`s |
+| `modules` | functions of other modules that were not bundled, by module: an object of functions or another module of the library |
+| `memory` | a `Memory` that several modules share, each compiled with `Options::importMemory`; without it, such a module gets a new one |
+
+The library has the runtime and the intrinsics of the `std` and `builtin` plugins, which `functions` can replace. They compute
+the bits that the C++ functions compute, except that `sin`, `exp`, `pow` and the like are those of `Math`. The atomic
+operations are for one thread.
+
+An integer division by zero throws an `ArithmeticError`, and an exception of a function in `functions` reaches the caller. After
+either, and after a trap, the module can be called again. `features()` says whether the engine has the two features of
+WebAssembly 3.0 that [some modules need](#requirements-and-limits).
+
+The library reads the section `nautilus` of the binary (`Options::interfaceSection`), a description of the module in JSON.
 
 ## Exceptions
 
@@ -97,7 +156,7 @@ and `Module::dataSize`, `dataAlign` and `tableSize` say what the host has to res
 - The engine must have bulk memory, saturating conversions and mutable globals. A module with landing pads, or with
   stack slots and a call or a division that may throw, needs the exception handling of WebAssembly 3.0 (`try_table`, `exnref`), and
   `Options::memory64` needs 64-bit memories.
-- CI runs the binaries in Node.js 24. Other engines are not tested, nor is linking with the output of Emscripten.
+- CI runs the binaries and the JavaScript library in Node.js 24. Other engines are not tested, nor is linking with the output of Emscripten.
 - No SIMD instructions (`v128`), no threads. `std::atomic` operations of the std plugin are imports.
 - `compileImage` takes images, not artifacts (`saveArtifact`).
 

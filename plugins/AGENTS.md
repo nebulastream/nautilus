@@ -153,8 +153,13 @@ engine. `plugins/wasm/src/WasmLowering.hpp` describes the lowering, `WasmWriter.
 - **No recursion over blocks or long chains of values**: the structure is written with a stack of actions, inlined values
   are cut at `MAX_INLINE_DEPTH`.
 - **An intrinsic with an instruction** goes into `KNOWN_INTRINSICS`, if the instruction gives the bits of the fallback.
+- **The JavaScript library** (`plugins/wasm/js`, no build step, no dependencies) learns the types from the section
+  `nautilus`, which `interfaceJson` writes: change both, `index.d.ts` and, if an old library cannot read it, the version.
+- **An intrinsic that a plugin adds** needs its fallback in `plugins/wasm/js/intrinsics.js` as well; `WasmIntrinsicsTest.cpp` calls all
+  that are registered here and there, and fails for one that is missing or computes something else.
 - **Tests:** ctest runs `run-nir.mjs` in Node.js on the corpus of `nautilus-nir-run` and on `plugins/wasm/test/data`, each with 32-
-  and 64-bit addresses, own and imported memory; `WasmTest.cpp` compares traced functions with their native results. An
+  and 64-bit addresses, own and imported memory, all through the JavaScript library; `library.test.mjs` tests what the corpus does not
+  reach of it. `WasmTest.cpp` compares traced functions with their native results. An
   engine without a needed feature is a skip, or a failure with `NAUTILUS_WASM_REQUIRE_NODE=1` (CI).
 
 ## The Rust API

@@ -40,3 +40,6 @@ install(TARGETS nautilus-wasm
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/include/nautilus/
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/nautilus)
+# the JavaScript library, which needs no build
+install(DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/js
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/nautilus/wasm)
