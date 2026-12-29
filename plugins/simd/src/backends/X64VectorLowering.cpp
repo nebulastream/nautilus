@@ -1065,14 +1065,18 @@ X64VectorLowering::Pack& X64VectorLowering::packOf(Ref r) {
 }
 
 /// The lanes of the mask next to each other. They are packed in a register and stored under a mask: a compressing
-/// store is microcoded on some CPUs.
+/// store is microcoded on some CPUs. A padded one stores the whole register.
 void X64VectorLowering::storePacked(const nir::Inst& inst) {
 	const auto s = shapeOf(inst.b);
 	const uint32_t size = sizeOf(s.elem);
+	const bool padded = (inst.flags & 1) != 0;
 	auto& pack = packOf(inst.c);
 	const Vec value = vec(inst.b);
+	const auto to = [&] {
+		return in_.addressOperand(inst.a, padded ? s.bytes() : std::max(s.bytes(), 16u));
+	};
 	if (avx512_) {
-		if (!pack.first) {
+		if (!pack.first && !padded) {
 			const Gp bits = cc.newInt32();
 			pack.first = cc.newKw();
 			cc.mov(bits, Imm(-1));
@@ -1083,7 +1087,7 @@ void X64VectorLowering::storePacked(const nir::Inst& inst) {
 			const Vec packed = newVec(s.bytes());
 			cc.k(mask(inst.c)).z();
 			size == 4 ? cc.vpcompressd(packed, value) : cc.vpcompressq(packed, value);
-			maskedStore(in_.addressOperand(inst.a, std::max(s.bytes(), 16u)), packed, *pack.first, size);
+			padded ? storePlain(to(), packed) : maskedStore(to(), packed, *pack.first, size);
 			return;
 		}
 		// 32-bit lanes for the way: packing narrow ones needs AVX-512 VBMI2
@@ -1091,7 +1095,7 @@ void X64VectorLowering::storePacked(const nir::Inst& inst) {
 		extend(wide, value, size, 4, false);
 		cc.k(mask(inst.c)).z().vpcompressd(wide, wide);
 		truncate(narrow, wide, 4, size, s.lanes);
-		maskedStore(in_.addressOperand(inst.a, std::max(s.bytes(), 16u)), narrow, *pack.first, size);
+		padded ? storePlain(to(), narrow) : maskedStore(to(), narrow, *pack.first, size);
 		return;
 	}
 	const auto& tables = packTables();
@@ -1115,6 +1119,10 @@ void X64VectorLowering::storePacked(const nir::Inst& inst) {
 		cc.shl(bits, Imm(4));
 		cc.vpermilps(packed, value, x86::xmmword_ptr(table, bits));
 	}
+	if (padded) {
+		storePlain(to(), packed);
+		return;
+	}
 	// the window starts so many lanes before the end of the set ones
 	const Gp from = cc.newInt64();
 	cc.mov(table, Imm(reinterpret_cast<uintptr_t>(tables.window.data() + 8)));
@@ -1123,7 +1131,7 @@ void X64VectorLowering::storePacked(const nir::Inst& inst) {
 	auto window = x86::ptr(table, from, size == 8 ? 3 : 2);
 	window.setSize(std::max(s.bytes(), 16u));
 	cc.vmovdqu(first, window);
-	maskedStore(in_.addressOperand(inst.a, std::max(s.bytes(), 16u)), packed, first, size);
+	maskedStore(to(), packed, first, size);
 }
 
 BaseReg X64VectorLowering::gather(const nir::Inst& inst, Shape s) {

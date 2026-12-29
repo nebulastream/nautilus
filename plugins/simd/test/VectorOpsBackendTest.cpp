@@ -236,6 +236,23 @@ std::vector<Case> casesFor(Shape s) {
 		f.keep(f.e.vop(VOp::Count, TypeId::I64, m));
 		f.e.vop(VOp::StorePacked, TypeId::Void, f.next(s.bytes()), f.vb(), f.mask(2));
 	});
+	add("storePackedPadded", [=](Body& f) {
+		// a padded store may write every lane: zeros over the lanes past the set ones make what it leaves exact
+		const auto wide = nir::sizeOf(s.elem) == 8 ? TypeId::I64 : TypeId::I32;
+		const auto positions = simd::typeOf(wide, s.lanes);
+		const Ref zero = f.e.vop(VOp::Splat, type, f.e.constant(s.elem, 0));
+		for (const Ref m : {f.mask(), f.mask(2), f.e.vop(VOp::Splat, mask, f.e.constant(TypeId::Bool, 1))}) {
+			const Ref to = f.next(s.bytes());
+			f.e.vop(VOp::StorePacked, TypeId::Void, to, f.va(), m, 1);
+			Ref n = f.e.vop(VOp::Count, TypeId::I64, m);
+			if (wide == TypeId::I32) {
+				n = f.e.cast(n, TypeId::I32, static_cast<uint8_t>(nir::CastKind::Trunc));
+			}
+			const Ref past = f.e.vop(VOp::Cmp, mask, f.e.vop(VOp::Step, positions, f.e.constant(wide, 0), 1),
+			                         f.e.vop(VOp::Splat, positions, n), 0, nir::CMP_GE);
+			f.e.vop(VOp::StoreMasked, TypeId::Void, to, zero, past);
+		}
+	});
 	if (const auto offsets = simd::typeOf(TypeId::I64, s.lanes); offsets != TypeId::Void) {
 		const auto stepBack = static_cast<uint32_t>(-static_cast<int32_t>(nir::sizeOf(s.elem)) * 2);
 		add("gather", [=](Body& f) {

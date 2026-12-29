@@ -148,6 +148,12 @@ public:
 	/// This is the core primitive for stream compaction / filtering.
 	val<int32_t> CompressStore(val<T*> dst, const val& mask) const;
 
+	/// Padded compress-store: as CompressStore, but it may write all Lanes() elements at dst; the ones past the
+	/// returned count are unspecified, so dst must have room for Lanes() elements. Stream compaction into a buffer
+	/// with that much slack (selecting row ids in place, where the write position never passes the read position)
+	/// can use it where a masked store is slow or missing: the packed lanes are stored as one vector.
+	val<int32_t> CompressStorePadded(val<T*> dst, const val& mask) const;
+
 	/// Two-source shuffle: lane i of the result is lane idx[i] of the concatenation (a, b), i.e.
 	/// a[idx[i]] for idx[i] < Lanes(), else b[idx[i] - Lanes()]. `idx` is a host table of at least
 	/// Lanes() entries in [0, 2 * Lanes()); it is read during the call, and the lanes are constants of the
