@@ -25,8 +25,8 @@ struct PayloadObjectInfo {
 PayloadObjectInfo inspectPayloadObject(std::span<const uint8_t> object);
 
 /// The address of `name` in this process if it is a library function that LLVM may call on its own (`memcpy`, the libm
-/// functions of the float operations, compiler-rt builtins), else null. The list is fixed: a payload that refers to
-/// any other name is rejected.
+/// functions of the float operations, compiler-rt builtins) or that C++ code allocates with, else null. The list is
+/// fixed: a payload that refers to any other name is rejected.
 void* systemSymbolAddress(const std::string& name);
 
 } // namespace nautilus::compiler::mlir

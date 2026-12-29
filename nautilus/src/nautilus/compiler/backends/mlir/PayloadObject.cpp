@@ -6,7 +6,9 @@
 #include <dlfcn.h>
 #include <llvm/BinaryFormat/ELF.h>
 #include <llvm/Support/DynamicLibrary.h>
+#include <new>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -130,8 +132,18 @@ void* addressOf(R (*function)(A...)) {
 	return reinterpret_cast<void*>(function);
 }
 
-/// The names LLVM may make up, with the addresses of those that every build links anyway. The others are looked up in
-/// the process.
+template <class... A>
+void* newAddress(void* (*function)(std::size_t, A...)) {
+	return addressOf(function);
+}
+
+template <class... A>
+void* deleteAddress(void (*function)(void*, A...) noexcept) {
+	return reinterpret_cast<void*>(function);
+}
+
+/// The names LLVM may make up or knows the meaning of, with the addresses of those that every build links anyway. The
+/// others are looked up in the process.
 const std::unordered_map<std::string, void*>& systemSymbols() {
 	static const std::unordered_map<std::string, void*> symbols = [] {
 		std::unordered_map<std::string, void*> table = {
@@ -143,6 +155,25 @@ const std::unordered_map<std::string, void*>& systemSymbols() {
 		    {"fmod", addressOf<double, double, double>(&::fmod)},
 		    {"fmodf", addressOf<float, float, float>(&::fmodf)},
 		};
+		// what spliced C++ code allocates with; the functions that this program is linked to, which it may have
+		// replaced
+		if constexpr (std::is_same_v<std::size_t, unsigned long>) {
+			using Align = std::align_val_t;
+			table.emplace("_Znwm", newAddress<>(&::operator new));
+			table.emplace("_Znam", newAddress<>(&::operator new[]));
+			table.emplace("_ZnwmSt11align_val_t", newAddress<Align>(&::operator new));
+			table.emplace("_ZnamSt11align_val_t", newAddress<Align>(&::operator new[]));
+			table.emplace("_ZdlPv", deleteAddress<>(&::operator delete));
+			table.emplace("_ZdaPv", deleteAddress<>(&::operator delete[]));
+			table.emplace("_ZdlPvSt11align_val_t", deleteAddress<Align>(&::operator delete));
+			table.emplace("_ZdaPvSt11align_val_t", deleteAddress<Align>(&::operator delete[]));
+#if defined(__cpp_sized_deallocation)
+			table.emplace("_ZdlPvm", deleteAddress<std::size_t>(&::operator delete));
+			table.emplace("_ZdaPvm", deleteAddress<std::size_t>(&::operator delete[]));
+			table.emplace("_ZdlPvmSt11align_val_t", deleteAddress<std::size_t, Align>(&::operator delete));
+			table.emplace("_ZdaPvmSt11align_val_t", deleteAddress<std::size_t, Align>(&::operator delete[]));
+#endif
+		}
 		// libm: what the LLVM intrinsics of the math operations and the library-call optimizer end up in
 		for (const char* function :
 		     {"sin",   "cos",    "tan",   "asin",     "acos",      "atan",         "atan2",       "sinh",

@@ -44,6 +44,7 @@ std::unique_ptr<MLIRJit> JITCompiler::jitCompileModule(
 	}
 
 	// We register all external functions (symbols) that we do not inline.
+	auto& jit = maybeJit.get();
 	const auto runtimeSymbolMap = [&](llvm::orc::MangleAndInterner interner) {
 		auto symbolMap = llvm::orc::SymbolMap();
 		for (int i = 0; i < (int) jitProxyFunctionSymbols.size(); ++i) {
@@ -52,17 +53,21 @@ std::unique_ptr<MLIRJit> JITCompiler::jitCompileModule(
 			                                                      llvm::JITSymbolFlags::Exported};
 		}
 
-		// Let plugins contribute additional (name -> address) entries to the
-		// ORC symbol map (e.g. the inlining plugin adds the hex-formatted
-		// runtime addresses of inlinable helpers so linked bitcode resolves).
-		if (const auto& hook = getLLVMBackendHooks().jitSymbolContributor) {
-			hook([&](const std::string& name, void* addr) {
-				symbolMap[interner(name)] = {llvm::orc::ExecutorAddr::fromPtr(addr), llvm::JITSymbolFlags::Exported};
-			});
+		// What a plugin's transform made the module refer to (e.g. the functions
+		// and globals that the bitcode of the inlining plugin uses).
+		if (const auto& hook = getLLVMBackendHooks().jitSymbolAddress; hook) {
+			for (const auto& name : jit->declaredSymbols()) {
+				auto symbol = interner(name);
+				if (symbolMap.contains(symbol)) {
+					continue;
+				}
+				if (void* address = hook(name)) {
+					symbolMap[symbol] = {llvm::orc::ExecutorAddr::fromPtr(address), llvm::JITSymbolFlags::Exported};
+				}
+			}
 		}
 		return symbolMap;
 	};
-	auto& jit = maybeJit.get();
 	jit->registerSymbols(runtimeSymbolMap);
 	return std::move(jit);
 }

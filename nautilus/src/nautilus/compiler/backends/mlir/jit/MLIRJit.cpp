@@ -122,7 +122,7 @@ MLIRJit::~MLIRJit() {
 // the second of which would be withdrawing live code's symbols.
 MLIRJit::MLIRJit(MLIRJit&& other) noexcept
     : jit_(std::move(other.jit_)), moduleIndex_(std::exchange(other.moduleIndex_, NO_MODULE)),
-      definedFunction_(std::move(other.definedFunction_)) {
+      definedFunction_(std::move(other.definedFunction_)), declaredSymbols_(std::move(other.declaredSymbols_)) {
 }
 
 MLIRJit& MLIRJit::operator=(MLIRJit&& other) noexcept {
@@ -131,6 +131,7 @@ MLIRJit& MLIRJit::operator=(MLIRJit&& other) noexcept {
 		jit_ = std::move(other.jit_);
 		moduleIndex_ = std::exchange(other.moduleIndex_, NO_MODULE);
 		definedFunction_ = std::move(other.definedFunction_);
+		declaredSymbols_ = std::move(other.declaredSymbols_);
 	}
 	return *this;
 }
@@ -246,7 +247,13 @@ llvm::Expected<std::unique_ptr<MLIRJit>> MLIRJit::create(::mlir::ModuleOp module
 		}
 	}
 	std::string definedFunction;
-	tsm.withModuleDo([&definedFunction](llvm::Module& m) {
+	std::vector<std::string> declaredSymbols;
+	tsm.withModuleDo([&definedFunction, &declaredSymbols](llvm::Module& m) {
+		for (const auto& global : m.global_values()) {
+			if (global.isDeclarationForLinker() && !global.getName().starts_with("llvm.")) {
+				declaredSymbols.push_back(global.getName().str());
+			}
+		}
 		for (const auto& function : m) {
 			if (!function.isDeclaration() && function.hasExternalLinkage()) {
 				definedFunction = function.getName().str();
@@ -288,6 +295,7 @@ llvm::Expected<std::unique_ptr<MLIRJit>> MLIRJit::create(::mlir::ModuleOp module
 
 	auto mlirJit = std::unique_ptr<MLIRJit>(new MLIRJit(std::move(jit), moduleIndex));
 	mlirJit->definedFunction_ = std::move(definedFunction);
+	mlirJit->declaredSymbols_ = std::move(declaredSymbols);
 	return mlirJit;
 }
 
