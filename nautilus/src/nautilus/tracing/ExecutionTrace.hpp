@@ -227,6 +227,9 @@ public:
 	 */
 	bool checkTag(Snapshot& snapshot);
 
+	/// The block that the last control-flow merge (checkTag) moved the merged operations into
+	uint32_t lastMergeBlock = 0;
+
 	/**
 	 * @brief Resets the execution state of the trace
 	 */

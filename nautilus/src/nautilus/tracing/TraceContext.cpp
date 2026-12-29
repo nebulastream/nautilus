@@ -1,4 +1,5 @@
 
+#include <cstdlib>
 #include "TraceContext.hpp"
 #include "FunctionNameCache.hpp"
 #include "TraceOperation.hpp"
@@ -29,7 +30,8 @@ static thread_local TraceContext traceContext;
 TraceState::TraceState(TagRecorder& tr, ExecutionTrace& et, SymbolicExecutionContext& sec, const engine::Options& opts)
     : tagRecorder(tr), executionTrace(et), symbolicExecutionContext(sec), options(opts),
       normalizeFunctionNames(opts.getOptionOrDefault("engine.normalizeFunctionNames", false)),
-      recordCopySites(opts.getOptionOrDefault("dump.copySites", false)) {
+      recordCopySites(opts.getOptionOrDefault("dump.copySites", false)),
+      verifyMerges(opts.getOptionOrDefault("engine.verifyMerges", std::getenv("NAUTILUS_VERIFY_MERGES") != nullptr)) {
 	// TraceState only holds references - the actual objects are stack-allocated in trace()
 	// The val<T> layer asks for this on every pointer offset, so it is kept in a thread-local, not looked up here.
 	setFoldStaticConstants(opts.getOptionOrDefault("engine.foldStaticConstants", true));
@@ -59,6 +61,7 @@ void TraceContext::resume() {
 		activeDestructors.clear();
 	}
 	paused_ = false;
+	verification_.active = false;
 }
 
 void TraceContext::registerDestructor(const TypedValueRef& address, void* destructor) {
@@ -141,6 +144,7 @@ TypedValueRef& TraceContext::follow([[maybe_unused]] Op op) {
 
 TypedValueRef& TraceContext::traceConstant(Type type, const ConstantLiteral& constValue) {
 	if (paused_) {
+		verifyPausedOperation(CONST, type, &constValue);
 		return dummyRef_;
 	}
 	log::debug("Trace Constant");
@@ -164,6 +168,7 @@ TypedValueRef& TraceContext::traceConstant(Type type, const ConstantLiteral& con
 template <typename OnCreation>
 TypedValueRef& TraceContext::traceOperation(Op op, OnCreation&& onCreation) {
 	if (paused_) {
+		verifyPausedOperation(op, Type::v);
 		return dummyRef_;
 	}
 	if (isFollowing()) {
@@ -175,6 +180,7 @@ TypedValueRef& TraceContext::traceOperation(Op op, OnCreation&& onCreation) {
 		} else {
 			// Already explored from here: enter passive mode.
 			paused_ = true;
+			startMergeVerification(false);
 			return dummyRef_;
 		}
 	}
@@ -234,6 +240,7 @@ TypedValueRef& TraceContext::traceCall(void* fptn, Type resultType,
                                        const std::vector<tracing::TypedValueRef>& arguments,
                                        FunctionAttributes fnAttrs) {
 	if (paused_) {
+		verifyPausedOperation(CALL, resultType, nullptr, fptn);
 		return dummyRef_;
 	}
 	// Normalization is session-wide: a call traced inside a region must normalize to
@@ -256,6 +263,7 @@ TypedValueRef& TraceContext::traceCallWithExceptionHandling(void* fptn, Type res
                                                             const std::vector<tracing::TypedValueRef>& arguments,
                                                             FunctionAttributes fnAttrs, void* captureFunc) {
 	if (paused_) {
+		verifyPausedOperation(CALL_WITH_EXCEPTION_HANDLING, resultType, nullptr, fptn);
 		return dummyRef_;
 	}
 	auto functionName = session_->normalizedFunctionName(fptn);
@@ -448,6 +456,7 @@ void TraceContext::traceAssignment(const TypedValueRef& target, const TypedValue
 	}
 	if (!trace.checkTag(tag)) {
 		paused_ = true;
+		startMergeVerification(false);
 		return;
 	}
 	trace.addAssignmentOperation(tag, target, source, resultType);
@@ -455,6 +464,7 @@ void TraceContext::traceAssignment(const TypedValueRef& target, const TypedValue
 
 void TraceContext::traceReturnOperation(Type resultType, const TypedValueRef& ref) {
 	if (paused_) {
+		verifyPausedOperation(RETURN, resultType);
 		return;
 	}
 	if (parent_ != nullptr) {
@@ -473,6 +483,7 @@ void TraceContext::traceReturnOperation(Type resultType, const TypedValueRef& re
 TypedValueRef& TraceContext::traceBinaryOp(Op op, Type resultType, const TypedValueRef& left,
                                            const TypedValueRef& right) {
 	if (paused_) {
+		verifyPausedOperation(op, resultType);
 		return dummyRef_;
 	}
 	return traceOperation(op, [&](Snapshot& tag) -> TypedValueRef& {
@@ -482,6 +493,7 @@ TypedValueRef& TraceContext::traceBinaryOp(Op op, Type resultType, const TypedVa
 
 TypedValueRef& TraceContext::traceUnaryOp(Op op, Type resultType, const TypedValueRef& input) {
 	if (paused_) {
+		verifyPausedOperation(op, resultType);
 		return dummyRef_;
 	}
 	return traceOperation(op, [&](Snapshot& tag) -> TypedValueRef& {
@@ -492,6 +504,7 @@ TypedValueRef& TraceContext::traceUnaryOp(Op op, Type resultType, const TypedVal
 TypedValueRef& TraceContext::traceTernaryOp(Op op, Type resultType, const TypedValueRef& first,
                                             const TypedValueRef& second, const TypedValueRef& third) {
 	if (paused_) {
+		verifyPausedOperation(op, resultType);
 		return dummyRef_;
 	}
 	return traceOperation(op, [&](Snapshot& tag) -> TypedValueRef& {
@@ -501,6 +514,7 @@ TypedValueRef& TraceContext::traceTernaryOp(Op op, Type resultType, const TypedV
 
 bool TraceContext::traceBool(const TypedValueRef& value, const double probability) {
 	if (paused_) {
+		verifyPausedOperation(CMP, Type::v);
 		// In passive mode, return false to guarantee loop termination.
 		return false;
 	}
@@ -523,6 +537,7 @@ bool TraceContext::traceBool(const TypedValueRef& value, const double probabilit
 		} else {
 			// Control flow merge/loop detected. Enter passive mode.
 			paused_ = true;
+			startMergeVerification(true);
 			return false;
 		}
 	}
@@ -999,6 +1014,108 @@ uint64_t hashStaticVector(const std::vector<StaticVarHolder>& data) {
 
 Snapshot TraceContext::recordSnapshot() {
 	return {state->tagRecorder.createTag(), hashStaticVector(staticVars) ^ aliveVars.hash()};
+}
+
+} // namespace nautilus::tracing
+
+namespace nautilus::tracing {
+
+static constexpr uint32_t MAX_VERIFIED_OPERATIONS = 10000;
+
+void TraceContext::startMergeVerification(bool atBranch) {
+	if (!state->verifyMerges) {
+		return;
+	}
+	auto& trace = state->executionTrace;
+	verification_ = MergeVerification {.active = true,
+	                                   .block = trace.lastMergeBlock,
+	                                   .index = 1,
+	                                   .steps = 0,
+	                                   .mergeBlock = trace.lastMergeBlock};
+	if (atBranch) {
+		/// The merge happened at a branch: in passive mode, traceBool returns false, so the path continues with the
+		/// false target of the recorded branch.
+		const auto& block = *trace.getBlocks()[trace.lastMergeBlock];
+		if (block.operations.empty() || block.operations[0]->op != CMP) {
+			verification_.active = false;
+			return;
+		}
+		verification_.block = std::get<BlockRef*>(block.operations[0]->input[2])->block;
+		verification_.index = 0;
+	}
+}
+
+const TraceOperation* TraceContext::nextRecordedOperation() {
+	const auto& blocks = state->executionTrace.getBlocks();
+	for (uint32_t jumps = 0; jumps < MAX_VERIFIED_OPERATIONS; ++jumps) {
+		const auto& block = *blocks[verification_.block];
+		if (verification_.index >= block.operations.size()) {
+			/// Not traced yet: symbolic execution explores this part of the recorded path in a later pass, so there
+			/// is nothing to compare with.
+			verification_.active = false;
+			return nullptr;
+		}
+		const auto* operation = block.operations[verification_.index];
+		if (operation->op == JMP) {
+			verification_.block = std::get<BlockRef*>(operation->input[0])->block;
+			verification_.index = 0;
+			continue;
+		}
+		if (operation->op == ASSIGN) {
+			++verification_.index;
+			continue;
+		}
+		return operation;
+	}
+	return nullptr;
+}
+
+void TraceContext::verifyPausedOperation(Op op, Type type, const ConstantLiteral* literal, void* callee) {
+	if (!verification_.active || op == ASSIGN) {
+		return;
+	}
+	if (++verification_.steps > MAX_VERIFIED_OPERATIONS) {
+		verification_.active = false;
+		return;
+	}
+	const auto* expected = nextRecordedOperation();
+	if (expected == nullptr) {
+		return;
+	}
+	std::string difference;
+	if (expected->op != op) {
+		difference = std::string("the recorded path traces ") + toString(expected->op) + ", the merged path " + toString(op);
+	} else if (type != Type::v && expected->resultType != type) {
+		difference = std::string(toString(op)) + " with result type " + toString(expected->resultType) + " vs " +
+		             toString(type);
+	} else if (literal != nullptr && !expected->input.empty() &&
+	           std::holds_alternative<ConstantLiteral>(expected->input[0]) &&
+	           std::get<ConstantLiteral>(expected->input[0]) != *literal) {
+		difference = "a constant differs";
+	} else if (callee != nullptr) {
+		for (const auto& input : expected->input) {
+			if (std::holds_alternative<FunctionCall*>(input) && std::get<FunctionCall*>(input)->ptr != callee) {
+				difference = "a different function is called";
+			}
+		}
+	}
+	if (!difference.empty()) {
+		verification_.active = false;
+		throw RuntimeException("Invalid trace (engine.verifyMerges)" + describeCurrentFunction() +
+		                       ": two paths with the same snapshot merged, but they continue differently (" + difference +
+		                       ", " + std::to_string(verification_.steps) +
+		                       " operations after the merge). Plain C++ state that is not part of the trace (a bool, an "
+		                       "int, a std::function, ...) differs between the paths.");
+	}
+	if (op == CMP) {
+		verification_.block = std::get<BlockRef*>(expected->input[2])->block;
+		verification_.index = 0;
+	} else {
+		++verification_.index;
+	}
+	if (op == RETURN) {
+		verification_.active = false;
+	}
 }
 
 } // namespace nautilus::tracing
