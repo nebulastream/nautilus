@@ -126,6 +126,11 @@ The MLIR intrinsic plugin (`MLIRBitIntrinsics`) lowers `countl_zero`,
 `llvm.bswap.*` intrinsics. The remaining functions are implemented in terms of
 those primitives.
 
+The `asmjit` backend uses the instructions of the CPU for `countl_zero`,
+`countr_zero`, `popcount`, `byteswap` and the 32-bit and 64-bit `rotl` and `rotr`
+(`AsmJitBitIntrinsics`). The narrower rotations are calls, and so are the counts
+on an x86-64 CPU without LZCNT, BMI1 or POPCNT.
+
 ---
 
 ## `atomic.h` — Atomic operations (`<atomic>`)

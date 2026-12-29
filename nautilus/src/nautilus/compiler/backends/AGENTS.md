@@ -188,7 +188,9 @@ parts follow each other their includes are between `clang-format off` and `on`, 
   holds a register for the whole loop, hence at most six per loop and no lone addition. Nothing that can trap moves: a
   loop may guard its division.
 - Intrinsics: the plugins' handlers get an `IntrinsicCallContext` (argument registers, result register) ; the
-  handler is found by the address of the intrinsic's fallback.
+  handler is found by the address of the intrinsic's fallback. A handler that has a shorter form for a constant operand
+  says so in `addIntrinsic` and finds its value in `ctx.immediate(i)`; no register is loaded for it (the rotations of
+  `plugins/std/src/AsmJitBitIntrinsics.cpp`).
 - Test the lowering with `nir-run-asmjit-*` (the `.nir` corpus), the execution tests, and `AsmJitLoweringModeTest` /
   `PostRAPeepholeTest`, which pin the counters and the differential behaviour of each option.
 - Cost: the statistics split the backend into `asmjit.lowering.ms` (the builder nodes, this file) and

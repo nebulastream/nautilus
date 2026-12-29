@@ -2,18 +2,24 @@
 
 namespace nautilus::compiler::asmjit {
 
-void AsmJitIntrinsicManager::addIntrinsic(IntrinsicTarget target, AsmJitIntrinsicFunction function) {
-	intrinsicMap[target] = std::move(function);
+void AsmJitIntrinsicManager::addIntrinsic(IntrinsicTarget target, AsmJitIntrinsicFunction function,
+                                          uint32_t immediateOperands) {
+	intrinsicMap[target] = {std::move(function), immediateOperands};
 }
 
 const AsmJitIntrinsicFunction* AsmJitIntrinsicManager::getIntrinsic(IntrinsicTarget target) const {
 	auto it = intrinsicMap.find(target);
-	return it == intrinsicMap.end() ? nullptr : &it->second;
+	return it == intrinsicMap.end() ? nullptr : &it->second.function;
+}
+
+uint32_t AsmJitIntrinsicManager::immediateOperands(IntrinsicTarget target) const {
+	auto it = intrinsicMap.find(target);
+	return it == intrinsicMap.end() ? 0 : it->second.immediateOperands;
 }
 
 void AsmJitIntrinsicManager::merge(const AsmJitIntrinsicManager& other) {
-	for (const auto& [target, function] : other.intrinsicMap) {
-		intrinsicMap[target] = function;
+	for (const auto& [target, entry] : other.intrinsicMap) {
+		intrinsicMap[target] = entry;
 	}
 }
 

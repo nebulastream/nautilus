@@ -67,13 +67,17 @@ const std::vector<Operand>& callArguments(const nir::SignatureRecord& sig, std::
 	return callArgs_;
 }
 
-/// The argument registers of an intrinsic call (a handler reads registers): constants are materialised.
-std::vector<AsmReg> argumentRegisters(const nir::SignatureRecord& sig, std::span<const uint32_t> args) {
+/// The argument registers of an intrinsic call (a handler reads registers): constants are materialised, except for
+/// those in `immediates`.
+std::vector<AsmReg> argumentRegisters(const nir::SignatureRecord& sig, std::span<const uint32_t> args,
+                                      std::span<const std::optional<int64_t>> immediates) {
 	std::vector<AsmReg> regs;
 	regs.reserve(args.size());
 	for (size_t i = 0; i < args.size(); ++i) {
 		const auto word = m_.paramType(sig, static_cast<uint32_t>(i));
-		if (nir::isFloat(nir::typeOf(word))) {
+		if (i < immediates.size() && immediates[i].has_value()) {
+			regs.emplace_back(Gp());
+		} else if (nir::isFloat(nir::typeOf(word))) {
 			regs.emplace_back(xmm(args[i]));
 		} else {
 			regs.emplace_back(extendedForAbi(args[i], word));
@@ -122,8 +126,14 @@ bool hasHandler(uint32_t index, void* target) {
 /// Lets the handler of `target` expand the call; false if it declines, and the call is a native one.
 bool tryHandler(void* target, const nir::SignatureRecord& sig, const CallRecord& record, uint32_t id) {
 	const auto* handler = intrinsics_.getIntrinsic(target);
-	const auto regs = argumentRegisters(sig, record.args);
-	IntrinsicCallContext ctx {cc, regs, std::nullopt};
+	std::vector<std::optional<int64_t>> immediates;
+	if (const auto operands = intrinsics_.immediateOperands(target)) {
+		for (size_t i = 0; i < record.args.size(); ++i) {
+			immediates.push_back((operands >> i & 1) != 0 ? constOf(record.args[i]) : std::nullopt);
+		}
+	}
+	const auto regs = argumentRegisters(sig, record.args, immediates);
+	IntrinsicCallContext ctx {cc, regs, std::nullopt, immediates};
 	if (!(*handler)(ctx)) {
 		return false;
 	}
