@@ -156,13 +156,15 @@ bool handleCopy(IntrinsicCallContext& ctx) {
 
 } // namespace
 
-void registerCopyIntrinsics(AsmJitIntrinsicManager& manager) {
+const AsmJitIntrinsic* copyIntrinsic(IntrinsicTarget target) {
+	void* (*const copy)(void*, const void*, size_t) = &std::memcpy;
+	void* (*const move)(void*, const void*, size_t) = &std::memmove;
+	if (target != reinterpret_cast<void*>(copy) && target != reinterpret_cast<void*>(move)) {
+		return nullptr;
+	}
 	constexpr uint32_t SIZE_OPERAND = 1u << 2;
-	const auto add = [&](void* (*function)(void*, const void*, size_t) ) {
-		manager.addIntrinsic(reinterpret_cast<void*>(function), handleCopy, SIZE_OPERAND);
-	};
-	add(&std::memcpy);
-	add(&std::memmove);
+	static const AsmJitIntrinsic intrinsic {handleCopy, SIZE_OPERAND};
+	return &intrinsic;
 }
 
 } // namespace nautilus::compiler::asmjit

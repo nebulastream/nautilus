@@ -42,8 +42,23 @@ struct IntrinsicCallContext {
 /// width/op combo the handler decides not to specialise).
 using AsmJitIntrinsicFunction = std::function<bool(IntrinsicCallContext&)>;
 
+struct AsmJitIntrinsic {
+	AsmJitIntrinsicFunction function;
+	/// The operands that the handler takes as immediates, a bit each.
+	uint32_t immediateOperands = 0;
+};
+
 class AsmJitIntrinsicManager {
 public:
+	/// The handlers of the backend itself: a function, not entries, so that the first compile of a process does not
+	/// pay for filling a table.
+	using BuiltIns = const AsmJitIntrinsic* (*) (IntrinsicTarget);
+
+	AsmJitIntrinsicManager() = default;
+	/// A manager that falls back to @p builtIns for a target that nobody registered a handler for.
+	explicit AsmJitIntrinsicManager(BuiltIns builtIns) : builtIns_(builtIns) {
+	}
+
 	/// Registers @p function as the expansion of the intrinsic implemented by @p target. Bit `i` of
 	/// @p immediateOperands says that the handler has a shorter form for a constant integer argument `i`.
 	void addIntrinsic(IntrinsicTarget target, AsmJitIntrinsicFunction function, uint32_t immediateOperands = 0);
@@ -56,7 +71,7 @@ public:
 	[[nodiscard]] uint32_t immediateOperands(IntrinsicTarget target) const;
 
 	[[nodiscard]] bool empty() const {
-		return intrinsicMap.empty();
+		return intrinsicMap.empty() && builtIns_ == nullptr;
 	}
 
 	/// Copies every handler in @p other into this manager, overwriting on
@@ -64,11 +79,10 @@ public:
 	void merge(const AsmJitIntrinsicManager& other);
 
 private:
-	struct Entry {
-		AsmJitIntrinsicFunction function;
-		uint32_t immediateOperands = 0;
-	};
-	std::unordered_map<IntrinsicTarget, Entry> intrinsicMap;
+	[[nodiscard]] const AsmJitIntrinsic* find(IntrinsicTarget target) const;
+
+	std::unordered_map<IntrinsicTarget, AsmJitIntrinsic> intrinsicMap;
+	BuiltIns builtIns_ = nullptr;
 };
 
 class AsmJitIntrinsicPlugin {

@@ -4,7 +4,7 @@
 
 namespace nautilus::compiler::asmjit {
 
-/// Registers the handlers of `memcpy` and `memmove`, which every compile has.
-void registerCopyIntrinsics(AsmJitIntrinsicManager& manager);
+/// The handler of `memcpy` and `memmove`, which every compile has; null for another target.
+const AsmJitIntrinsic* copyIntrinsic(IntrinsicTarget target);
 
 } // namespace nautilus::compiler::asmjit
