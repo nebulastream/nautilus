@@ -317,7 +317,7 @@ private:
 	}
 
 	/// Compressed in a register and stored with a mask, because the compressing store is microcoded on some CPUs, and
-	/// does not exist for narrow lanes before AVX-512 VBMI2.
+	/// does not exist for narrow lanes before AVX-512 VBMI2. A padded one stores the whole register.
 	void storePacked(M::Value to, M::Value value, M::Value mask) {
 		const auto type = typeOf(value);
 		const bool narrow = type.getElementTypeBitWidth() < 32;
@@ -329,6 +329,11 @@ private:
 		value = intrinsic("llvm.experimental.vector.compress" + suffix(wide), wide, M::ValueRange {value, mask, rest});
 		if (narrow) {
 			value = M::arith::TruncIOp::create(b_, loc_, type, value);
+		}
+		if ((inst_.flags & 1) != 0) {
+			auto store = M::LLVM::StoreOp::create(b_, loc_, value, to);
+			store.setAlignment(elementBytes(value));
+			return;
 		}
 		// the first `count` lanes
 		const auto i32 = b_.getI32Type();

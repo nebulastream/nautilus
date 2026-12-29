@@ -453,11 +453,63 @@ BaseReg A64VectorLowering::cast(const nir::Inst& inst, Shape to) {
 
 // ---- memory and lanes ----
 
-/// Every lane is stored: one that is on to the next place, the others to a slot of the frame.
+namespace {
+
+/// The bytes that `tbl` takes to move the set lanes of a vector of `lanes` lanes of 16 / `lanes` bytes to the front,
+/// one row of 16 for each combination of set lanes; the bytes past them are out of range, which `tbl` makes 0.
+template <uint32_t lanes>
+const std::array<std::array<uint8_t, 16>, size_t(1) << lanes>& packOrders() {
+	static const auto orders = [] {
+		std::array<std::array<uint8_t, 16>, size_t(1) << lanes> rows {};
+		constexpr uint32_t size = 16 / lanes;
+		for (uint32_t set = 0; set < rows.size(); ++set) {
+			rows[set].fill(0xFF);
+			uint32_t to = 0;
+			for (uint32_t k = 0; k < lanes; ++k) {
+				if ((set >> k & 1) != 0) {
+					for (uint32_t byte = 0; byte < size; ++byte) {
+						rows[set][to * size + byte] = static_cast<uint8_t>(k * size + byte);
+					}
+					++to;
+				}
+			}
+		}
+		return rows;
+	}();
+	return orders;
+}
+
+} // namespace
+
+/// Every lane is stored: one that is on to the next place, the others to a slot of the frame. A padded one of four
+/// 32-bit or two 64-bit lanes moves the set lanes to the front with one table lookup and stores the whole register.
 void A64VectorLowering::storePacked(const nir::Inst& inst) {
 	const auto s = shapeOf(inst.b);
 	const uint32_t size = sizeOf(s.elem);
 	const Vec value = vec(inst.b), on = vec(inst.c);
+	if ((inst.flags & 1) != 0 && s.lanes * size == 16 && (s.lanes == 4 || s.lanes == 2)) {
+		// lane k of the mask (all ones or zero) gives bit k of the row's number
+		const std::array<uint32_t, 4> fourBits {1, 2, 4, 8};
+		const std::array<uint64_t, 2> twoBits {1, 2};
+		const Vec bits = cc.newVecQ(), order = cc.newVecQ(), packed = cc.newVecQ();
+		constant(bits, s.lanes == 4 ? static_cast<const void*>(fourBits.data()) : twoBits.data());
+		cc.and_(bits.b16(), on.b16(), bits.b16());
+		const Gp row = cc.newInt64(), table = cc.newInt64();
+		if (s.lanes == 4) {
+			cc.addv(bits.s(), bits.s4());
+			cc.umov(row.w(), bits.s(0));
+		} else {
+			cc.addp(bits.d(), bits.d2());
+			cc.umov(row.x(), bits.d(0));
+		}
+		const void* rows = s.lanes == 4 ? static_cast<const void*>(packOrders<4>().data()) : packOrders<2>().data();
+		cc.mov(table.x(), Imm(reinterpret_cast<uintptr_t>(rows)));
+		cc.add(table.x(), table.x(), row.x(), arm::lsl(4));
+		cc.ldr(order.q(), a64::ptr(table.x()));
+		cc.tbl(packed.b16(), value.b16(), order.b16());
+		cc.str(packed.q(), a64::ptr(in_.gpOperand(inst.a).x()));
+		return;
+	}
 	if (!sink_) {
 		sink_ = cc.newStack(8, 8);
 	}

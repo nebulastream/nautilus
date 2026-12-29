@@ -448,6 +448,20 @@ val<int32_t> vectorFilterGtInt(val<const int32_t*> data, val<const int32_t*> thr
 	return vdata.CompressStore(out, vdata > vthresh);
 }
 
+// Compaction of a whole array with the padded compress-store: every store may write Lanes() elements from the next
+// free one, so `out` needs Lanes() elements of slack.
+template <typename T>
+val<int32_t> vectorCompactGtPadded(val<const T*> data, val<int32_t> n, val<T> threshold, val<T*> out) {
+	const auto lanes = static_cast<int32_t>(vec<T>::Lanes());
+	const auto above = val<vec<T>>::Broadcast(threshold);
+	val<int32_t> kept = 0;
+	for (val<int32_t> i = 0; i < n; i = i + lanes) {
+		auto v = val<vec<T>>::Load(data + i);
+		kept = kept + v.CompressStorePadded(out + kept, v > above);
+	}
+	return kept;
+}
+
 // ============================================================================
 // Extract — get a single lane
 // ============================================================================
