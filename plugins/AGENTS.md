@@ -5,6 +5,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 
 | Plugin | What it adds |
 |---|---|
+| `c-api` | building, compiling and calling functions from C (`docs/c-api.md`), and `libnautilus-c` for bindings |
 | `std` | `val`-aware wrappers of standard-library functions (`docs/std-plugin.md`) |
 | `simd` | vector types and operations on NIR, `val<vec<T>>` (`docs/simd.md`) and the loop vectorizer (`docs/vectorization.md`) that write them |
 | `builtin` | prefetch, overflow-checked arithmetic, 128-bit integers (`docs/builtin.md`) |
@@ -18,6 +19,8 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 | `lint` | clang-tidy checks of the C++ code of users, no runtime library (`plugins/lint/README.md`; `ENABLE_LINT_PLUGIN`, off by default, needs `libclang-<version>-dev`) |
 | `wasm/engine` | the build of Nautilus itself for WebAssembly: the backend `wasm`, and a JavaScript API on the C API (`docs/wasm-engine.md`; with Emscripten only) |
 
+- **The C API of a plugin** is `nautilus/c/<plugin>.h`, and its source is added with `nautilus_plugin_c_api()`, which exists
+  if `c-api` is built. The recorder is `nautilus/src/nautilus/tracing/nir/ModuleRecorder.hpp` in the core, a part of the tracer.
 - Plugins register intrinsics and backend lowerings at static-initialization
   time (see `builtin/src/BuiltinPluginInit.cpp`). A lowering must behave
   exactly like the native fallback function.

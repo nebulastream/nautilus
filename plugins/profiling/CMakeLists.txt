@@ -44,9 +44,8 @@ endif ()
 target_sources(nautilus-profiling PRIVATE ${PROFILING_SOURCES})
 
 # the C API of the plugin, nautilus/c/profiling.h, for libnautilus-c (NAUTILUS_C_API_PLUGINS)
-if (ENABLE_TRACING)
-    target_sources(nautilus-profiling PRIVATE src/ProfilingCApi.cpp)
-    target_include_directories(nautilus-profiling PRIVATE $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/nautilus/src>)
+if (TARGET nautilus-c-api)
+    nautilus_plugin_c_api(nautilus-profiling src/ProfilingCApi.cpp)
 endif ()
 
 target_include_directories(nautilus-profiling PUBLIC

@@ -193,7 +193,7 @@ void lowerIntToFloat(uint32_t id, const nir::Inst& inst, bool isSigned) {
 	}
 	if (bits < 64) {
 		// the source is extended to a register of its own: scvtf/ucvtf read the whole register
-		Gp wide = cc.newInt64();
+		Gp wide = newInt64(cc);
 		if (bits == 8) {
 			isSigned ? cc.sxtb(wide.x(), src.w()) : cc.uxtb(wide.w(), src.w());
 		} else if (bits == 16) {
@@ -217,7 +217,7 @@ void lowerFloatToInt(uint32_t id, const nir::Inst& inst, bool isSigned) {
 	if (bits >= 32) {
 		return;
 	}
-	Gp limit = cc.newInt64();
+	Gp limit = newInt64(cc);
 	if (isSigned) {
 		const uint32_t hi = bits == 8 ? 127 : 32767;
 		const uint64_t lo = bits == 8 ? 0xFFFFFF80u : 0xFFFF8000u;
@@ -242,7 +242,7 @@ void lowerFloatToInt(uint32_t id, const nir::Inst& inst, bool isSigned) {
 /// operation on it may leave anything above its width; the load does not.
 bool isLoadedExtended(Ref r, bool bySign) const {
 	return nir::isValueRef(r) && static_cast<N>(f_->insts[r].op) == N::Load && f_->deferred[r] == 0 &&
-	       f_->regs[r].isValid() && bitsOf(static_cast<TypeId>(f_->insts[r].type)) < 32 &&
+	       f_->regs[r].is_valid() && bitsOf(static_cast<TypeId>(f_->insts[r].type)) < 32 &&
 	       static_cast<TypeId>(f_->insts[r].type) != TypeId::Bool && (f_->signExtended[r] != 0) == bySign;
 }
 
@@ -265,12 +265,12 @@ Mem guardedOperand(Ref address, CC holds) {
 	Gp target;
 	if (isAddressPartDeferred(address)) {
 		const auto parts = *matchAddress(address);
-		target = cc.newInt64();
+		target = newInt64(cc);
 		emitAddressInto(target, parts, parts.scaledInput != nir::NONE && isScaledIndexDeferred(parts.offset));
 	} else {
 		target = gp(address).x();
 	}
-	const Gp stack = cc.newInt64(), chosen = cc.newInt64();
+	const Gp stack = newInt64(cc), chosen = newInt64(cc);
 	cc.mov(stack, a64::sp);
 	cc.csel(chosen, target, stack, Imm(static_cast<uint32_t>(holds)));
 	++guardedLoadCount_;

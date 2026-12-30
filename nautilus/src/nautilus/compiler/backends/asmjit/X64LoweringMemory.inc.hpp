@@ -97,24 +97,24 @@ void lowerCast(uint32_t id, const nir::Inst& inst) {
 	case nir::CastKind::FpToUi:
 		return lowerFloatToInt(id, inst, kind == nir::CastKind::FpToSi);
 	case nir::CastKind::FpExt: {
-		Xmm src = xmm(inst.a);
-		Xmm d = defXmm(id, to);
+		Vec src = xmm(inst.a);
+		Vec d = defXmm(id, to);
 		cc.cvtss2sd(d, src);
 		return;
 	}
 	case nir::CastKind::FpTrunc: {
-		Xmm src = xmm(inst.a);
-		Xmm d = defXmm(id, to);
+		Vec src = xmm(inst.a);
+		Vec d = defXmm(id, to);
 		cc.cvtsd2ss(d, src);
 		return;
 	}
 	case nir::CastKind::Bitcast: {
 		if (isFp(to)) {
 			Gp src = gp(inst.a);
-			Xmm d = defXmm(id, to);
+			Vec d = defXmm(id, to);
 			to == TypeId::F32 ? cc.movd(d, src.r32()) : cc.movq(d, src.r64());
 		} else if (isFp(from)) {
-			Xmm src = xmm(inst.a);
+			Vec src = xmm(inst.a);
 			Gp d = defGp(id);
 			from == TypeId::F32 ? cc.movd(d.r32(), src) : cc.movq(d.r64(), src);
 		} else {
@@ -146,13 +146,13 @@ void lowerIntToFloat(uint32_t id, const nir::Inst& inst, bool isSigned) {
 	const bool single = to == TypeId::F32;
 	Gp src = gp(inst.a);
 	Gp wide = src;
-	Xmm d = defXmm(id, to);
+	Vec d = defXmm(id, to);
 	// cvtsi2s* writes the low lane only: without this it waits for whatever the register held before
 	cc.xorps(d, d);
 	const unsigned bits = bitsOf(from);
 	// the conversion reads 32 or 64 bits: narrower values are extended, an unsigned 32-bit one to 64
 	if (bits < 32 || (bits == 32 && !isSigned)) {
-		wide = cc.newInt64();
+		wide = newInt64(cc);
 		if (bits == 8) {
 			isSigned ? cc.movsx(wide.r32(), src.r8()) : cc.movzx(wide.r32(), src.r8());
 		} else if (bits == 16) {
@@ -179,8 +179,8 @@ void lowerIntToFloat(uint32_t id, const nir::Inst& inst, bool isSigned) {
 	}
 	// unsigned 64-bit: cvtsi2s* reads the source as signed, so values from 2^63 on halve first, keeping the low
 	// bit, and double after
-	Label done = cc.newLabel(), big = cc.newLabel();
-	Gp tmp = cc.newInt64(), lowBit = cc.newInt64();
+	Label done = cc.new_label(), big = cc.new_label();
+	Gp tmp = newInt64(cc), lowBit = newInt64(cc);
 	cc.test(src, src);
 	cc.js(big);
 	single ? cc.cvtsi2ss(d, src.r64()) : cc.cvtsi2sd(d, src.r64());
@@ -201,7 +201,7 @@ void lowerIntToFloat(uint32_t id, const nir::Inst& inst, bool isSigned) {
 	cc.bind(done);
 }
 
-void ucomis(bool single, const Xmm& a, const Xmm& b) {
+void ucomis(bool single, const Vec& a, const Vec& b) {
 	single ? cc.ucomiss(a, b) : cc.ucomisd(a, b);
 }
 
@@ -214,7 +214,7 @@ void lowerFloatToInt(uint32_t id, const nir::Inst& inst, bool isSigned) {
 	const auto to = static_cast<TypeId>(inst.type);
 	const bool single = from == TypeId::F32;
 	const unsigned bits = bitsOf(to);
-	Xmm x = xmm(inst.a);
+	Vec x = xmm(inst.a);
 	Gp d = defGp(id);
 	auto cvtt = [&](const Gp& g) {
 		single ? cc.cvttss2si(g, x) : cc.cvttsd2si(g, x);
@@ -227,9 +227,9 @@ void lowerFloatToInt(uint32_t id, const nir::Inst& inst, bool isSigned) {
 	if (!isSigned && bits == 64) {
 		// below 2^63 the signed conversion is exact; from there subtract 2^63 in the float domain (exact),
 		// convert and set bit 63 back
-		Label done = cc.newLabel(), big = cc.newLabel(), negative = cc.newLabel(), max = cc.newLabel();
-		const Mem threshold = single ? cc.newFloatConst(ConstPoolScope::kLocal, 9223372036854775808.0f)
-		                             : cc.newDoubleConst(ConstPoolScope::kLocal, 9223372036854775808.0);
+		Label done = cc.new_label(), big = cc.new_label(), negative = cc.new_label(), max = cc.new_label();
+		const Mem threshold = single ? cc.new_float_const(ConstPoolScope::kLocal, 9223372036854775808.0f)
+		                             : cc.new_double_const(ConstPoolScope::kLocal, 9223372036854775808.0);
 		single ? cc.ucomiss(x, threshold) : cc.ucomisd(x, threshold);
 		cc.jae(big);
 		cvtt(d);
@@ -242,7 +242,7 @@ void lowerFloatToInt(uint32_t id, const nir::Inst& inst, bool isSigned) {
 			cc.xor_(d.r32(), d.r32());
 			cc.jmp(done);
 			cc.bind(big);
-			Xmm adjusted = single ? cc.newXmmSs() : cc.newXmmSd();
+			Vec adjusted = single ? cc.new_xmm_ss() : cc.new_xmm_sd();
 			single ? cc.movss(adjusted, x) : cc.movsd(adjusted, x);
 			single ? cc.subss(adjusted, threshold) : cc.subsd(adjusted, threshold);
 			single ? cc.cvttss2si(d, adjusted) : cc.cvttsd2si(d, adjusted);
@@ -259,16 +259,16 @@ void lowerFloatToInt(uint32_t id, const nir::Inst& inst, bool isSigned) {
 	}
 
 	cvtt(dc);
-	Label cold = cc.newLabel(), back = cc.newLabel();
+	Label cold = cc.new_label(), back = cc.new_label();
 	cc.cmp(dc, 1);
 	cc.jo(cold);
 	cc.bind(back);
 	F().cold.push_back([=, this]() {
 		cc.bind(cold);
-		Label nan = cc.newLabel(), positive = cc.newLabel();
+		Label nan = cc.new_label(), positive = cc.new_label();
 		ucomis(single, x, x);
 		cc.jp(nan);
-		Xmm zero = single ? cc.newXmmSs() : cc.newXmmSd();
+		Vec zero = single ? cc.new_xmm_ss() : cc.new_xmm_sd();
 		cc.xorps(zero, zero);
 		ucomis(single, x, zero);
 		cc.ja(positive);
@@ -285,7 +285,7 @@ void lowerFloatToInt(uint32_t id, const nir::Inst& inst, bool isSigned) {
 		return;
 	}
 	// the range of a narrower result: clamp with conditional moves
-	Gp limit = cc.newInt64();
+	Gp limit = newInt64(cc);
 	if (isSigned) {
 		const int32_t hi = bits == 8 ? 127 : 32767, lo = bits == 8 ? -128 : -32768;
 		cc.mov(limit.r32(), hi);
@@ -296,7 +296,7 @@ void lowerFloatToInt(uint32_t id, const nir::Inst& inst, bool isSigned) {
 		cc.cmovl(d.r32(), limit.r32());
 	} else {
 		// negative values (and NaN, already 0) clamp to 0, large ones to the maximum of the width
-		Gp zero = cc.newInt64();
+		Gp zero = newInt64(cc);
 		cc.xor_(zero.r32(), zero.r32());
 		cc.test(d, d);
 		cc.cmovs(d, zero);
@@ -441,14 +441,14 @@ void emitLoad(uint32_t id, const nir::Inst& inst) {
 	const auto t = static_cast<TypeId>(inst.type);
 	if (isFp(t)) {
 		const auto mem = memOperand(inst.a, t == TypeId::F32 ? 4 : 8);
-		Xmm d = defXmm(id, t);
+		Vec d = defXmm(id, t);
 		t == TypeId::F32 ? cc.movss(d, mem) : cc.movsd(d, mem);
 		return;
 	}
 	const unsigned bits = bitsOf(t);
 	const auto mem = memOperand(inst.a, bits / 8);
 	Gp d =
-	    canReuse(inst.a) && F().regs[inst.a].isGp() && !isAddressPartDeferred(inst.a) ? destGp(id, inst.a) : defGp(id);
+	    canReuse(inst.a) && F().regs[inst.a].is_gp() && !isAddressPartDeferred(inst.a) ? destGp(id, inst.a) : defGp(id);
 	// the load and the widening of its value are one movsx or movzx from memory (the extension is the load's only
 	// use, in the same block, so its value is the same wherever it is computed)
 	if (bits < 64 && F().soleUser[id] != nir::NONE && F().blockOf[F().soleUser[id]] == F().blockOf[id] &&
@@ -536,7 +536,7 @@ void lowerUpdate(const nir::Inst& store) {
 void lowerStore(const nir::Inst& inst) {
 	const auto t = typeOfRef(inst.b);
 	if (isFp(t)) {
-		Xmm v = xmm(inst.b);
+		Vec v = xmm(inst.b);
 		const auto mem = memOperand(inst.a, t == TypeId::F32 ? 4 : 8);
 		t == TypeId::F32 ? cc.movss(mem, v) : cc.movsd(mem, v);
 		return;

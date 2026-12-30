@@ -38,8 +38,8 @@ target_sources(nautilus-simd PRIVATE ${SIMD_SOURCES})
 
 # the C API of the plugin, nautilus/c/simd.h, for libnautilus-c (NAUTILUS_C_API_PLUGINS), and the operations by name
 # that nautilus_build_extension() takes
-if (ENABLE_TRACING)
-    target_sources(nautilus-simd PRIVATE src/SimdCApi.cpp src/NamedOperations.cpp)
+if (TARGET nautilus-c-api)
+    nautilus_plugin_c_api(nautilus-simd src/SimdCApi.cpp src/NamedOperations.cpp)
 endif ()
 
 target_include_directories(nautilus-simd PUBLIC

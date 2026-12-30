@@ -14,8 +14,10 @@ endforeach ()
 # headers that Emscripten lacks, for the core
 include_directories(SYSTEM ${CMAKE_CURRENT_LIST_DIR}/../compat)
 
-# its lowering makes the code of the backend `wasm`
-set(ENABLE_WASM_PLUGIN ON CACHE BOOL "Needed in WebAssembly" FORCE)
+# what nautilus-engine consists of: the C API, and the lowering that makes the code of the backend `wasm`
+foreach (option ENABLE_C_API_PLUGIN ENABLE_WASM_PLUGIN)
+    set(${option} ON CACHE BOOL "Needed in WebAssembly" FORCE)
+endforeach ()
 
 # all code of a program has to agree on how exceptions are implemented
 add_compile_options(-fwasm-exceptions)

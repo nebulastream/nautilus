@@ -28,7 +28,7 @@ list(JOIN NAUTILUS_ENGINE_EXPORTS "," NAUTILUS_ENGINE_EXPORTS)
 
 set(NAUTILUS_ENGINE_PACKAGE ${CMAKE_CURRENT_BINARY_DIR}/package)
 add_executable(nautilus-engine $<TARGET_OBJECTS:nautilus-wasm-backend>)
-target_link_libraries(nautilus-engine PRIVATE nautilus-wasm $<$<BOOL:${ENABLE_SIMD_PLUGIN}>:nautilus-simd-nir>)
+target_link_libraries(nautilus-engine PRIVATE nautilus-c-api nautilus-wasm $<$<BOOL:${ENABLE_SIMD_PLUGIN}>:nautilus-simd-nir>)
 target_link_options(nautilus-engine PRIVATE $<TARGET_PROPERTY:nautilus-wasm-backend,INTERFACE_LINK_OPTIONS>)
 set_target_properties(nautilus-engine PROPERTIES
         SUFFIX ".mjs"

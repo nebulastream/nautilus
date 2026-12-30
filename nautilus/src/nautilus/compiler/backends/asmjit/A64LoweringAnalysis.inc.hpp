@@ -9,7 +9,7 @@ void prepare(Fn& f, uint32_t function) {
 	f.insts = m_.functionInsts(function);
 	f.blocks = m_.functionBlocks(function);
 	const auto n = f.insts.size();
-	f.regs.assign(n, BaseReg());
+	f.regs.assign(n, Reg());
 	f.useCount.assign(n, 0);
 	f.blockOf.assign(n, 0);
 	f.addressUses.assign(n, 0);
@@ -244,7 +244,7 @@ Mem memFromParts(const AddressParts& parts) {
 			return a64::ptr(base, index.reg, index.by(parts.shift));
 		}
 		auto index = gp(parts.scaledInput);
-		return parts.shift == 0 ? a64::ptr(base, index) : a64::ptr(base, index, arm::lsl(parts.shift));
+		return parts.shift == 0 ? a64::ptr(base, index) : a64::ptr(base, index, a64::lsl(parts.shift));
 	}
 	return a64::ptr(base, gp(parts.offset));
 }

@@ -34,7 +34,7 @@ public:
 	/// A scalar float, in the low lane of the register.
 	virtual arch::Vec floatOperand(nir::Ref r) = 0;
 	/// The register of a value of an extension type.
-	virtual const ::asmjit::BaseReg& extensionOperand(nir::Ref r) = 0;
+	virtual const ::asmjit::Reg& extensionOperand(nir::Ref r) = 0;
 	/// The memory of `size` bytes at the pointer `r`. Folds the computation of the address into the operand if
 	/// `ExtensionLowering::accessesMemoryAtFirstOperand` holds for the operation and the target can.
 	virtual arch::Mem addressOperand(nir::Ref r, uint32_t size) = 0;
@@ -60,15 +60,15 @@ public:
 	}
 
 	/// A register for a value of a type of this lowering.
-	virtual ::asmjit::BaseReg newRegister(nir::TypeId type) = 0;
+	virtual ::asmjit::Reg newRegister(nir::TypeId type) = 0;
 	/// Whether the register needs `move` to be copied: it is no general one and holds more than a scalar float does.
-	[[nodiscard]] virtual bool ownsRegister(const ::asmjit::BaseReg& r) const = 0;
+	[[nodiscard]] virtual bool ownsRegister(const ::asmjit::Reg& r) const = 0;
 	/// Another register like `r`, and a copy between two.
-	virtual ::asmjit::BaseReg newRegisterLike(const ::asmjit::BaseReg& r) = 0;
-	virtual void move(const ::asmjit::BaseReg& dst, const ::asmjit::BaseReg& src) = 0;
+	virtual ::asmjit::Reg newRegisterLike(const ::asmjit::Reg& r) = 0;
+	virtual void move(const ::asmjit::Reg& dst, const ::asmjit::Reg& src) = 0;
 
 	/// Emits an instruction; returns the register of its result, invalid if it has none.
-	virtual ::asmjit::BaseReg lower(const nir::Inst& inst) = 0;
+	virtual ::asmjit::Reg lower(const nir::Inst& inst) = 0;
 };
 
 /// What a plugin registers: which operations and types it lowers, and how to make the lowering of a module. What
@@ -107,7 +107,7 @@ public:
 	[[nodiscard]] ExtensionLowering& operation(uint16_t opcode) const;
 	[[nodiscard]] ExtensionLowering& type(nir::TypeId type) const;
 	/// The lowering that has to copy the register, or null.
-	[[nodiscard]] ExtensionLowering* ownerOf(const ::asmjit::BaseReg& r) const;
+	[[nodiscard]] ExtensionLowering* ownerOf(const ::asmjit::Reg& r) const;
 
 	[[nodiscard]] auto begin() const {
 		return lowerings_.begin();

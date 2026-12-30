@@ -4,8 +4,8 @@ set(NAUTILUS_TEST_LINK_OPTIONS -sNODERAWFS=1 -sEXIT_RUNTIME=1)
 set(NAUTILUS_MEMORY32 -sMEMORY64=2 -Wno-deprecated)
 
 # the tests of the C API, without the two that need threads and a traced C++ function
-set(C_API_TESTS ${nautilus_SOURCE_DIR}/nautilus/test/c-api-tests)
-nautilus_add_test(nautilus-c-api-tests LIBRARIES nautilus-wasm-backend INCLUDES ${C_API_TESTS}
+set(C_API_TESTS ${nautilus_SOURCE_DIR}/plugins/c-api/test)
+nautilus_add_test(nautilus-c-api-tests LIBRARIES nautilus-c-api nautilus-wasm-backend INCLUDES ${C_API_TESTS}
         TEST_SPEC "~\"*on several threads\"~\"*that the C++ API saved*\""
         SOURCES ${C_API_TESTS}/CApiPrograms.c ${C_API_TESTS}/CIrPrograms.c ${C_API_TESTS}/BuilderCApiTest.cpp
         ${C_API_TESTS}/EngineCApiTest.cpp ${C_API_TESTS}/ImageCApiTest.cpp ${C_API_TESTS}/IrCApiTest.cpp

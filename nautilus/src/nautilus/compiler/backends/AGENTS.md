@@ -34,9 +34,10 @@ parts follow each other their includes are between `clang-format off` and `on`, 
 - **Every backend change** needs `nautilus-execution-tests` on that backend and
   the fuzzer replay; for `asmjit`, also diff the assembly dumps before and
   after (`perf-investigation` skill). Patches to `third_party/asmjit` must keep
-  the `[Nautilus]` markers.
+  the `[Nautilus]` markers; `third_party/asmjit/NAUTILUS.md` lists them, with the
+  upstream commit they are on and why each is needed.
 - **Calls in `asmjit`:** pass a constant argument as an `Imm` of the invoke node,
-  not in a fresh register: `emitPreCall()` writes it into the argument register
+  not in a fresh register: `emit_pre_call()` writes it into the argument register
   after allocation, so it costs no virtual register. The `FuncDetail` of an
   `InvokeNode` is shared by all calls with its signature and must not be changed.
 
@@ -157,8 +158,8 @@ parts follow each other their includes are between `clang-format off` and `on`, 
   (`PerfJitDump.hpp`, its own `jit-<pid>.dump` under `$JITDUMPDIR/.debug/jit/nautilus-*`; LLVM's writer is only for
   `mlir`). The executable withdraws its symbols when it is destroyed. The interpreting `tbc` has no code to name.
 - `asmjit` marks instructions with a comment node carrying user data, put before the lowering of each instruction when a
-  profile is asked for (`AsmJitCodeMarks.hpp`); a `[Nautilus]` patch of `BaseBuilder::serializeTo` reports the buffer
-  offset of such a node. A comment node survives register allocation and the peephole pass, which a node of the
+  profile is asked for (`AsmJitCodeMarks.hpp`); `AsmJitCodeMarks::finalize` runs the passes,
+  puts a label behind each such node and reads the offsets of the labels after assembling (no patch of AsmJit). A comment node survives register allocation and the peephole pass, which a node of the
   instruction itself would not. Off, nothing is added to the node list: check that the assembly of a kernel is the same
   with `perf.sample` on and off (the markers change nothing but the listing).
 
@@ -222,17 +223,17 @@ parts follow each other their includes are between `clang-format off` and `on`, 
   (`lowerAddChain`: manyArgsLoop 11 -> 9, 0.3 has 10). Open and not worth it so far: the `mov` of a loop-carried value on
   the back edge (the allocator's choice). Passing constant call arguments as invoke immediates only moved the move into the allocator.
 - Callgrind of `loopBody` 1000 (backend, `lowerNirModule` inclusive) went 7.71M -> 6.16M instructions without changing a
-  byte of generated code: no `snprintf` name per virtual register (584 instructions each; `[Nautilus]` in
-  `core/compiler.cpp`), a memo of `queryRWInfo` per instruction shape in `x86::RACFGBuilder` (`[Nautilus]`), a peephole
+  byte of generated code: no `snprintf` name per virtual register (584 instructions each; upstream
+  since 1.25), a memo of `query_rw_info` per instruction shape in `x86::RACFGBuilder` (`[Nautilus]`), a peephole
   that walks the list of jumps instead of all nodes, one use-count pass and one `scaledOf` per side in the lowering.
   Check such a change with the assembly dump of `nautilus-asm-kernels dump` before and after (it must be identical).
 - Floor: AsmJit's finalize is about 0.3 us per NIR instruction on linear code (backend total about 0.37 against the
   0.25 target).
 - The lowering emits almost nothing that is deleted later, so what is left to save is AsmJit's work per instruction (about
   2,500 instructions executed per instruction emitted). The `[Nautilus]` patches for it keep the generated code
-  identical: `RACFGBuilder::onInst` (x86-64) takes the per-operand answers from the shape table of `queryRWInfoCached`,
-  `buildLiveness` puts the live bits of all blocks and the first live spans of all registers in one allocation each,
-  and the local allocator skips the register groups that an instruction does not touch and registers that a call
+  identical: `RACFGBuilder::on_instruction` (x86-64) takes the per-operand answers from the shape table of
+  `query_rw_info_cached`, `build_liveness` collects no reference vectors per register, the calls of a signature share
+  their `FuncDetail`, and the local allocator skips the register groups that an instruction does not touch and registers that a call
   clobbers but nobody uses. Compare the assembly of the `.nir` corpus before and after such a change: it must not differ.
 - What a value costs at run time, second round (kernel in `tools/asm-diff/kernels.cpp`, speed-up on x86-64):
   - A compare is emitted by its users: the branch, or every select of the block on it (`fuseSelects`; selectLoop 2.5x).
@@ -278,22 +279,22 @@ parts follow each other their includes are between `clang-format off` and `on`, 
   - `(x & m) != 0` is a `test`, and `((x >> n) & 1) != 0` a `bt` (`markBitTest`). The compare emits both, so the `and` and
     the shift are `kNotEmitted`: whatever moves a compare has to keep their operands readable there.
   - `bt mem, reg` is no `bt reg, reg` with an operand in memory: it takes the amount as an offset that may lie outside of
-    the operand. The allocator must not put a spill slot there (`isBitOffsetInMemory` in `x86rapass.cpp`,
-    `@spilled64left` of `bittests.nir`). Check `rm` of `queryRWInfo` for every instruction that is new to the lowering.
+    the operand. The allocator must not put a spill slot there (`is_bit_offset_in_memory` in `x86/x86_ra_pass.cpp`,
+    `@spilled64left` of `bittests.nir`). Check `rm` of `query_rw_info` for every instruction that is new to the lowering.
   - Shifts by a variable amount are `shlx`/`shrx`/`sarx` if the CPU has BMI2 (`bmi2_`): the amount of a legacy shift is in
     `cl`, whose allocation spilled a loop variable. `asmjit.enableBmi2=false` takes the other path
     (the `nir-run-asmjit-no-bmi2-*` tests).
   - Two shifts that are a rotation are one `rol` or `rorx` (`markRotation`).
-- The register allocator (`core/rapass.cpp`, `[Nautilus]`): `buildCFGLoops` weighs a use by the loops around it, else a value
-  the innermost loop reads loses its register to one used twice outside. `binPack` asks a map from positions to occupied
+- The register allocator (`core/ra_pass.cpp`, `[Nautilus]`): `build_cfg_loops` weighs a use by the loops around it, else a value
+  the innermost loop reads loses its register to one used twice outside. `bin_pack` asks a map from positions to occupied
   registers which registers are free, for all of them at once. While there are enough registers, those that are copied
   from or to each other are packed first; without enough, the priority decides, and the partner of a loop variable is
   moved to a register with room for both. Its cost is most of a compile: check both `loop-diff.py` and callgrind.
-- A value that `binPack` leaves without a home register does not belong onto the stack: a call empties the caller-saved
+- A value that `bin_pack` leaves without a home register does not belong onto the stack: a call empties the caller-saved
   registers, whose owners stay on the stack until their next use, so the loop after it has registers to spare
-  (`filterAfterCall` of `kernels.cpp`). The local allocator (`core/ralocal.cpp`) gives such a value a free register and
+  (`filterAfterCall` of `kernels.cpp`). The local allocator (`core/ra_local.cpp`) gives such a value a free register and
   leaves it there. What is in registers at the start of a loop has to be there again at each jump back, so
-  `spillRegsBeforeLoop` decides about these values once, before the loop. Check a change here on x86-64 as well, where
+  `spill_regs_before_loop` decides about these values once, before the loop. Check a change here on x86-64 as well, where
   `registerPressure` and `loop-diff.py` react; on AArch64 most values have a home. Counting instructions hides part of
   the effect: a loop variable that goes through the stack costs the latency of a store and a load per iteration.
 - `A64NirLowering.cpp` has the compare fusion, if conversion, constant division and the single read of the exception

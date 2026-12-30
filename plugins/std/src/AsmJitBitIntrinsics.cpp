@@ -58,7 +58,7 @@ Gp argument(IntrinsicCallContext& ctx, size_t index) {
 /// A result register for `lzcnt`, `tzcnt` and `popcnt`, which wait for the old value of their destination on many
 /// cores.
 Gp zeroed(IntrinsicCallContext& ctx) {
-	const Gp result = ctx.cc.newInt64();
+	const Gp result = newInt64(ctx.cc);
 	ctx.cc.xor_(result.r32(), result.r32());
 	return result;
 }
@@ -71,7 +71,7 @@ const CpuFeatures::X86& features() {
 
 template <unsigned Bits>
 bool handleCountLeadingZeros(IntrinsicCallContext& ctx) {
-	if (!features().hasLZCNT()) {
+	if (!features().has_lzcnt()) {
 		return false;
 	}
 	const Gp result = zeroed(ctx);
@@ -85,13 +85,13 @@ bool handleCountLeadingZeros(IntrinsicCallContext& ctx) {
 
 template <unsigned Bits>
 bool handleCountTrailingZeros(IntrinsicCallContext& ctx) {
-	if (!features().hasBMI()) {
+	if (!features().has_bmi()) {
 		return false;
 	}
 	Gp source = argument<Bits>(ctx, 0);
 	if constexpr (Bits < 32) {
 		// a zero has as many trailing zeros as the type has bits
-		const Gp guarded = ctx.cc.newInt64();
+		const Gp guarded = newInt64(ctx.cc);
 		ctx.cc.mov(guarded.r32(), source);
 		ctx.cc.or_(guarded.r32(), 1 << Bits);
 		source = guarded.r32();
@@ -104,7 +104,7 @@ bool handleCountTrailingZeros(IntrinsicCallContext& ctx) {
 
 template <unsigned Bits>
 bool handlePopcount(IntrinsicCallContext& ctx) {
-	if (!features().hasPOPCNT()) {
+	if (!features().has_popcnt()) {
 		return false;
 	}
 	const Gp result = zeroed(ctx);
@@ -115,7 +115,7 @@ bool handlePopcount(IntrinsicCallContext& ctx) {
 
 template <unsigned Bits, bool Left>
 bool handleRotate(IntrinsicCallContext& ctx) {
-	const Gp result = ctx.cc.newInt64();
+	const Gp result = newInt64(ctx.cc);
 	ctx.cc.mov(sized<Bits>(result), argument<Bits>(ctx, 0));
 	const auto rotate = [&](const auto& amount) {
 		if constexpr (Left) {
@@ -137,7 +137,7 @@ bool handleRotate(IntrinsicCallContext& ctx) {
 
 template <unsigned Bits>
 bool handleByteswap(IntrinsicCallContext& ctx) {
-	const Gp result = ctx.cc.newInt64();
+	const Gp result = newInt64(ctx.cc);
 	ctx.cc.mov(sized<Bits>(result), argument<Bits>(ctx, 0));
 	ctx.cc.bswap(sized<Bits>(result));
 	if constexpr (Bits == 16) {
@@ -167,7 +167,7 @@ Gp argument(IntrinsicCallContext& ctx, size_t index) {
 
 template <unsigned Bits>
 bool handleCountLeadingZeros(IntrinsicCallContext& ctx) {
-	const Gp result = ctx.cc.newInt64();
+	const Gp result = newInt64(ctx.cc);
 	ctx.cc.clz(sized<Bits>(result), argument<Bits>(ctx, 0));
 	if constexpr (Bits < 32) {
 		ctx.cc.sub(result.w(), result.w(), 32 - Bits);
@@ -178,7 +178,7 @@ bool handleCountLeadingZeros(IntrinsicCallContext& ctx) {
 
 template <unsigned Bits>
 bool handleCountTrailingZeros(IntrinsicCallContext& ctx) {
-	const Gp result = ctx.cc.newInt64();
+	const Gp result = newInt64(ctx.cc);
 	if constexpr (Bits < 32) {
 		// a zero has as many trailing zeros as the type has bits
 		ctx.cc.orr(result.w(), argument<Bits>(ctx, 0), 1 << Bits);
@@ -194,7 +194,7 @@ bool handleCountTrailingZeros(IntrinsicCallContext& ctx) {
 template <unsigned Bits>
 bool handlePopcount(IntrinsicCallContext& ctx) {
 	// only vector registers count bits: per byte, then the sum of the eight
-	const Vec bytes = ctx.cc.newVecD();
+	const Vec bytes = ctx.cc.new_vec_d();
 	if constexpr (Bits == 64) {
 		ctx.cc.fmov(bytes.d(), argument<Bits>(ctx, 0));
 	} else {
@@ -202,7 +202,7 @@ bool handlePopcount(IntrinsicCallContext& ctx) {
 	}
 	ctx.cc.cnt(bytes.b8(), bytes.b8());
 	ctx.cc.addv(bytes.b(), bytes.b8());
-	const Gp result = ctx.cc.newInt64();
+	const Gp result = newInt64(ctx.cc);
 	ctx.cc.fmov(result.w(), bytes.s());
 	ctx.result = AsmReg(result);
 	return true;
@@ -210,7 +210,7 @@ bool handlePopcount(IntrinsicCallContext& ctx) {
 
 template <unsigned Bits, bool Left>
 bool handleRotate(IntrinsicCallContext& ctx) {
-	const Gp result = ctx.cc.newInt64();
+	const Gp result = newInt64(ctx.cc);
 	const Gp source = argument<Bits>(ctx, 0);
 	if (const auto amount = ctx.immediate(1)) {
 		// there is only a rotation to the right
@@ -232,7 +232,7 @@ bool handleRotate(IntrinsicCallContext& ctx) {
 
 template <unsigned Bits>
 bool handleByteswap(IntrinsicCallContext& ctx) {
-	const Gp result = ctx.cc.newInt64();
+	const Gp result = newInt64(ctx.cc);
 	if constexpr (Bits == 16) {
 		ctx.cc.rev16(result.w(), argument<Bits>(ctx, 0));
 	} else {

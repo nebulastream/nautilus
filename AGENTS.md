@@ -57,7 +57,7 @@ Test binaries (Catch2) under `build/<preset>/`:
 | `nautilus/test/extension-tests/nautilus-extension-tests` | extensions in NIR: registry, verifier, text form, conversion |
 | `nautilus/test/pass-tests/nautilus-pass-tests` | passes that a plugin adds to the pipeline |
 | `nautilus/test/api-compat/nautilus-api-compat-tests` | the tests of 0.3 that use only the public API, unchanged: if one fails, the API changed |
-| `nautilus/test/c-api-tests/nautilus-c-api-tests` | the C API (`docs/c-api.md`): strict C11 programs on every backend, what the builder rejects, native callees that fail, imports, images, SSA-level NIR (`nautilus/c/ir.h`) |
+| `plugins/c-api/test/nautilus-c-api-tests` | the C API (`docs/c-api.md`): strict C11 programs on every backend, what the builder rejects, native callees that fail, imports, images, SSA-level NIR (`nautilus/c/ir.h`) |
 | `plugins/<name>/test/nautilus-<name>-tests` | each plugin (`std`, `simd`, `builtin`, `profiling`, `inlining`, …) |
 
 The Rust API is tested with cargo (`docs/rust-api.md`), or by `ctest -R nautilus-rust-tests` with `ENABLE_RUST_PLUGIN=ON`.
@@ -120,11 +120,11 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 | `nautilus/src/nautilus/compiler/backends/` | `asmjit` (x86-64, AArch64), `tbc` (threaded bytecode, optional copy-and-patch JIT), `mlir` (MLIR → LLVM), `cpp` (C++ source + system compiler) |
 | `nautilus/src/nautilus/link/` | named modules, linking by signature and guarantees, import slots, the lifecycle (13 §4.4; see `compiler/AGENTS.md`) |
 | `nautilus/src/nautilus/nir/` | NIR, the IR: data structures, verifier, text form, images (see its `AGENTS.md`) |
-| `nautilus/include/nautilus/c/`, `nautilus/src/nautilus/api/c/` | the C API on `tracing/nir/ModuleRecorder`; `-DENABLE_C_API_SHARED_LIBRARY=ON` builds `libnautilus-c`, `-DENABLE_C_API_RUST_TEST=ON` tests it from Rust |
+| `plugins/c-api/` | the C API on `tracing/nir/ModuleRecorder`; `-DENABLE_C_API_SHARED_LIBRARY=ON` builds `libnautilus-c`, `-DENABLE_C_API_RUST_TEST=ON` tests it from Rust |
 | `plugins/rust/` | the Rust API on the C API (`docs/rust-api.md`); `-DENABLE_RUST_PLUGIN=ON` with `-DENABLE_C_API_SHARED_LIBRARY=ON` tests it |
-| `third_party/asmjit/` | vendored AsmJit with Nautilus patches, marked `[Nautilus]` |
+| `third_party/asmjit/` | vendored AsmJit 1.25 with Nautilus patches, marked `[Nautilus]`; `NAUTILUS.md` there names the upstream commit and lists the patches |
 | `third_party/xxhash/` | vendored xxHash (XXH3-128 for the NIR structural hash) |
-| `plugins/` | `std`, `simd`, `builtin`, `specialization`, `inlining`, `gpu`, `profiling`, `cache` and `wasm` (off by default, on in the presets), `lint` (clang-tidy checks, off by default), each with its own tests; `wasm/engine` is the build of Nautilus itself for WebAssembly |
+| `plugins/` | `c-api`, `std`, `simd`, `builtin`, `specialization`, `inlining`, `gpu`, `profiling`, `cache` and `wasm` (off by default, on in the presets), `lint` (clang-tidy checks, off by default), each with its own tests; `wasm/engine` is the build of Nautilus itself for WebAssembly |
 | `nautilus/test/` | tests (§3, `nautilus/test/README.md`), `common/` the harness, `data/` reference dumps, `benchmark/`, `fuzz/` |
 | `docs/` | user documentation; `docs/options.md` lists every option, `docs/diagnostics.md` every diagnostic code, `docs/vectorization.md` explains `simd.vectorize`. The target `nautilus-doc-examples` compiles every C++ and C example (`tools/doc-check/doc-examples.py` describes the annotations) |
 | `tools/` | playground (web UI, and an MCP server with the tools `compile`, `stages`, `run`, `benchmark`, `explain`: `tools/playground/README.md`), `tools/agent/` (`affected-tests`: the test targets for changed files), `tools/ci/` (`run-tests.sh <directory>`: the tests of a build directory in parallel, each part with its own `TMPDIR`; `clang-tidy-changed.sh <build directory>`: clang-tidy on the changed lines; `check-option-defaults.py`: the defaults that the code reads options with against the registry), stencil generator for `tbc`, perf helpers, `nir-opt` (`nautilus-nir-opt`: read, verify, print, hash NIR), `nir-run` (`nautilus-nir-run`: compile `.nir` with a NIR backend and run its `; run` directives), `gpu-validate` (validation of the GPU plugin on hardware) |

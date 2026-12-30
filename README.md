@@ -140,6 +140,7 @@ Common build options (see `CMakeLists.txt` for the full list):
 | `ENABLE_TBC_BACKEND` | ON | Enable the threaded bytecode interpreter backend |
 | `ENABLE_ASMJIT_BACKEND` | ON on x86-64 and AArch64 hosts, OFF elsewhere | Enable the AsmJit backend (the tier-0 default where it exists; `tbc` is the default elsewhere) |
 | `ENABLE_BUILTIN_PLUGIN` | ON | Enable the compiler builtins plugin (memory prefetch) |
+| `ENABLE_C_API_PLUGIN` | ON | Enable the [C API](docs/c-api.md), the library `nautilus-c-api` |
 | `ENABLE_C_API_SHARED_LIBRARY` | OFF | Build `libnautilus-c` for other languages; `NAUTILUS_C_API_PLUGINS` lists the plugins in it, or `all` |
 | `ENABLE_RUST_PLUGIN` | OFF | Test the [Rust API](docs/rust-api.md) |
 | `ENABLE_GPU_PLUGIN` | OFF | Enable the GPU plugin (kernels on CUDA and Metal devices, and on the host for tests) |

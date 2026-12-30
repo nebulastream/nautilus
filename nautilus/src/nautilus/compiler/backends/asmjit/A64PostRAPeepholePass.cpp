@@ -14,26 +14,26 @@ using namespace ::asmjit::a64;
 namespace {
 
 bool isRemovableSelfMove(const InstNode* inst) noexcept {
-	if (inst->opCount() != 2) {
+	if (inst->op_count() != 2) {
 		return false;
 	}
 	const Operand& dst = inst->op(0);
 	const Operand& src = inst->op(1);
-	if (!dst.isReg() || !src.isReg() || !dst.isPhysReg() || !src.isPhysReg()) {
+	if (!dst.is_reg() || !src.is_reg() || !dst.is_phys_reg() || !src.is_phys_reg()) {
 		return false;
 	}
 	if (dst.id() != src.id()) {
 		return false;
 	}
 
-	const InstId id = inst->id();
+	const InstId id = inst->inst_id();
 	switch (id) {
 	case Inst::kIdMov: {
 		// Only delete 64-bit GPR self-moves. W-register self-moves are a
 		// zero-extension idiom and must not be touched.
 		const auto& dstReg = dst.as<Gp>();
 		const auto& srcReg = src.as<Gp>();
-		if (dstReg.isGpX() && srcReg.isGpX()) {
+		if (dstReg.is_gp64() && srcReg.is_gp64()) {
 			return true;
 		}
 		return false;
@@ -41,7 +41,7 @@ bool isRemovableSelfMove(const InstNode* inst) noexcept {
 	case Inst::kIdMov_v:
 		// The whole register. fmov Sd,Sd / fmov Dd,Dd and mov Vd.8B zero the
 		// upper bits of the V register and are therefore NOT pure no-ops.
-		return dst.as<Vec>().isVecB16() && src.as<Vec>().isVecB16();
+		return dst.as<Vec>().is_vec_b16() && src.as<Vec>().is_vec_b16();
 	default:
 		return false;
 	}
@@ -53,8 +53,8 @@ bool isRemovableSelfMove(const InstNode* inst) noexcept {
 /// sentinel ending a function all sit between @p node and the label in the
 /// emitted code, so a branch across them is not a fallthrough.
 bool isBoundDirectlyAfter(const BaseNode* node, uint32_t labelId) noexcept {
-	for (const BaseNode* next = node->next(); next != nullptr && next->isLabel(); next = next->next()) {
-		if (next->as<LabelNode>()->labelId() == labelId) {
+	for (const BaseNode* next = node->next(); next != nullptr && next->is_label(); next = next->next()) {
+		if (next->as<LabelNode>()->label_id() == labelId) {
 			return true;
 		}
 	}
@@ -63,7 +63,7 @@ bool isBoundDirectlyAfter(const BaseNode* node, uint32_t labelId) noexcept {
 
 /// The label operand @p index of @p inst, or nullptr when it is not a label.
 const Label* labelOperand(const InstNode* inst, uint32_t index) noexcept {
-	if (inst->opCount() <= index || !inst->op(index).isLabel()) {
+	if (inst->op_count() <= index || !inst->op(index).is_label()) {
 		return nullptr;
 	}
 	return &inst->op(index).as<Label>();
@@ -71,7 +71,7 @@ const Label* labelOperand(const InstNode* inst, uint32_t index) noexcept {
 
 /// The target of an unconditional `b label`, or nullptr.
 const Label* unconditionalTarget(const InstNode* inst) noexcept {
-	if (inst->id() != Inst::kIdB || inst->opCount() != 1) {
+	if (inst->inst_id() != Inst::kIdB || inst->op_count() != 1) {
 		return nullptr;
 	}
 	return labelOperand(inst, 0);
@@ -97,10 +97,10 @@ InstId invertedBranch(InstId id) noexcept {
 /// Returns the number of branches removed.
 int64_t simplifyBranches(BaseBuilder* cb) noexcept {
 	int64_t removed = 0;
-	BaseNode* node = cb->firstNode();
+	BaseNode* node = cb->first_node();
 	while (node != nullptr) {
 		BaseNode* next = node->next();
-		if (!node->isInst()) {
+		if (!node->is_inst()) {
 			node = next;
 			continue;
 		}
@@ -112,7 +112,7 @@ int64_t simplifyBranches(BaseBuilder* cb) noexcept {
 		// usually emitted next).
 		if (const Label* target = unconditionalTarget(inst)) {
 			if (isBoundDirectlyAfter(node, target->id())) {
-				cb->removeNode(node);
+				cb->remove_node(node);
 				++removed;
 			}
 			node = next;
@@ -124,24 +124,24 @@ int64_t simplifyBranches(BaseBuilder* cb) noexcept {
 		// the conditional branch), so folding it into the inverted branch
 		// removes one taken branch from the path that previously went through
 		// it.
-		const InstId realId = BaseInst::extractRealId(inst->id());
-		const arm::CondCode cond = BaseInst::extractARMCondCode(inst->id());
+		const InstId realId = BaseInst::extract_real_id(inst->inst_id());
+		const arm::CondCode cond = BaseInst::extract_arm_cond_code(inst->inst_id());
 		const bool isCondBranch = realId == Inst::kIdB && cond != arm::CondCode::kAL && cond != arm::CondCode::kNA;
 		const InstId inverted = invertedBranch(realId);
-		if ((isCondBranch || inverted != Inst::kIdNone) && next != nullptr && next->isInst()) {
+		if ((isCondBranch || inverted != Inst::kIdNone) && next != nullptr && next->is_inst()) {
 			auto* jump = next->as<InstNode>();
-			const uint32_t labelIndex = isCondBranch ? 0 : inst->opCount() - 1;
+			const uint32_t labelIndex = isCondBranch ? 0 : inst->op_count() - 1;
 			const Label* condTarget = labelOperand(inst, labelIndex);
 			const Label* jumpTarget = unconditionalTarget(jump);
 			if (condTarget != nullptr && jumpTarget != nullptr && isBoundDirectlyAfter(jump, condTarget->id())) {
 				if (isCondBranch) {
-					inst->setId(BaseInst::composeARMInstId(Inst::kIdB, arm::negateCond(cond)));
+					inst->set_inst_id(BaseInst::compose_arm_inst_id(Inst::kIdB, arm::negate_cond(cond)));
 				} else {
-					inst->setId(inverted);
+					inst->set_inst_id(inverted);
 				}
-				inst->setOp(labelIndex, *jumpTarget);
+				inst->set_op(labelIndex, *jumpTarget);
 				next = jump->next();
-				cb->removeNode(jump);
+				cb->remove_node(jump);
 				++removed;
 			}
 		}
@@ -157,14 +157,14 @@ using RegMask = uint64_t;
 constexpr RegMask kAllRegs = ~RegMask {0};
 
 /// The bit of a register; none for `sp` and the zero register, all for a register that is not a physical one.
-RegMask maskOfReg(const BaseReg& reg) noexcept {
-	if (!reg.isPhysReg()) {
+RegMask maskOfReg(const Reg& reg) noexcept {
+	if (!reg.is_phys_reg()) {
 		return kAllRegs;
 	}
-	if (reg.group() == RegGroup::kGp) {
+	if (reg.reg_group() == RegGroup::kGp) {
 		return reg.id() < 31 ? RegMask {1} << reg.id() : 0;
 	}
-	if (reg.group() == RegGroup::kVec && reg.id() < 32) {
+	if (reg.reg_group() == RegGroup::kVec && reg.id() < 32) {
 		return RegMask {1} << (32 + reg.id());
 	}
 	return kAllRegs;
@@ -173,17 +173,17 @@ RegMask maskOfReg(const BaseReg& reg) noexcept {
 /// The registers that operand `index` of `inst` names.
 RegMask maskOfOperand(const InstNode* inst, uint32_t index) noexcept {
 	const Operand& op = inst->op(index);
-	if (op.isReg()) {
-		return maskOfReg(op.as<BaseReg>());
+	if (op.is_reg()) {
+		return maskOfReg(op.as<Reg>());
 	}
-	if (op.isMem()) {
+	if (op.is_mem()) {
 		const auto& mem = op.as<Mem>();
 		RegMask mask = 0;
-		if (mem.hasBaseReg()) {
-			mask |= mem.baseId() < 31 ? RegMask {1} << mem.baseId() : 0;
+		if (mem.has_base_reg()) {
+			mask |= mem.base_id() < 31 ? RegMask {1} << mem.base_id() : 0;
 		}
-		if (mem.hasIndexReg()) {
-			mask |= mem.indexId() < 31 ? RegMask {1} << mem.indexId() : 0;
+		if (mem.has_index_reg()) {
+			mask |= mem.index_id() < 31 ? RegMask {1} << mem.index_id() : 0;
 		}
 		return mask;
 	}
@@ -193,7 +193,7 @@ RegMask maskOfOperand(const InstNode* inst, uint32_t index) noexcept {
 /// Every register that `inst` names, but for its first operand if `skipFirst`.
 RegMask mentioned(const InstNode* inst, bool skipFirst = false) noexcept {
 	RegMask mask = 0;
-	for (uint32_t i = skipFirst ? 1 : 0; i < inst->opCount(); ++i) {
+	for (uint32_t i = skipFirst ? 1 : 0; i < inst->op_count(); ++i) {
 		mask |= maskOfOperand(inst, i);
 	}
 	return mask;
@@ -203,17 +203,17 @@ RegMask mentioned(const InstNode* inst, bool skipFirst = false) noexcept {
 /// names it again. An allow-list: `movk`, `bfi` or an insertion into a vector read what they write, a load with
 /// writeback changes its base, and whatever is not listed may do either.
 bool isPureDefinition(const InstNode* inst) noexcept {
-	if (inst->opCount() < 2 || !inst->op(0).isReg() || !inst->op(0).as<BaseReg>().isPhysReg()) {
+	if (inst->op_count() < 2 || !inst->op(0).is_reg() || !inst->op(0).as<Reg>().is_phys_reg()) {
 		return false;
 	}
-	for (uint32_t i = 1; i < inst->opCount(); ++i) {
-		if (inst->op(i).isMem() && inst->op(i).as<Mem>().isPreOrPost()) {
+	for (uint32_t i = 1; i < inst->op_count(); ++i) {
+		if (inst->op(i).is_mem() && inst->op(i).as<Mem>().is_pre_or_post()) {
 			return false;
 		}
 	}
-	const auto& dst = inst->op(0).as<BaseReg>();
-	const InstId id = BaseInst::extractRealId(inst->id());
-	if (dst.group() == RegGroup::kGp) {
+	const auto& dst = inst->op(0).as<Reg>();
+	const InstId id = BaseInst::extract_real_id(inst->inst_id());
+	if (dst.reg_group() == RegGroup::kGp) {
 		if (dst.id() >= 29) {
 			return false;
 		}
@@ -282,17 +282,17 @@ bool isPureDefinition(const InstNode* inst) noexcept {
 			return false;
 		}
 	}
-	if (dst.group() != RegGroup::kVec) {
+	if (dst.reg_group() != RegGroup::kVec) {
 		return false;
 	}
 	const auto& vec = inst->op(0).as<Vec>();
-	if (vec.hasElementIndex()) {
+	if (vec.has_element_index()) {
 		return false;
 	}
 	if (id == Inst::kIdMov_v) {
-		return vec.isVecB16(); // the whole register
+		return vec.is_vec_b16(); // the whole register
 	}
-	if (!vec.isVecS() && !vec.isVecD()) {
+	if (!vec.is_vec32() && !vec.is_vec64()) {
 		return false; // a scalar clears the rest of its register; of the vector forms nothing is assumed
 	}
 	switch (id) {
@@ -342,37 +342,37 @@ constexpr RegMask kReadByCaller = kPreservedRegs | RegMask {0x1FF} | (RegMask {0
 /// What the caller of `func` may read after it returned: the registers of its results, and the preserved ones.
 RegMask readByCallerOf(const FuncNode* func) noexcept {
 	RegMask mask = kPreservedRegs;
-	const auto& pack = func->detail().retPack();
+	const auto& pack = func->detail().ret_pack();
 	for (uint32_t i = 0; i < Globals::kMaxValuePack; ++i) {
 		const FuncValue& value = pack[i];
 		if (!value) {
 			continue;
 		}
-		if (!value.isReg() || value.regId() >= 32) {
+		if (!value.is_reg() || value.reg_id() >= 32) {
 			return kReadByCaller;
 		}
-		const bool isGp = value.regType() == RegType::kARM_GpW || value.regType() == RegType::kARM_GpX;
-		mask |= RegMask {1} << (isGp ? value.regId() : 32 + value.regId());
+		const bool isGp = value.reg_type() == RegType::kGp32 || value.reg_type() == RegType::kGp64;
+		mask |= RegMask {1} << (isGp ? value.reg_id() : 32 + value.reg_id());
 	}
 	return mask;
 }
 
 /// A copy of a whole register that rule 4 may remove: `mov Xd, Xs` or `mov Vd.16b, Vs.16b`.
 bool isWholeCopy(const InstNode* inst) noexcept {
-	if (inst->opCount() != 2 || !inst->op(0).isReg() || !inst->op(1).isReg() || !inst->op(0).isPhysReg() ||
-	    !inst->op(1).isPhysReg() || inst->op(0).id() == inst->op(1).id()) {
+	if (inst->op_count() != 2 || !inst->op(0).is_reg() || !inst->op(1).is_reg() || !inst->op(0).is_phys_reg() ||
+	    !inst->op(1).is_phys_reg() || inst->op(0).id() == inst->op(1).id()) {
 		return false;
 	}
-	switch (inst->id()) {
+	switch (inst->inst_id()) {
 	case Inst::kIdMov: {
 		const auto& dst = inst->op(0).as<Gp>();
 		const auto& src = inst->op(1).as<Gp>();
-		return dst.isGpX() && src.isGpX() && dst.id() < 29 && src.id() < 29;
+		return dst.is_gp64() && src.is_gp64() && dst.id() < 29 && src.id() < 29;
 	}
 	case Inst::kIdMov_v: {
 		const auto& dst = inst->op(0).as<Vec>();
 		const auto& src = inst->op(1).as<Vec>();
-		return dst.isVecB16() && src.isVecB16() && !dst.hasElementIndex() && !src.hasElementIndex();
+		return dst.is_vec_b16() && src.is_vec_b16() && !dst.has_element_index() && !src.has_element_index();
 	}
 	default:
 		return false;
@@ -401,19 +401,19 @@ int64_t forwardCopies(BaseBuilder* cb) {
 		RegMask readAfter; ///< of a return: what the caller may read
 	};
 	std::vector<Item> items;
-	std::vector<uint32_t> labelIndex(cb->code()->labelCount(), UINT32_MAX);
+	std::vector<uint32_t> labelIndex(cb->code()->label_count(), UINT32_MAX);
 	// A label that no instruction names is no way into the code after it (the lowering binds one per block, also
 	// where an `if` became a `csel`). Labels in data may be anything: then every label counts.
 	std::vector<uint8_t> named(labelIndex.size(), 0);
 	bool everyLabelNamed = false;
-	for (BaseNode* node = cb->firstNode(); node != nullptr; node = node->next()) {
-		if (node->isInst()) {
+	for (BaseNode* node = cb->first_node(); node != nullptr; node = node->next()) {
+		if (node->is_inst()) {
 			const auto* inst = node->as<InstNode>();
-			for (uint32_t i = 0; i < inst->opCount(); ++i) {
+			for (uint32_t i = 0; i < inst->op_count(); ++i) {
 				const Operand& op = inst->op(i);
-				const uint32_t id = op.isLabel()                                ? op.id()
-				                    : op.isMem() && op.as<Mem>().hasBaseLabel() ? op.as<Mem>().baseId()
-				                                                                : UINT32_MAX;
+				const uint32_t id = op.is_label()                                  ? op.id()
+				                    : op.is_mem() && op.as<Mem>().has_base_label() ? op.as<Mem>().base_id()
+				                                                                   : UINT32_MAX;
 				if (id < named.size()) {
 					named[id] = 1;
 				}
@@ -425,12 +425,12 @@ int64_t forwardCopies(BaseBuilder* cb) {
 	}
 	bool hasCopy = false, boundary = true;
 	RegMask readByCaller = kReadByCaller;
-	for (BaseNode* node = cb->firstNode(); node != nullptr; node = node->next()) {
-		if (node->isLabel()) {
-			if (node->isFunc()) {
+	for (BaseNode* node = cb->first_node(); node != nullptr; node = node->next()) {
+		if (node->is_label()) {
+			if (node->is_func()) {
 				readByCaller = readByCallerOf(node->as<FuncNode>());
 			}
-			const uint32_t id = node->as<LabelNode>()->labelId();
+			const uint32_t id = node->as<LabelNode>()->label_id();
 			if (id < labelIndex.size()) {
 				labelIndex[id] = static_cast<uint32_t>(items.size());
 			}
@@ -438,23 +438,23 @@ int64_t forwardCopies(BaseBuilder* cb) {
 			    boundary || everyLabelNamed || node->type() != NodeType::kLabel || id >= named.size() || named[id] != 0;
 			continue;
 		}
-		if (!node->isInst()) {
-			boundary = boundary || !node->isComment();
+		if (!node->is_inst()) {
+			boundary = boundary || !node->is_comment();
 			continue;
 		}
 		auto* inst = node->as<InstNode>();
 		Flow flow = Flow::kNext;
-		switch (BaseInst::extractRealId(inst->id())) {
+		switch (BaseInst::extract_real_id(inst->inst_id())) {
 		case Inst::kIdB:
-			flow = inst->opCount() == 1 && inst->op(0).isLabel()
-			           ? (inst->id() == Inst::kIdB ? Flow::kJump : Flow::kCondJump)
+			flow = inst->op_count() == 1 && inst->op(0).is_label()
+			           ? (inst->inst_id() == Inst::kIdB ? Flow::kJump : Flow::kCondJump)
 			           : Flow::kUnknown;
 			break;
 		case Inst::kIdCbz:
 		case Inst::kIdCbnz:
 		case Inst::kIdTbz:
 		case Inst::kIdTbnz:
-			flow = inst->op(inst->opCount() - 1).isLabel() ? Flow::kCondJump : Flow::kUnknown;
+			flow = inst->op(inst->op_count() - 1).is_label() ? Flow::kCondJump : Flow::kUnknown;
 			break;
 		case Inst::kIdBl:
 		case Inst::kIdBlr:
@@ -482,7 +482,7 @@ int64_t forwardCopies(BaseBuilder* cb) {
 	const auto count = static_cast<uint32_t>(items.size());
 	for (auto& item : items) {
 		if (item.flow == Flow::kJump || item.flow == Flow::kCondJump) {
-			const uint32_t label = item.inst->op(item.inst->opCount() - 1).as<Label>().id();
+			const uint32_t label = item.inst->op(item.inst->op_count() - 1).as<Label>().id();
 			item.target = label < labelIndex.size() ? labelIndex[label] : UINT32_MAX;
 		}
 	}
@@ -562,12 +562,12 @@ int64_t forwardCopies(BaseBuilder* cb) {
 		if (!found) {
 			continue;
 		}
-		items[j].inst->op(0).as<BaseReg>().setId(copy->op(0).id());
-		cb->removeNode(copy);
+		items[j].inst->op(0).as<Reg>().set_id(copy->op(0).id());
+		cb->remove_node(copy);
 		items[i].removed = true;
 		if (isRemovableSelfMove(items[j].inst)) {
 			// `mov s, d; ...; mov d, s`: the value never left `d`
-			cb->removeNode(items[j].inst);
+			cb->remove_node(items[j].inst);
 			items[j].removed = true;
 		}
 		// the destination now lives from the definition on; the source stays marked as live, which is on the safe side
@@ -581,10 +581,10 @@ int64_t forwardCopies(BaseBuilder* cb) {
 
 } // namespace
 
-Error A64PostRAPeepholePass::run(Zone* /*zone*/, Logger* /*logger*/) {
-	BaseBuilder* cb = _cb;
+Error A64PostRAPeepholePass::run(axl::Arena& /*arena*/, Logger* /*logger*/) {
+	BaseBuilder* cb = &_cb;
 	if (cb == nullptr) {
-		return kErrorOk;
+		return Error::kOk;
 	}
 
 	// Removing one branch can make another one a fallthrough (`b L; M: b L;
@@ -595,13 +595,13 @@ Error A64PostRAPeepholePass::run(Zone* /*zone*/, Logger* /*logger*/) {
 	}
 
 	int64_t selfMovesRemoved = 0;
-	BaseNode* node = cb->firstNode();
+	BaseNode* node = cb->first_node();
 	while (node != nullptr) {
 		BaseNode* next = node->next();
-		if (node->isInst()) {
+		if (node->is_inst()) {
 			auto* inst = node->as<InstNode>();
 			if (isRemovableSelfMove(inst)) {
-				cb->removeNode(node);
+				cb->remove_node(node);
 				++selfMovesRemoved;
 			}
 		}
@@ -616,7 +616,7 @@ Error A64PostRAPeepholePass::run(Zone* /*zone*/, Logger* /*logger*/) {
 		statistics_->add("asmjit.peephole.jumpsRemoved", jumpsRemoved);
 		statistics_->add("asmjit.peephole.copiesForwarded", copiesForwarded);
 	}
-	return kErrorOk;
+	return Error::kOk;
 }
 
 } // namespace nautilus::compiler::asmjit

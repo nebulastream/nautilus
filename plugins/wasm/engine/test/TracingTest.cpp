@@ -1,4 +1,4 @@
-// What WebAssembly does differently for C++; the tests of the C API (nautilus/test/c-api-tests) run there as they are.
+// What WebAssembly does differently for C++; the tests of the C API (plugins/c-api/test) run there as they are.
 #include "nautilus/Engine.hpp"
 #include "nautilus/core.hpp"
 #include <catch2/catch_all.hpp>
