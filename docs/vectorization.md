@@ -62,6 +62,8 @@ Some loops are recognised but left alone, because vectors do not make them faste
 - loops that only add floats;
 - with the `mlir` backend, loops over columns that LLVM vectorizes itself: those without a filter, append or lookup, and
   filtered sums in which all values have the same width;
+- with the `wasm` backend, loops with a lookup: WebAssembly has no instruction for one, and such loops had 0.3 to 0.8
+  times the speed of the scalar loop;
 - on **ARM CPUs with NEON**, loops with an append, a lookup, a sum of floats, or a load or store under a filter. NEON has
   no instructions for them, so a step would go through its 2 or 4 rows one by one. Measured on the ARM machines of the
   CI, such loops had 0.3 to 2 times the speed of the scalar loop, and mostly less than 1. What is left are filtered

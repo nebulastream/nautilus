@@ -148,7 +148,7 @@ std::vector<std::string> backends() {
 /// The values of `simd.isa` that make a difference on a backend.
 std::vector<std::string> instructionSets(const std::string& backend) {
 	if (backend == "wasm") {
-		return {"auto", "scalar"};
+		return {"auto", "calls", "scalar"};
 	}
 #if defined(__aarch64__) || defined(_M_ARM64)
 	const char* other = "neon";

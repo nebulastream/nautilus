@@ -1953,6 +1953,10 @@ private:
 			    "CPU");
 			return false;
 		}
+		if (config_.target.slowGathers && found_.gather) {
+			bad("looks something up for each row, which vectors of this backend do not speed up");
+			return false;
+		}
 		// (LLVM also repeats its vectors, which was 1.5 times as fast. With a 64-bit sum or count of 32-bit values it
 		// was half as fast.)
 		if (config_.target.vectorizesItself && !found_.laneByLane && widest_ == narrowest_ &&

@@ -165,6 +165,7 @@ VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& opt
 		target.isa = Isa::Wasm;
 		target.bytes = 32;
 		target.slowLanes = false;
+		target.slowGathers = wanted != "calls"; // (which is for tests)
 	} else if (backend == "asmjit") {
 		target.isa = isa;
 	} else {
