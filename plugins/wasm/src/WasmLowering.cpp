@@ -1543,6 +1543,32 @@ private:
 		op(static_cast<uint8_t>(base + offsets[predicate] + (ordered && isUnsigned ? 1 : 0)));
 	}
 
+	/// Floats are chosen as integers with the same bits: engines make a branch of a `select` of floats, and a
+	/// conditional move of one of integers.
+	void emitSelect(const nir::Inst& inst, bool low) {
+		const auto type = static_cast<TypeId>(inst.type);
+		if (!nir::isFloat(type)) {
+			emitValue(inst.b, low);
+			emitValue(inst.c, low);
+			emitValue(inst.a);
+			op(op::SELECT);
+			return;
+		}
+		for (const nir::Ref ref : {inst.b, inst.c}) {
+			if (!nir::isConstRef(ref)) {
+				emitValue(ref);
+				op(type == TypeId::F64 ? op::I64_REINTERPRET_F64 : op::I32_REINTERPRET_F32);
+			} else if (type == TypeId::F64) {
+				i64Const(m_.consts.record(ref).bits);
+			} else {
+				i32Const(static_cast<uint32_t>(m_.consts.record(ref).bits));
+			}
+		}
+		emitValue(inst.a);
+		op(op::SELECT);
+		op(type == TypeId::F64 ? op::F64_REINTERPRET_I64 : op::F32_REINTERPRET_I32);
+	}
+
 	void emitCast(const nir::Inst& inst, bool low) {
 		const auto kind = nir::castKind(inst.flags);
 		const auto from = typeOfRef(inst.a);
@@ -1933,10 +1959,7 @@ private:
 			emitCompare(inst);
 			return;
 		case N::Select:
-			emitValue(inst.b, low);
-			emitValue(inst.c, low);
-			emitValue(inst.a);
-			op(op::SELECT);
+			emitSelect(inst, low);
 			return;
 		case N::Cast:
 			emitCast(inst, low);
