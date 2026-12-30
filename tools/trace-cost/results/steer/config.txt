@@ -1,0 +1,3 @@
+nautilus: claude/merge-divergence-0.4 @ f3063ea9 (Release, build-div, installed to inst-div)
+command: numactl --cpunodebind=0 --membind=0 taskset -c 2 trace-cost 41   (two runs)
+configs: pause (default), always-none, always-cycles, always-operations, checks (checkOperands+checkDivergence on)
