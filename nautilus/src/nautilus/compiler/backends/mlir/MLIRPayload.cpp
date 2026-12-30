@@ -7,9 +7,8 @@
 #include "nautilus/compiler/backends/mlir/LLVMIROptimizer.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRExecutable.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRNirBackend.hpp"
-#include "nautilus/compiler/backends/mlir/MLIRNirLowering.hpp"
-#include "nautilus/compiler/backends/mlir/MLIRPassManager.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRThreadState.hpp"
+#include "nautilus/compiler/backends/mlir/ObjectCompiler.hpp"
 #include "nautilus/compiler/backends/mlir/PayloadObject.hpp"
 #include "nautilus/compiler/backends/mlir/debug/DebugInfoOptions.hpp"
 #include "nautilus/compiler/backends/mlir/intrinsics/MLIRBackendIntrinsic.hpp"
@@ -20,23 +19,15 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
-#include <llvm/ADT/StringSet.h>
+#include <llvm/ADT/StringMap.h>
 #include <llvm/Config/llvm-config.h>
-#include <llvm/ExecutionEngine/Orc/CompileUtils.h>
-#include <llvm/IR/Constants.h>
-#include <llvm/IR/InlineAsm.h>
-#include <llvm/IR/InstIterator.h>
-#include <llvm/IR/Instructions.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
-#include <llvm/MC/MCSubtargetInfo.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/xxhash.h>
-#include <llvm/TargetParser/AArch64TargetParser.h>
 #include <llvm/TargetParser/Host.h>
 #include <map>
-#include <mlir/Target/LLVMIR/Export.h>
 #include <set>
 
 namespace nautilus::compiler::mlir {
@@ -44,59 +35,14 @@ namespace nautilus::compiler::mlir {
 namespace {
 
 constexpr const char* BACKEND = "mlir";
-constexpr auto CODEGEN_LEVEL = llvm::CodeGenOptLevel::Aggressive;
-
-constexpr bool platformHasPayloads() {
-#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
-	return true;
-#else
-	return false;
-#endif
-}
-
-#if defined(__aarch64__)
-/// Whether code that uses the feature `name` faults on a CPU without it. The other features of a target machine are
-/// tuning. Linux reports only some of the extensions of an AArch64 CPU, and LLVM derives the others from its name, so
-/// what counts here is LLVM's list of extensions, and the versions of the architecture (`v8.2a`), which stand for
-/// several.
-bool isInstructionSetFeature(llvm::StringRef name) {
-	static const llvm::StringSet<> extensions = [] {
-		llvm::StringSet<> names;
-		for (const auto& extension : llvm::AArch64::Extensions) {
-			names.insert(extension.PosTargetFeature.ltrim('+'));
-		}
-		return names;
-	}();
-	return extensions.contains(name) || name.starts_with("v8") || name.starts_with("v9");
-}
-#else
-/// Whether code that uses the feature `name` faults on a CPU without it. Host detection knows every such feature; what
-/// a target machine enables beyond them is tuning.
-bool isInstructionSetFeature(llvm::StringRef name) {
-	static const llvm::StringMap<bool> features = llvm::sys::getHostCPUFeatures();
-	return features.contains(name);
-}
-#endif
-
-/// The instruction-set features `machine` compiles for.
-std::set<std::string> enabledFeatures(const llvm::TargetMachine& machine) {
-	std::set<std::string> enabled;
-	for (const auto& feature : machine.getMCSubtargetInfo()->getEnabledProcessorFeatures()) {
-		if (isInstructionSetFeature(feature.Key)) {
-			enabled.insert(feature.Key);
-		}
-	}
-	return enabled;
-}
-
 /// Whether the host has the instruction-set feature `name`, as LLVM names it.
 bool hostHasFeature(const std::string& name) {
 #if defined(__aarch64__)
 	// what LLVM compiles for on this host, and the baseline that it assumes of every CPU
 	static const std::set<std::string> features = [] {
 		auto& state = MLIRThreadState::current();
-		auto all = enabledFeatures(state.targetMachineFor("host", CODEGEN_LEVEL, /*relocatable=*/true));
-		all.merge(enabledFeatures(state.targetMachineFor("generic", CODEGEN_LEVEL, /*relocatable=*/true)));
+		auto all = enabledFeatures(state.targetMachineFor("host", OBJECT_CODEGEN_LEVEL, /*relocatable=*/true));
+		all.merge(enabledFeatures(state.targetMachineFor("generic", OBJECT_CODEGEN_LEVEL, /*relocatable=*/true)));
 		return all;
 	}();
 	return features.contains(name);
@@ -104,15 +50,6 @@ bool hostHasFeature(const std::string& name) {
 	static const llvm::StringMap<bool> features = llvm::sys::getHostCPUFeatures();
 	return features.lookup(name);
 #endif
-}
-
-/// The instruction-set features `machine` compiles for, sorted: `+avx2,+fma,...`.
-std::string featuresOf(const llvm::TargetMachine& machine) {
-	std::string text;
-	for (const auto& name : enabledFeatures(machine)) {
-		text += (text.empty() ? "+" : ",+") + name;
-	}
-	return text;
 }
 
 /// The first feature of `features` that this host lacks, or an empty string.
@@ -131,51 +68,6 @@ std::string missingFeature(const std::string& features) {
 		}
 	}
 	return {};
-}
-
-bool isAddressConstant(const llvm::Value* value) {
-	const auto* expression = llvm::dyn_cast<llvm::ConstantExpr>(value);
-	if (expression == nullptr || expression->getOpcode() != llvm::Instruction::IntToPtr) {
-		return false;
-	}
-	const auto* integer = llvm::dyn_cast<llvm::ConstantInt>(expression->getOperand(0));
-	return integer != nullptr && !integer->isZero();
-}
-
-/// Whether the module has an integer constant as a pointer: an address of this process that the lowering of an
-/// extension or an intrinsic put there. The lowering of the core refers to everything by symbol.
-bool embedsAddress(const llvm::Module& module) {
-	for (const auto& function : module) {
-		for (const auto& instruction : llvm::instructions(function)) {
-			if (const auto* cast = llvm::dyn_cast<llvm::IntToPtrInst>(&instruction)) {
-				const auto* integer = llvm::dyn_cast<llvm::ConstantInt>(cast->getOperand(0));
-				if (integer != nullptr && !integer->isZero()) {
-					return true;
-				}
-			}
-			for (const auto& operand : instruction.operands()) {
-				if (isAddressConstant(operand.get())) {
-					return true;
-				}
-			}
-		}
-	}
-	return false;
-}
-
-/// The empty `asm` around an imported address (MLIRNirLowering.cpp) only hides where the address comes from.
-void markAddressBarriers(llvm::Module& module) {
-	for (auto& function : module) {
-		for (auto& instruction : llvm::instructions(function)) {
-			auto* call = llvm::dyn_cast<llvm::CallInst>(&instruction);
-			const auto* code = call == nullptr ? nullptr : llvm::dyn_cast<llvm::InlineAsm>(call->getCalledOperand());
-			if (code != nullptr && code->getAsmString().empty() && !code->hasSideEffects()) {
-				call->setDoesNotAccessMemory();
-				call->setDoesNotThrow();
-				call->addFnAttr(llvm::Attribute::WillReturn);
-			}
-		}
-	}
 }
 
 bool wantsDebugInfo(const engine::Options& options) {
@@ -243,13 +135,6 @@ void* resolveImport(const nir::Module& module, const nir::PayloadImport& import,
 	}
 	}
 	return nullptr;
-}
-
-/// Whether the options and the plugins of this process make `preOptModuleTransform` change the module.
-bool transformsModule(const engine::Options& options) {
-	const auto& hooks = getLLVMBackendHooks();
-	return options.getOptionOrDefault("mlir.inline_invoke_calls", false) &&
-	       (hooks.preOptModuleTransform || hooks.jitSymbolAddress || hooks.callNameOverride);
 }
 
 /// Whether the plugin behind the transform can say what it put into a module (LLVMBackendHooks.hpp).
@@ -408,37 +293,19 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 		phaseStart = std::chrono::steady_clock::now();
 	};
 	auto& state = MLIRThreadState::current();
-	auto& context = state.context(options.getOptionOrDefault("mlir.enableMultithreading", false));
 	auto& machine = state.targetMachineFor(options.getOptionOrDefault<std::string>("engine.mlir.targetCpu", "host"),
-	                                       CODEGEN_LEVEL, /*relocatable=*/true);
+	                                       OBJECT_CODEGEN_LEVEL, /*relocatable=*/true);
 
-	MLIRIntrinsicManager intrinsics;
-	if (options.getOptionOrDefault("mlir.enableIntrinsics", true)) {
-		MLIRIntrinsicPluginRegistry::instance().registerAllIntrinsics(intrinsics);
-	}
-	auto lowered =
-	    lowerNirToMLIR(context, *module, compileContext.host, options, &intrinsics, nullptr, &loaderSymbolPolicy());
+	auto lowered = lowerForObject(*module, compileContext.host, options);
 	endPhase("artifact.payloadLowering.ms");
 	if (cancelled()) {
 		return {nullptr, "cancelled"};
 	}
-	if (MLIRPassManager::lowerAndOptimizeMLIRModule(lowered.module, {}, debugInfoOptionsFromEngineOptions(options),
-	                                                options.getOptionOrDefault<std::string>("mlir.passPipeline", ""),
-	                                                false)) {
-		throw RuntimeException("Could not lower and optimize MLIR module.");
-	}
 	llvm::LLVMContext llvmContext;
-	auto llvmModule = ::mlir::translateModuleToLLVMIR(*lowered.module, llvmContext);
-	if (!llvmModule) {
-		throw RuntimeException("Could not translate the MLIR module to LLVM IR.");
-	}
-	llvmModule->setDataLayout(machine.createDataLayout());
-	llvmModule->setTargetTriple(machine.getTargetTriple());
-	llvmModule->setPICLevel(llvm::PICLevel::BigPIC);
-	if (embedsAddress(*llvmModule)) {
+	auto llvmModule = translateForObject(lowered, options, machine, llvmContext);
+	if (llvmModule == nullptr) {
 		return {nullptr, "embeddedAddress"};
 	}
-	markAddressBarriers(*llvmModule);
 	endPhase("artifact.payloadMlir.ms");
 	if (cancelled()) {
 		return {nullptr, "cancelled"};
@@ -471,15 +338,11 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 	if (cancelled()) {
 		return {nullptr, "cancelled"};
 	}
-	auto object = llvm::orc::SimpleCompiler(machine)(*llvmModule);
-	if (!object) {
-		throw RuntimeException("Could not generate the object of a payload: " + llvm::toString(object.takeError()));
-	}
+	auto object = generateObject(*llvmModule, machine);
 	endPhase("artifact.payloadCodegen.ms");
 
 	auto payload = std::make_shared<nir::NativePayload>();
-	const auto* begin = reinterpret_cast<const uint8_t*>((*object)->getBufferStart());
-	payload->object.assign(begin, begin + (*object)->getBufferSize());
+	payload->object = std::move(object);
 	const auto info = inspectPayloadObject(payload->object);
 	if (!info.error.empty()) {
 		return {nullptr, "object: " + info.error};
@@ -543,7 +406,8 @@ std::string MLIRNirBackend::payloadTarget(const engine::Options& options) const 
 	static thread_local std::map<std::string, std::string> texts;
 	auto text = texts.find(cpu);
 	if (text == texts.end()) {
-		const auto& machine = MLIRThreadState::current().targetMachineFor(cpu, CODEGEN_LEVEL, /*relocatable=*/true);
+		const auto& machine =
+		    MLIRThreadState::current().targetMachineFor(cpu, OBJECT_CODEGEN_LEVEL, /*relocatable=*/true);
 		text = texts
 		           .emplace(cpu, std::string(LLVM_VERSION_STRING) + "\n" + machine.getTargetTriple().str() + "\n" +
 		                             machine.createDataLayout().getStringRepresentation() + "\n" +
@@ -570,7 +434,7 @@ nirbackend::LoadedPayload MLIRNirBackend::loadPayload(const std::shared_ptr<cons
 	if (payload.llvmVersion != LLVM_VERSION_STRING) {
 		return {nullptr, "llvmVersion: " + payload.llvmVersion};
 	}
-	const auto& machine = MLIRThreadState::current().targetMachine("", CODEGEN_LEVEL);
+	const auto& machine = MLIRThreadState::current().targetMachine("", OBJECT_CODEGEN_LEVEL);
 	if (payload.triple != machine.getTargetTriple().str() ||
 	    payload.dataLayout != machine.createDataLayout().getStringRepresentation()) {
 		return {nullptr, "target: " + payload.triple};
