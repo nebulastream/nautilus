@@ -452,9 +452,6 @@ void VectorWriter::spaceBefore(uint32_t bytes) {
 void VectorWriter::loadMasked(const nir::Inst& inst, Shape shape, uint32_t result) {
 	// Reading what the caller did not ask for is harmless inside the memory. Behind its end it would trap.
 	const uint32_t parts = partsOfShape(shape), size = nir::sizeOf(shape.elem);
-	const uint32_t on = temporary(ValType::I32);
-	bits(inst.b);
-	localSet(on);
 	host_.address(inst.a);
 	spaceBefore(shape.bytes());
 	op(op::IF);
@@ -466,6 +463,9 @@ void VectorWriter::loadMasked(const nir::Inst& inst, Shape shape, uint32_t resul
 	}
 	set(result, parts);
 	op(op::ELSE);
+	const uint32_t on = temporary(ValType::I32);
+	bits(inst.b);
+	localSet(on);
 	for (uint32_t p = 0; p < parts; ++p) {
 		v128(0, 0);
 	}
@@ -525,7 +525,7 @@ void VectorWriter::storePacked(const nir::Inst& inst) {
 	const Shape shape = shapeOf(inst.b);
 	const uint32_t size = nir::sizeOf(shape.elem), perPart = lanesPerPart(shape), parts = partsOfShape(shape);
 	const ValType pointer = memory64_ ? ValType::I64 : ValType::I32;
-	const bool byTable = packTable_ != 0 && size >= 4 && shape.bytes() >= 16;
+	const bool byTable = packTable_ != 0 && size == 4 && shape.bytes() >= 16; // (slower for 8 bytes)
 	const uint32_t to = temporary(pointer);
 	host_.address(inst.a);
 	localSet(to);
@@ -1183,6 +1183,10 @@ void VectorWriter::write(uint32_t id, uint32_t result) {
 	case VOp::Select:
 		each([&](uint32_t p) {
 			part(inst.b, p);
+			if (const auto* load = definition(inst.b);
+			    load != nullptr && isZero(inst.c) && simd::vopOf(load->op) == VOp::LoadMasked && load->b == inst.a) {
+				return; // the lanes that are off are 0 already
+			}
 			if (isZero(inst.c)) {
 				mask(inst.a, nir::sizeOf(shape.elem), p);
 				simdOp(v::AND);
