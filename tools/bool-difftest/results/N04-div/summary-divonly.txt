@@ -1,0 +1,25 @@
+0.3 status       caught    wrong  correct    other
+DEVIATION             1        1      510        0
+MISMATCH             85      483        3        8
+OK                    8        4      912        1
+TRACE-HANG            0        4        4        4
+
+diagnostic codes (rows): {'NAUT-T007': 94}
+
+MISMATCH -> correct: 2 cases: gen_cxx_1_168 gen_cxx_1_60
+
+MISMATCH -> other: 2 cases: gen_cxx_1_172 gen_cxx_1_284
+
+MISMATCH -> wrong: 128 cases: cf_calleeReadsAfterOp cf_castFlagThenOp cf_cmpOrFlag cf_continueAfterWrite cf_copiedFlagThenOp cf_differentIntsBothArms cf_doWhileFlag cf_elseIfEnumThenOp cf_flagAndCmpAfterOp cf_flagAndCmpReadFirst cf_gotoOverOp cf_helperReturnsStructThenOp cf_lambdaCopyCapture cf_lambdaRefCapture cf_memberThenOp cf_nestedInnerWriteReadAfterOuter cf_opAndFlagSameExpr cf_readTwice cf_staticIterableNoBreak cf_switchThenOp cf_tracedLoopCounter cf_tracedLoopFlag cf_writeAfterOpInArm cf_writeInElseArm counterThenTracedOp enumThenTracedOp flagNoBreakReadAfterLoop flagThenTracedOp flagThroughReference functionThenTracedOp gen_cxx_1_1 gen_cxx_1_10 gen_cxx_1_12 gen_cxx_1_122 gen_cxx_1_125 gen_cxx_1_135 gen_cxx_1_138 gen_cxx_1_143 gen_cxx_1_154 gen_cxx_1_17 gen_cxx_1_179 gen_cxx_1_183 gen_cxx_1_203 gen_cxx_1_213 gen_cxx_1_222 gen_cxx_1_239 gen_cxx_1_240 gen_cxx_1_245 gen_cxx_1_251 gen_cxx_1_258 gen_cxx_1_260 gen_cxx_1_269 gen_cxx_1_270 gen_cxx_1_281 gen_cxx_1_283 gen_cxx_1_287 gen_cxx_1_293 gen_cxx_1_295 gen_cxx_1_298 gen_cxx_1_31 gen_cxx_1_32 gen_cxx_1_33 gen_cxx_1_43 gen_cxx_1_49 gen_cxx_1_51 gen_cxx_1_53 gen_cxx_1_57 gen_cxx_1_60 gen_cxx_1_62 gen_cxx_1_66 gen_cxx_1_69 gen_cxx_1_73 gen_cxx_1_74 gen_cxx_1_86 gen_cxx_1_9 gen_cxx_1_95 obj_arrayElement obj_classAssignDiff obj_classSetter obj_functionPointer obj_lambdaCaptureRef obj_lambdaMutableState obj_mapIntErase obj_mapIntInsert obj_optionalInt obj_optionalValBothResetBeforeOp obj_rawPtrRepoint obj_rawPtrRepointVal obj_refParamMember obj_setInsert obj_sharedPtrReset obj_stdFunctionReassign obj_stringAppend obj_uniquePtrInt obj_unorderedMapIntInsert obj_valTempInBranch obj_variantOtherAlt obj_vecIntClear obj_vecIntPop obj_vecIntPush obj_vecIntPushBothDiff obj_vecIntResize obj_vecValAssignElement obj_vecValDiesBetweenOps obj_vecValPushClear obj_writeThroughPtr orResultAsArgument src_boolSumOp src_calleeOpFirstOp src_clampLocalRefHeldOp src_derefCmpOp src_directInitOp src_helperBoolOp src_helperOpInsideOp src_helperSignOp src_liveValAssignOp src_loopCountOp src_minRefHeldOp src_outParamOp src_staticCastOp src_staticLoopFoundOp src_structFlagOnlyOp src_ternEnumOp src_ternFnPtrOp src_ternIntOp src_ternStdFunctionOp src_ternValRefHeldOp twoStoredBools
+
+OK -> caught: 4 cases: gen_cxx_1_192 gen_cxx_1_210 gen_cxx_1_47 gen_cxx_1_84
+
+OK -> other: 1 cases: gen_cxx_1_258
+
+OK -> wrong: 1 cases: gen_cxx_1_280
+
+TRACE-HANG -> correct: 1 cases: cf_hostWhileDone
+
+TRACE-HANG -> other: 1 cases: cf_hostWhileGuard
+
+TRACE-HANG -> wrong: 1 cases: boolFlagLoopExit

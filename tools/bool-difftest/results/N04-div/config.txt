@@ -1,0 +1,1 @@
+harness c3b92487, Nautilus claude/merge-divergence-0.4 0a507186 (nautilus-0.4 f7ab8e21 + NAUT-T007; final commit f288e6f6 only adds the option registry entry), clang++-22 -O0, modes direct,mlir,cpp,tbc,asmjit, timeout 20 s, generated 300 cases seed 1 cxx; runs: both (defaults), divonly (tracing.checkOperands=false)
