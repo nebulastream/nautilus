@@ -207,6 +207,8 @@ engine. `plugins/wasm/src/WasmLowering.hpp` describes the lowering, `WasmWriter.
 - No exception of JavaScript may unwind compiled code: `addCallback` catches it, and the call throws it again. C++ exceptions
   pass through compiled code (`NativeUnwind`).
 - The tests of the C API and the `.nir` run programs of the core run there too: `ctest --preset wasm`.
-- What stays in the core are three places behind `__EMSCRIPTEN__`: the export macro (`nautilus/c/common.h`), the tags
-  (`TagRecorder.cpp`), and tests that need threads or trace C++.
+- The module `nautilus-engine` exports the functions of the C API that `index.mjs` names, and contains what they need. Look at
+  the size of `nautilus-engine.wasm` after a change: a new use of the C API can link a part of the core that was left out.
+- The core has the recording half of the tracer there (`TRACES_CPP` in `NirTracer.hpp`): what only traced C++ functions
+  need is in files that are not compiled. Tests that need threads or trace C++ are behind `__EMSCRIPTEN__`.
 - A function pointer must be called with the exact signature of its function: a cast that adds or drops parameters traps.

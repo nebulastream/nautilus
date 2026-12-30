@@ -1,6 +1,7 @@
 // The JavaScript API: NAUTILUS_ENGINE_PACKAGE=<directory of the package> node --expose-gc --test api.test.mjs
 import assert from 'node:assert/strict';
 import {after, before, test} from 'node:test';
+import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -530,10 +531,11 @@ test('compiling again and again does not use up the memory', async () => {
 	other.dispose();
 });
 
-test('the raw module exports the C API and nothing else', async () => {
+test('the module exports what the library calls and nothing else', async () => {
 	const {default: createNautilus} = await load('nautilus-engine.mjs');
+	const library = await readFile(path.join(process.env.NAUTILUS_ENGINE_PACKAGE, 'index.mjs'), 'utf8');
 	// (the stack pointer is there for the compiled functions)
 	const names = Object.keys(await createNautilus()).filter(name => /^_(?!__stack_pointer$)/.test(name));
 	assert.ok(names.includes('_nautilus_module_create'));
-	assert.deepEqual(names.filter(name => !/^_(nautilus_|malloc$|free$)/.test(name)), []);
+	assert.deepEqual(names.filter(name => !library.includes(`native.${name}`)), []);
 });

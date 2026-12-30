@@ -14,26 +14,25 @@ target_link_libraries(nautilus-wasm-backend PUBLIC nautilus-wasm)
 # the compiled functions share the stack, and go into the function table
 target_link_options(nautilus-wasm-backend INTERFACE -Wl,--export=__stack_pointer -sALLOW_TABLE_GROWTH=1)
 
-# The sources of the C API are compiled into the module, not taken from the archive: NAUTILUS_C_API_BUILD exports their
-# functions (nautilus/c/common.h).
-file(GLOB NAUTILUS_ENGINE_C_API_SOURCES CONFIGURE_DEPENDS ${nautilus_SOURCE_DIR}/nautilus/src/nautilus/api/c/*.cpp)
+# The module exports the functions of the C API that the JavaScript library calls, and so contains only what those need.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS js/index.mjs)
+file(READ js/index.mjs NAUTILUS_ENGINE_JS)
+string(REGEX MATCHALL "_nautilus_[a-z0-9_]+" NAUTILUS_ENGINE_EXPORTS "${NAUTILUS_ENGINE_JS}")
+list(REMOVE_DUPLICATES NAUTILUS_ENGINE_EXPORTS)
+list(JOIN NAUTILUS_ENGINE_EXPORTS "," NAUTILUS_ENGINE_EXPORTS)
+
 set(NAUTILUS_ENGINE_PACKAGE ${CMAKE_CURRENT_BINARY_DIR}/package)
-add_executable(nautilus-engine ${NAUTILUS_ENGINE_C_API_SOURCES})
-target_compile_definitions(nautilus-engine PRIVATE NAUTILUS_C_API_BUILD)
-target_include_directories(nautilus-engine PRIVATE ${nautilus_SOURCE_DIR}/nautilus/src)
-target_link_libraries(nautilus-engine PRIVATE nautilus nautilus-wasm-backend fmt::fmt)
-if (ENABLE_LOGGING)
-    target_link_libraries(nautilus-engine PRIVATE spdlog::spdlog)
-endif ()
+add_executable(nautilus-engine $<TARGET_OBJECTS:nautilus-wasm-backend>)
+target_link_libraries(nautilus-engine PRIVATE nautilus-wasm)
+target_link_options(nautilus-engine PRIVATE $<TARGET_PROPERTY:nautilus-wasm-backend,INTERFACE_LINK_OPTIONS>)
 set_target_properties(nautilus-engine PROPERTIES
         SUFFIX ".mjs"
-        RUNTIME_OUTPUT_DIRECTORY ${NAUTILUS_ENGINE_PACKAGE}
-        CXX_VISIBILITY_PRESET hidden
-        VISIBILITY_INLINES_HIDDEN ON)
+        LINKER_LANGUAGE CXX
+        RUNTIME_OUTPUT_DIRECTORY ${NAUTILUS_ENGINE_PACKAGE})
 target_link_options(nautilus-engine PRIVATE
         --no-entry -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createNautilus
         # to pass strings and structs, and to give JavaScript functions to nautilus_build_call_native()
-        -sEXPORTED_FUNCTIONS=_malloc,_free
+        -sEXPORTED_FUNCTIONS=_malloc,_free,${NAUTILUS_ENGINE_EXPORTS}
         -sEXPORTED_RUNTIME_METHODS=addFunction,removeFunction,getWasmTableEntry,stackSave,stackAlloc,stackRestore,HEAPU8,HEAP32,HEAPU32,HEAP64,HEAPU64,HEAPF32,HEAPF64)
 
 set(NAUTILUS_ENGINE_PACKAGE_FILES "")

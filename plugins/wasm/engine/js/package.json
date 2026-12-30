@@ -7,8 +7,7 @@
 	"type": "module",
 	"engines": { "node": ">=24" },
 	"exports": {
-		".": { "types": "./index.d.mts", "default": "./index.mjs" },
-		"./raw": "./nautilus-engine.mjs"
+		".": { "types": "./index.d.mts", "default": "./index.mjs" }
 	},
 	"files": ["index.mjs", "index.d.mts", "nautilus-engine.mjs", "nautilus-engine.wasm"]
 }

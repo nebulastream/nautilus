@@ -35,7 +35,8 @@ cmake --build --preset wasm --target nautilus-engine
 npm install ./build/wasm/plugins/wasm/engine/package    # in the project that uses it
 ```
 
-The package is not on npm. It has no dependencies, works without a bundler, and includes types for TypeScript.
+The package is not on npm. It has no dependencies, works without a bundler, and includes types for TypeScript. A browser
+loads about 0.5 MB of it, compressed: the module contains the functions of the C API that the JavaScript library calls.
 
 ## What a function becomes
 
@@ -215,13 +216,6 @@ functions.even(10); // true
 - An engine owns the functions and buffers it made. `engine.dispose()` frees all of them, `dispose()` on one of them only
   this one, and `using` does it at the end of a block. Nothing is freed by the garbage collector.
 - `Engine.create({'dump.all': true})` takes the [options](options.md). `compiled.ir` is the recorded function as text.
-
-## The C API from JavaScript
-
-`nautilus-engine/raw` exports the whole C API, for what the JavaScript API does not have, such as images. It has the
-conventions of WebAssembly: pointers and 64-bit integers are BigInts (`_malloc` and `_free` use numbers), a struct
-argument is the address of the struct, and a struct result is written to an address that is the first argument.
-`plugins/wasm/engine/js/index.mjs` shows how to call it.
 
 ## From C and C++
 

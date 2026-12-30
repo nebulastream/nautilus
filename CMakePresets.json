@@ -67,6 +67,9 @@
 			"displayName": "Nautilus itself as WebAssembly: the C API and the JavaScript API (needs an activated Emscripten SDK)",
 			"toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
 			"cacheVariables": {
+				"CMAKE_BUILD_TYPE": "MinSizeRel",
+				"CMAKE_C_FLAGS_MINSIZEREL": "-Oz -DNDEBUG",
+				"CMAKE_CXX_FLAGS_MINSIZEREL": "-Oz -DNDEBUG",
 				"CMAKE_C_FLAGS": "-m64",
 				"CMAKE_CXX_FLAGS": "-m64",
 				"CMAKE_CROSSCOMPILING_EMULATOR": "$env{EMSDK_NODE}",
