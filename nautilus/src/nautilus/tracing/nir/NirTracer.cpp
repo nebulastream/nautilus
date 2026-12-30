@@ -366,9 +366,11 @@ void NirTracer::compareConstants(uint32_t operation, const OperandConstants& con
 	if (op == NOp::Cast || op == NOp::PtrConst) {
 		return; // a conversion before the operation: its operand is not the one compared
 	}
-	// a constant of the recording that a merge turned into a variable takes the value of each path; it is not compared
+	// A constant of the recording that a merge turned into a variable takes the value of each path; it is not compared.
+	// While a pass goes on after a merge, constantOperand interns every constant, so CONST_BIT is the first constant of
+	// the pool here, not the placeholder for any constant.
 	const auto differs = [](nir::Ref recordedOperand, nir::Ref current) {
-		return current != nir::NONE && current != nir::CONST_BIT && nir::isConstRef(recordedOperand) &&
+		return current != nir::NONE && nir::isConstRef(current) && nir::isConstRef(recordedOperand) &&
 		       recordedOperand != current;
 	};
 	if (differs(recorded.a, constants.a) || (op != NOp::Var && differs(recorded.b, constants.b))) {
