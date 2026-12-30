@@ -236,8 +236,6 @@ public:
 	compile(const compiler::CompilationUnit& unit, const compiler::DumpHandler& dumpHandler,
 	        const engine::Options& options, compiler::CompilationStatistics* statistics,
 	        const compiler::nirbackend::CancellationToken* cancellation) const override {
-		// read first: a test that sees this compile enter may let the next one fail
-		const bool fail = probe_->fail.load();
 		probe_->entered.fetch_add(1);
 		probe_->record(*unit.module);
 		// every unit of a promotion is checked, also where the options of a test do not ask for it
@@ -245,7 +243,7 @@ public:
 			throw std::logic_error("the unit of a promotion does not verify: " + diagnostics.front().message + "\n" +
 			                       nir::print(*unit.module));
 		}
-		if (fail) {
+		if (probe_->fail.load()) {
 			throw std::runtime_error("injected");
 		}
 		probe_->gate.wait(cancellation);
