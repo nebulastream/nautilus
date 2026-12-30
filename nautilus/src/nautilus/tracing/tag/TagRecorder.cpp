@@ -1,20 +1,14 @@
 #include "TagRecorder.hpp"
 #include "nautilus/tracing/exceptions/TagCreationException.hpp"
 #include <algorithm>
-#ifndef __EMSCRIPTEN__
 #include <execinfo.h>
-#endif
 
 namespace nautilus::tracing {
 
 #pragma GCC diagnostic ignored "-Wframe-address"
 
 TagRecorder::TagRecorder(common::Arena& arena, uint32_t id) : arena(arena), id(id) {
-#ifdef __EMSCRIPTEN__
-	useBuiltinTagCreation = false;
-#else
 	useBuiltinTagCreation = __builtin_return_address(1) != nullptr;
-#endif
 }
 
 void TagRecorder::setRoot(const void* frame, const void* returnAddress) {
@@ -57,13 +51,6 @@ namespace {
 }
 } // namespace
 
-#ifdef __EMSCRIPTEN__
-// WebAssembly keeps the return addresses outside of the memory of the program, so an operation has no tag.
-size_t TagRecorder::backtraceStack(TagAddress* /*stack*/) const {
-	throw TagCreationException("C++ functions cannot be traced in WebAssembly, which gives a program no access to its "
-	                           "call stack. Build the function with the C API (docs/wasm-engine.md).");
-}
-#else
 size_t TagRecorder::backtraceStack(TagAddress* stack) const {
 	const auto count = static_cast<size_t>(backtrace(reinterpret_cast<void**>(stack), MAX_TAG_SIZE));
 	const auto depth = static_cast<size_t>(std::find(stack, stack + count, rootAddress) - stack);
@@ -72,7 +59,6 @@ size_t TagRecorder::backtraceStack(TagAddress* stack) const {
 	}
 	return depth;
 }
-#endif
 
 __attribute__((noinline)) Tag* TagRecorder::makeTag(void** frame) {
 	// written in place: the depth is known only at the end of the walk

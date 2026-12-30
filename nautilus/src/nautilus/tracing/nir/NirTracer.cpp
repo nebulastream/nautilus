@@ -1,202 +1,14 @@
 #include "nautilus/tracing/nir/NirTracerParts.hpp"
 
+// The tracer: recording an operation. What a build that cannot trace C++ functions leaves out is in
+// NirTracerSession.cpp, NirTracerBranches.cpp and NirTracerScopes.cpp.
+
 namespace nautilus::tracing::nirtrace {
-
-// Thread-local tracer object.
-static thread_local NirTracer nirTracer;
-
-// ---- construction and the session -------------------------------------------------------------------------------
 
 NirTracer::NirTracer() = default;
 NirTracer::~NirTracer() = default;
 
-NirTraceResult NirTracer::Trace(std::list<compiler::CompilableFunction>& functions, const engine::Options& options,
-                                common::Arena& arena) {
-	return nirTracer.traceSession(functions, options, arena);
-}
-
-NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& functions,
-                                       const engine::Options& options, common::Arena& arena) {
-	log::debug("Initialize NIR tracing");
-	sessionState_ = std::make_unique<SessionState>();
-	arena_ = &arena;
-	auto& session = *sessionState_;
-	session_ = this;
-	parent_ = nullptr;
-	stats_ = {};
-	// the functions of the list get their indices up front, the entry first; the others are numbered as they are met
-	for (const auto& f : functions) {
-		session.indexOf(f.getName());
-	}
-	session.debugInfo = options.getOptionOrDefault("debug", false) || options.getOptionOrDefault("perf", false) ||
-	                    options.getOptionOrDefault("perf.sample", false);
-	session.sourceLocations = recordSources_ = options.getOptionOrDefault("tracing.sourceLocations", false);
-	operationTags_.clear();
-	// the names of the native addresses (07 §3): an engine without a namer and without `engine.pointers.buildId` leaves
-	// every pointer entry process-local and pays nothing here
-	const auto& symbols = options.symbolEnvironment();
-	if (symbols && symbols->namer()) {
-		session.namer = &symbols->namer();
-	}
-	session.buildId = session.namer != nullptr || options.getOptionOrDefault("engine.pointers.buildId", false);
-	session.runtimeBindings = &options.getRuntimeBindings();
-	setActiveTracer(this);
-	syncAlive();
-	ActiveTracerGuard activeTracerGuard;
-	// engine.checkDeclarations: declared callees are traced through the checking thunks of DeclarationChecks.hpp
-	struct DeclarationChecksGuard {
-		explicit DeclarationChecksGuard(bool active) {
-			compiler::setDeclarationChecksActive(active);
-		}
-		~DeclarationChecksGuard() {
-			compiler::setDeclarationChecksActive(false);
-		}
-	} declarationChecksGuard(options.getOptionOrDefault("engine.checkDeclarations", false));
-	setFoldStaticConstants(options.getOptionOrDefault("engine.foldStaticConstants", true));
-	unwindPaused_ = options.getOptionOrDefault("tracing.unwindPausedPasses", false);
-	continueAfterMerge_ = options.getOptionOrDefault("tracing.continueAfterMerge", true);
-	recordCopySites_ = options.getOptionOrDefault("dump.copySites", false);
-	copyTags_.clear();
-	checkOperands_ = options.getOptionOrDefault("tracing.checkOperands", true);
-	shortCircuit_ = options.getOptionOrDefault("tracing.shortCircuit", false);
-	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);
-	loops_.clear();
-	diagnosticsMode_ = diagnosticsMode(options);
-	hotTag_ = lastBranchTag_ = lastTag_ = nullptr;
-	hotFile_.clear();
-	hotLine_ = 0;
-	maxPasses_ = static_cast<uint64_t>(options.getOptionOrDefault("tracing.diagnostics.maxPasses", 256));
-	maxReplayed_ = static_cast<uint64_t>(options.getOptionOrDefault("tracing.diagnostics.replayedOperations", 100000));
-
-	// Every function the caller registered is an export of the module (13 §4.5), not only the first: a saved image
-	// keeps exactly its exports and what they reach. The functions traced on demand are internal.
-	// They have the first indices.
-	const auto rootCount = session.functionIndex.size();
-	std::vector<std::vector<TagAddress>> copySites;
-	auto nextRoot = functions.begin();
-	std::list<compiler::CompilableFunction> taken; // the function being traced, if it was met while tracing
-	while (nextRoot != functions.end() || !session.functionsToTrace.empty()) {
-		const bool isRoot = nextRoot != functions.end();
-		if (!isRoot) {
-			taken.clear();
-			taken.splice(taken.begin(), session.functionsToTrace, session.functionsToTrace.begin());
-		}
-		const auto& currentFunction = isRoot ? *nextRoot++ : taken.front();
-		const auto index = session.indexOf(currentFunction.getName());
-		if (session.functionStates[index].traced) {
-			log::debug("Function '{}' already traced, skipping.", currentFunction.getName());
-			continue;
-		}
-		session.functionStates[index].traced = true;
-		const bool exported = index < rootCount;
-		session.currentFunctionName = currentFunction.getName();
-		session.currentFunctionLocation = currentFunction.getLocation();
-		auto wrapperFunc = currentFunction.getFunction();
-
-		static thread_local FlatTrace flatTrace(session.module);
-		auto& trace = flatTrace;
-		trace.reset(session.module);
-		TagRecorder tr(arena, ++lastRecorder_);
-		// kept by the thread: its tables survive from one function to the next
-		static thread_local PathExplorer explorer;
-		explorer.reset(continueAfterMerge_, checkOperands_);
-		state.emplace(TraceScope {&tr, trace, explorer, options});
-
-		if (regionState_) {
-			regionState_->tagRecorders.clear();
-		}
-		entryBlock_ = 0;
-		parent_ = nullptr;
-		kind_ = ScopeKind::Function;
-		optimistic_ = false;
-		loops_.clear();
-		try {
-			runScope(wrapperFunc);
-		} catch (const ConstantLoopError&) {
-			state.reset();
-			fail(makeDiagnostic("NAUT-T001", "constant loop",
-			                    "an operation was reached again with the same call stack and the same static values, "
-			                    "so the loop it is in has a condition that does not depend on a val",
-			                    "use a val loop variable, or static_val to unroll", nullptr,
-			                    trace.lastMerge().getTag()));
-		}
-
-		state.reset();
-		if (hotTag_ != nullptr &&
-		    (stats_.maxScopeIterations >= maxPasses_ || stats_.replayedOperations >= maxReplayed_)) {
-			// the tags are in the arena of this iteration, which they do not outlive
-			auto located = makeDiagnostic("", "", "", "", nullptr, hotTag_);
-			hotFile_ = located.file;
-			hotLine_ = located.line;
-			hotTag_ = nullptr;
-		}
-		// the same holds for the tags of the copies
-		for (const Tag* tag : copyTags_) {
-			copySites.push_back(addressesOf(tag));
-		}
-		copyTags_.clear();
-		if (recordSources_) {
-			session.noteSourceStacks(trace, operationTags_);
-			operationTags_.clear();
-		}
-		trace.collapseRegionSeams();
-		stats_.operations += trace.recs.size() - 1;
-		session.emitFunction(index, currentFunction.getName(), trace, exported);
-	}
-	session.finish();
-	NirTraceResult result {
-	    std::move(session.module), stats_, {}, std::move(copySites), std::move(session.sourceStacks)};
-	{
-		const auto maxPasses = maxPasses_;
-		const auto maxReplayed = maxReplayed_;
-		if (stats_.maxScopeIterations >= maxPasses) {
-			result.diagnostics.push_back(makeDiagnostic(
-			    "NAUT-T002", "path explosion",
-			    "a scope of the traced code ran " + std::to_string(stats_.maxScopeIterations) +
-			        " passes, one per explored path",
-			    "wrap independent branches in region(), write them with If/While/For (nautilus/control_flow.hpp), or "
-			    "use select",
-			    nullptr, nullptr));
-			locateHot(result.diagnostics.back());
-		}
-		const double passTime = stats_.firstRunMs + stats_.rerunMs;
-		if (stats_.replayedOperations >= maxReplayed && passTime > 0 && stats_.rerunMs / passTime > 0.5) {
-			result.diagnostics.push_back(makeDiagnostic(
-			    "NAUT-T003", "replay share",
-			    "re-runs replayed " + std::to_string(stats_.replayedOperations) + " operations and took " +
-			        std::to_string(static_cast<int>(100 * stats_.rerunMs / passTime)) + "% of the tracing time",
-			    "bound the replay with region(), or write the control flow with If/While/For "
-			    "(nautilus/control_flow.hpp)",
-			    nullptr, nullptr));
-			locateHot(result.diagnostics.back());
-		}
-		for (const auto& diagnostic : result.diagnostics) {
-			reportDiagnostic(diagnostic, diagnosticsMode_);
-		}
-	}
-	sessionState_.reset();
-	return result;
-}
-
 // ---- passes, phases and statistics -------------------------------------------------------------------------------
-
-void NirTracer::resume() {
-	staticVars.clear();
-	aliveVars.reset();
-	if (parent_ != nullptr) {
-		activeDestructors = parent_->activeDestructors;
-	} else {
-		activeDestructors.clear();
-	}
-	paused_ = false;
-	syncAlive();
-}
-
-void NirTracer::beginPass(bool rerun) {
-	rerunPass_ = rerun;
-	phase_ = rerun ? Phase::Follow : Phase::Record;
-	phaseStart_ = passStart_ = std::chrono::steady_clock::now();
-}
 
 void NirTracer::accountPhase(std::chrono::steady_clock::time_point now) {
 	if (!rerunPass_) {
@@ -229,86 +41,6 @@ void NirTracer::enterPhase(Phase phase) {
 	phaseStart_ = now;
 }
 
-void NirTracer::endPass() {
-	const auto now = std::chrono::steady_clock::now();
-	accountPhase(now);
-	const double ms = std::chrono::duration<double, std::milli>(now - passStart_).count();
-	(rerunPass_ ? session_->stats_.rerunMs : session_->stats_.firstRunMs) += ms;
-	phase_ = Phase::None;
-}
-
-// The tag of an operation is the chain of return addresses from the operation to this function, so it includes the
-// address in this function the body is called from; peeling the loop below would give the first pass another
-// call site than the later ones.
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC push_options
-#pragma GCC optimize("no-peel-loops")
-#endif
-void NirTracer::runScope(std::function<void()>& body) {
-	auto& explorer = state->explorer;
-	state->tagRecorder->setRoot(__builtin_frame_address(0), __builtin_return_address(0));
-	auto traceIteration = 0;
-	unwindEnabled_ = session_->unwindPaused_;
-	unwindThrown_ = false;
-	restart_ = false;
-	if (optimistic_) {
-		checkpoint_ = state->trace.checkpoint(entryBlock_);
-	}
-#if defined(__clang__)
-#pragma clang loop unroll(disable)
-#endif
-	while (explorer.startPass(state->trace.conds)) {
-		traceIteration = traceIteration + 1;
-		state->trace.setCurrentBlock(entryBlock_);
-		resume();
-		++session_->stats_.iterations;
-		if (parent_ == nullptr) {
-			beginPass(traceIteration > 1);
-		}
-		try {
-			body();
-		} catch (const PausedPass&) {
-			// the pass was finished by a merge and unwound (R4); this scope's pass ends here
-			unwindThrown_ = false;
-		}
-		if (unwindThrown_) {
-			// the body returned although the pass was unwound: user code swallowed the signal (`catch (...)`). The pass
-			// is paused as before (R3) and this scope does not throw again.
-			unwindThrown_ = false;
-			unwindEnabled_ = false;
-			++session_->stats_.unwindFallbacks;
-		}
-		if (parent_ == nullptr) {
-			endPass();
-		}
-		if (optimistic_ && session_->forceRestarts_) {
-			restart_ = true; // the test mode: every optimistic scope starts over once, to exercise the rollback
-		}
-		if (restart_) {
-			restartScope();
-			traceIteration = 0;
-			continue;
-		}
-		if (parent_ != nullptr) {
-			traceScopeExit();
-		}
-		assert(staticVars.empty() && "static variable stack not empty after tracing iteration");
-	}
-	if (checkpoint_) {
-		state->trace.release(*checkpoint_);
-		checkpoint_.reset();
-	}
-	optimistic_ = false;
-	++session_->stats_.scopes;
-	if (static_cast<uint64_t>(traceIteration) > session_->stats_.maxScopeIterations) {
-		session_->hotTag_ = lastBranchTag_;
-	}
-	session_->stats_.maxScopeIterations = std::max<uint64_t>(session_->stats_.maxScopeIterations, traceIteration);
-}
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC pop_options
-#endif
-
 void NirTracer::pauseAndUnwind() {
 	pause();
 	if (unwindEnabled_ && std::uncaught_exceptions() == 0) {
@@ -327,7 +59,7 @@ PausedPass NirTracer::finishPass() {
 }
 
 Snapshot NirTracer::recordSnapshot(bool force) {
-	if (optimistic_ && !force) {
+	if (!TRACES_CPP || (optimistic_ && !force)) {
 		return {};
 	}
 	++session_->stats_.snapshots;
@@ -460,7 +192,7 @@ TypedValueRef& NirTracer::traceConstant(Type type, const ConstantLiteral& value)
 	auto tag = recordSnapshot();
 	auto& trace = state->trace;
 	auto& module = trace.module();
-	const auto existing = trace.tags.find(tag);
+	const auto existing = operationWith(tag);
 	const auto first = trace.nextId();
 	const auto info = typeInfo(type);
 
@@ -521,12 +253,12 @@ TypedValueRef& NirTracer::traceCopy(TypedValueRef ref) {
 		return follow([&] { return operandsOf(ASSIGN, ref); });
 	}
 	++(explicitCopy ? session_->stats_.copiesExplicit : session_->stats_.copiesConstruct);
-	if (session_->recordCopySites_) [[unlikely]] {
+	if (TRACES_CPP && session_->recordCopySites_) [[unlikely]] {
 		session_->copyTags_.push_back(state->tagRecorder->createTag());
 	}
 	auto tag = recordSnapshot();
 	auto& trace = state->trace;
-	if (const auto existing = trace.tags.find(tag); existing != nir::NONE) {
+	if (const auto existing = operationWith(tag); existing != nir::NONE) {
 		const auto first = trace.nextId();
 		// This copy's call site was already reached by a different path (the other arm of a native `c ? a : b`): the
 		// source differs per path, so this is no control-flow merge. It writes the new source onto the variable of the
@@ -776,7 +508,7 @@ void NirTracer::traceAssignment(TypedValueRef target, TypedValueRef source, Type
 	// A tag match does not by itself prove this assignment re-enters a loop or an if/else merge: the same call-stack
 	// shape can be reached while assigning a different target (two sibling arguments of one call, two slots of an
 	// array assigned in one loop, #382). Only an assignment of the same target at the same tag is a re-entry.
-	if (const auto existing = trace.tags.find(tag); existing != nir::NONE) {
+	if (const auto existing = operationWith(tag); existing != nir::NONE) {
 		const auto& record = trace.recs[existing];
 		if (record.op != static_cast<uint16_t>(NOp::Assign) || record.a != target.ref) {
 			const auto first = trace.nextId();
@@ -796,226 +528,6 @@ void NirTracer::traceAssignment(TypedValueRef target, TypedValueRef source, Type
 	}
 	noteSource(trace.recordOperation(instruction(NOp::Assign, TypeId::Void, target.ref, source.ref), tag, Type::v,
 	                                 operands()));
-}
-
-bool NirTracer::traceBool(TypedValueRef value, double probability) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
-		// in passive mode, return false to guarantee loop termination
-		return false;
-	}
-	if (optimistic_) {
-		// an implicit branch in a scope that records without snapshots: the scope starts over with them (01 §5.2)
-		requestRestart();
-		return false;
-	}
-	auto& trace = state->trace;
-	const bool recording = !isFollowing();
-	// The snapshot of an open branch that a pass reaches after a merge is compared with the one it was recorded with,
-	// and a tag holds the address of this call, so both have to come from one place in the machine code too. A
-	// condition around the call lets a compiler copy it per path (clang 22 does): it is unconditional.
-	const Snapshot tag = branchSnapshot(needsBranchSnapshot());
-	if (recording && trace.checkTag(tag)) {
-		// two new blocks, one per direction, and the branch that ends the current one
-		const auto trueBlock = trace.createBlock();
-		trace.blocks[trueBlock].preds.push_back(trace.currentBlock());
-		const auto falseBlock = trace.createBlock();
-		trace.blocks[falseBlock].preds.push_back(trace.currentBlock());
-		const auto condIndex = static_cast<uint32_t>(trace.conds.size());
-		trace.conds.push_back({probabilityWord(probability), falseBlock});
-		const auto first = trace.nextId();
-		emit(NOp::CondBr, TypeId::Void, 0, value.ref, trueBlock, condIndex);
-		trace.markOperation(first, &tag, TypedValueRef(0, Type::v));
-		noteSource(first);
-		trace.meta[first].operands = operandsOf(JMP, value);
-		lastBranchTag_ = tag.getTag();
-		state->explorer.recorded(trace.conds, condIndex);
-		trace.setCurrentBlock(trueBlock);
-		return true;
-	}
-	// a merge with a recorded branch, whose directions the pass may still flip, or a branch of the followed path
-	if (recording && !continueAfterMerge()) {
-		return false;
-	}
-	if (state->explorer.mode() == PathExplorer::Mode::Continue && trace.atBranch()) {
-		checkOperands(trace.currentRecordId(), operandsOf(JMP, value));
-	}
-	const auto direction = followBranch(tag);
-	if (!direction) {
-		pauseAndUnwind();
-		return false;
-	}
-	const auto& branch = trace.currentRecord();
-	trace.setCurrentBlock(*direction ? branch.b : trace.conds[branch.c].falseBlock);
-	return *direction;
-}
-
-// ---- `&&` and `||`
-// ---------------------------------------------------------------------------------------------------
-//
-// The operators of `val<T>` are overloads, so C++ evaluates both operands while it traces; what must not happen is that
-// the compiled code does. The left operand tells the tracer when it is done (`traceShortCircuit`, a copy of it: the
-// marker), the operator tells it when the right one is (`traceShortCircuitEnd`), and everything recorded in between
-// belongs to the right operand. The tracer puts that under a branch on the marker, by splitting the block behind the
-// marker. Both sides of that branch exist after the one pass that recorded the right operand, so it costs no pass,
-// unlike a branch that native control flow makes (`traceBool`).
-//
-// Most right operands are a comparison or two. Those are evaluated whatever the left operand is, and the operator is
-// the `and` or `or` it was before: a branch would cost more than it skips, here and in the compiled code.
-
-namespace {
-/// The most records of a right operand that are evaluated without need. A longer one is worth a branch.
-constexpr uint32_t MAX_SPECULATED_RECORDS = 8;
-} // namespace
-
-bool NirTracer::speculatesShortCircuit(uint32_t marker) const {
-	const auto& trace = state->trace;
-	const auto next = trace.nextId();
-	if (marker == 0 || marker >= next || trace.recs[marker].op != static_cast<uint16_t>(NOp::Var)) {
-		// no marker to split at: a pass that left the recording (host state that no static_val tracks)
-		return true;
-	}
-	const auto block = trace.currentBlock();
-	if (trace.meta[marker].block != block || next - marker - 1 > MAX_SPECULATED_RECORDS) {
-		return false; // control flow in the right operand, or a long one
-	}
-	for (auto id = marker + 1; id < next; ++id) {
-		const auto& record = trace.recs[id];
-		if (trace.meta[id].block != block) {
-			return false;
-		}
-		if (record.op == static_cast<uint16_t>(NOp::Var)) {
-			continue;
-		}
-		if (record.op == static_cast<uint16_t>(NOp::Assign)) {
-			// a variable of the right operand itself; one that is older is seen by the code after the operator
-			if (record.a <= marker) {
-				return false;
-			}
-			continue;
-		}
-		// NIR defines every pure operation for all operands (06 §4): none faults, none is undefined
-		const auto* info = nir::coreOpInfo(record.op);
-		if (info == nullptr || (info->flags & nir::OpPure) == 0) {
-			return false;
-		}
-	}
-	return true;
-}
-
-TypedValueRef& NirTracer::traceShortCircuit(TypedValueRef left) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
-		return dummyRef_;
-	}
-	if (!session_->shortCircuit_) {
-		// the operator is the `and` or `or` of both operands, and the left one needs no mark
-		result_ = left;
-		return result_;
-	}
-	// A snapshot, like any operation: a path that reaches the operator again merges here, in front of the branch.
-	auto& result = traceOperation([&] { return operandsOf(ASSIGN, left); },
-	                              [&](Snapshot& tag) -> TypedValueRef& {
-		                              const auto first = state->trace.nextId();
-		                              const auto id = emit(NOp::Var, TypeId::Bool, 0, left.ref);
-		                              return finish(first, tag, id, Type::b);
-	                              });
-	if (!paused_ && isFollowing()) {
-		state->trace.enterShortCircuit();
-	}
-	return result;
-}
-
-TypedValueRef& NirTracer::traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right, double probability) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
-		return dummyRef_;
-	}
-	if (!session_->shortCircuit_) {
-		return traceBinaryOp(op, Type::b, marker, right);
-	}
-	const auto operands = [&] {
-		return operandsOf(op, marker, right);
-	};
-	if (isFollowing()) {
-		return follow(operands);
-	}
-	// No snapshot: the marker has one. A path that records here came past the marker without a merge, so this is
-	// either the first time the operator is recorded or another path through a right operand with a native branch, and
-	// neither could merge here. That leaves the operator at one snapshot, which is what an `and` costs.
-	const Snapshot untagged;
-	auto& trace = state->trace;
-	if (speculatesShortCircuit(marker.ref)) {
-		const auto first = trace.nextId();
-		// the left operand itself, which nothing assigned since the marker copied it
-		const auto left =
-		    marker.ref != 0 && marker.ref < first && trace.recs[marker.ref].op == static_cast<uint16_t>(NOp::Var)
-		        ? trace.recs[marker.ref].a
-		        : marker.ref;
-		const auto id = emit(op == AND ? NOp::And : NOp::Or, TypeId::Bool, 0, left, right.ref);
-		trace.meta[id].operands = operands();
-		return finish(first, untagged, id, Type::b);
-	}
-	// The marker is the variable of the result: the left operand where the right one is skipped. A right operand with
-	// a native branch gets here once per path through it; the first one splits. The others record on, and merge where
-	// their state is the recorded one again, like any two paths.
-	const bool split = !trace.isShortCircuit(marker.ref);
-	const auto join = split ? trace.splitShortCircuit(marker.ref, op == AND, probabilityWord(probability)) : 0;
-	const auto first = trace.nextId();
-	emit(NOp::Assign, TypeId::Void, 0, marker.ref, right.ref);
-	trace.meta[first].operands = operands();
-	finish(first, untagged, TypedValueRef(marker.ref, Type::b));
-	if (split) {
-		++session_->stats_.shortCircuits;
-		jumpTo(join);
-		trace.setCurrentBlock(join);
-	}
-	return result_;
-}
-
-__attribute__((noinline)) bool NirTracer::needsBranchSnapshot() {
-	auto& trace = state->trace;
-	const auto mode = state->explorer.mode();
-	return mode == PathExplorer::Mode::Record || (mode == PathExplorer::Mode::Continue && trace.atBranch() &&
-	                                              !trace.conds[trace.currentRecord().c].falseExplored);
-}
-
-__attribute__((noinline)) Snapshot NirTracer::branchSnapshot(bool needed) {
-	return needed ? recordSnapshot() : Snapshot();
-}
-
-std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
-	auto& trace = state->trace;
-	auto& explorer = state->explorer;
-	++session_->stats_.replayedOperations;
-	bool direction = false;
-	if (explorer.mode() == PathExplorer::Mode::Replay) {
-		const auto& branch = trace.currentRecord();
-		assert(branch.op == static_cast<uint16_t>(NOp::CondBr));
-		direction = explorer.replay(trace.conds, branch.c);
-	} else {
-		if (!trace.atBranch()) {
-			return std::nullopt;
-		}
-		const auto cond = trace.currentRecord().c;
-		if (trace.conds[cond].falseExplored) {
-			if (!explorer.pass(trace.conds, cond, direction)) {
-				return std::nullopt;
-			}
-		} else {
-			// The false side is recorded from here on, so the state has to be the one the branch was recorded in. It is
-			// after a merge, unless host state that no static_val tracks sent the body another way since: then the
-			// branch waits for its replay.
-			if (trace.tags.find(tag) != trace.currentRecordId()) {
-				return std::nullopt;
-			}
-			direction = explorer.flip(trace.conds, cond);
-		}
-	}
-	if (explorer.mode() == PathExplorer::Mode::Record) {
-		enterPhase(Phase::Record);
-	}
-	return direction;
 }
 
 TypedValueRef& NirTracer::traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,

@@ -412,6 +412,9 @@ nir::Module runRequiredPluginPasses(nir::Module module, const engine::ModuleOpti
 std::shared_ptr<const CompilationUnit> CompilationPipeline::compileToIR(std::list<CompilableFunction>& functions,
                                                                         const engine::ModuleOptions& moduleOptions,
                                                                         CompilationStatistics* statistics) const {
+#ifdef NAUTILUS_RECORD_ONLY
+	tracing::nirtrace::cannotTraceCpp();
+#endif
 	const CompilationUnitID compilationId = createCompilationUnitID();
 	const auto dumpHandler = DumpHandler(moduleOptions, compilationId);
 	if (statistics != nullptr && !statistics->containsDirect("compilation.unitId")) {

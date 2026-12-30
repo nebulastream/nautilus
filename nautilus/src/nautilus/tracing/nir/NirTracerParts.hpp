@@ -1,9 +1,8 @@
 #pragma once
 
-// What the parts of the tracer share (NirTracer.cpp, NirTracerCalls.cpp, NirTracerScopes.cpp, NirTracerEmission.cpp,
-// NirTracerDiagnostics.cpp) and ModuleRecorder.cpp, which records through the same members. Not for another file to
-// include. The members that run once per traced operation are
-// defined here, inline: they were in one file with their callers, and a call across files would cost every operation.
+// What the parts of the tracer share (NirTracer*.cpp) and ModuleRecorder.cpp, which records through the same members.
+// Not for another file to include. The members that run once per traced operation are defined here, inline: they were
+// in one file with their callers, and a call across files would cost every operation.
 
 #include "nautilus/Symbols.hpp"
 #include "nautilus/common/DeclarationChecks.hpp"
@@ -93,7 +92,11 @@ inline uint32_t operandsOf(std::span<const TypedValueRef> refs, const void* call
 }
 
 inline bool NirTracer::isFollowing() {
-	return state->explorer.mode() != PathExplorer::Mode::Record;
+	return TRACES_CPP && state->explorer.mode() != PathExplorer::Mode::Record;
+}
+
+inline uint32_t NirTracer::operationWith(const Snapshot& tag) const {
+	return TRACES_CPP ? state->trace.tags.find(tag) : nir::NONE;
 }
 
 inline bool NirTracer::continueAfterMerge() {
@@ -153,7 +156,7 @@ inline TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&
 	}
 	auto tag = recordSnapshot();
 	auto& trace = state->trace;
-	const auto existing = trace.tags.find(tag);
+	const auto existing = operationWith(tag);
 	if (existing == nir::NONE) {
 		const auto first = trace.nextId();
 		auto& result = onCreation(tag);
@@ -173,7 +176,7 @@ inline TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&
 }
 
 inline void NirTracer::noteSource(uint32_t first) {
-	if (!session_->recordSources_) [[likely]] {
+	if (!TRACES_CPP || !session_->recordSources_) [[likely]] {
 		return;
 	}
 	// not the tag of the snapshot, which an optimistic scope does not take
@@ -201,6 +204,25 @@ inline nir::Ref NirTracer::emit(NOp op, TypeId type, uint8_t flags, uint32_t a, 
 
 inline nir::Ref NirTracer::emitCast(nir::Ref value, uint8_t kind, TypeId to) {
 	return emit(NOp::Cast, to, kind, value);
+}
+
+/// The control flow of the explicit constructs, recorded by the tracer and by `FunctionRecorder`.
+inline void NirTracer::emitBranch(const TypedValueRef& condition, double probability, uint32_t trueBlock,
+                                  uint32_t falseBlock, const Snapshot* tag) {
+	auto& trace = state->trace;
+	const auto condIndex = static_cast<uint32_t>(trace.conds.size());
+	trace.conds.push_back({probabilityWord(probability), falseBlock});
+	const auto first = trace.nextId();
+	emit(NOp::CondBr, TypeId::Void, 0, condition.ref, trueBlock, condIndex);
+	trace.markOperation(first, tag, TypedValueRef(0, Type::v));
+	trace.addPred(trueBlock, trace.currentBlock());
+	trace.addPred(falseBlock, trace.currentBlock());
+}
+
+inline void NirTracer::jumpTo(uint32_t target) {
+	auto& trace = state->trace;
+	trace.addPred(target, trace.currentBlock());
+	trace.addJump(target, nullptr);
 }
 
 } // namespace nautilus::tracing::nirtrace

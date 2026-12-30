@@ -25,6 +25,17 @@
 
 namespace nautilus::tracing::nirtrace {
 
+/// Whether this build traces C++ functions. One without it (NAUTILUS_RECORD_ONLY, for WebAssembly, whose programs
+/// cannot see their call stack) has the recording half of the tracer, which is all that the C API needs: no session,
+/// pass, snapshot or scope. NirTracerRecordOnly.cpp takes the place of the files that implement them.
+#ifdef NAUTILUS_RECORD_ONLY
+inline constexpr bool TRACES_CPP = false;
+/// Throws what tells the user of such a build so.
+[[noreturn]] void cannotTraceCpp();
+#else
+inline constexpr bool TRACES_CPP = true;
+#endif
+
 /// What tracing a set of functions produced: a pre-SSA NIR module, and what the session counted.
 struct NirTraceResult {
 	::nautilus::nir::Module module;
@@ -152,6 +163,8 @@ private:
 	/// Fails (NAUT-T006) if @p operation was recorded with other operands than those with the hash @p operands: the
 	/// merge would drop the ones of this path.
 	void checkOperands(uint32_t operation, uint32_t operands);
+	/// The recorded operation with the snapshot @p tag, or NONE.
+	uint32_t operationWith(const Snapshot& tag) const;
 	/// The pass reached recorded operations (`FlatTrace::checkTag` merged). True if it follows them from here to the
 	/// next open branch (`PathExplorer`); otherwise the pass is over, and paused.
 	bool continueAfterMerge();

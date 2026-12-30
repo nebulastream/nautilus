@@ -11,6 +11,9 @@ foreach (option ENABLE_MLIR_BACKEND ENABLE_C_BACKEND ENABLE_ASMJIT_BACKEND ENABL
     set(${option} OFF CACHE BOOL "Not available in WebAssembly" FORCE)
 endforeach ()
 
+# the tracer records what the C API says, and cannot trace C++ functions (nautilus/tracing/nir/NirTracer.hpp)
+set(NAUTILUS_RECORD_ONLY ON)
+
 # its lowering makes the code of the backend `wasm`
 set(ENABLE_WASM_PLUGIN ON CACHE BOOL "Needed in WebAssembly" FORCE)
 

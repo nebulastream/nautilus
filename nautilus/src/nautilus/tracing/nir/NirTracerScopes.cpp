@@ -60,18 +60,6 @@ void NirTracer::popStaticVal() {
 
 // ---- regions -----------------------------------------------------------------------------------------------------
 
-std::string NirTracer::describeCurrentFunction() const {
-	const auto& session = *session_->sessionState_;
-	if (session.currentFunctionName.empty()) {
-		return {};
-	}
-	std::string description = " in function '" + session.currentFunctionName + "'";
-	if (session.currentFunctionLocation.isKnown()) {
-		description += " (registered at " + session.currentFunctionLocation.toString() + ")";
-	}
-	return description;
-}
-
 NirTracer::RegionScopeState& NirTracer::regionState() {
 	if (!regionState_) {
 		regionState_ = std::make_unique<RegionScopeState>();
@@ -235,26 +223,6 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 	child.state.reset();
 	trace.setCurrentBlock(exit);
 	trace.blocks[entry].scopeExit = exit;
-}
-
-// ---- the control flow of the explicit constructs, recorded by the tracer and by `FunctionRecorder` ------------------
-
-void NirTracer::emitBranch(const TypedValueRef& condition, double probability, uint32_t trueBlock, uint32_t falseBlock,
-                           const Snapshot* tag) {
-	auto& trace = state->trace;
-	const auto condIndex = static_cast<uint32_t>(trace.conds.size());
-	trace.conds.push_back({probabilityWord(probability), falseBlock});
-	const auto first = trace.nextId();
-	emit(NOp::CondBr, TypeId::Void, 0, condition.ref, trueBlock, condIndex);
-	trace.markOperation(first, tag, TypedValueRef(0, Type::v));
-	trace.addPred(trueBlock, trace.currentBlock());
-	trace.addPred(falseBlock, trace.currentBlock());
-}
-
-void NirTracer::jumpTo(uint32_t target) {
-	auto& trace = state->trace;
-	trace.addPred(target, trace.currentBlock());
-	trace.addJump(target, nullptr);
 }
 
 // ---- explicit control flow (01 §5) ---------------------------------------------------------------------------------

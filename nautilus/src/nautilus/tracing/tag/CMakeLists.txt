@@ -11,6 +11,7 @@
 # limitations under the License.
 
 
-add_source_files(nautilus
-        TagRecorder.cpp
-        SourceLocationResolver.cpp)
+add_source_files(nautilus SourceLocationResolver.cpp)
+if (NOT NAUTILUS_RECORD_ONLY)
+    add_source_files(nautilus TagRecorder.cpp)
+endif ()
