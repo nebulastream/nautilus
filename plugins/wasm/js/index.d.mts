@@ -101,8 +101,11 @@ export class Value<T extends Type = Type> {
 	gt(right: Ordered<T>): Value<'bool'>;
 	ge(right: Ordered<T>): Value<'bool'>;
 
-	/** Converts as static_cast of C++; a float that an integer cannot hold saturates. */
-	cast<U extends MemoryType>(this: Value<MemoryType>, type: U): Value<U>;
+	/**
+	 * Converts as static_cast of C++; a float that an integer cannot hold saturates. An `any` is not converted: it has to
+	 * be a value of the type, or the function throws a TypeError when it runs.
+	 */
+	cast<U extends Type>(type: U): Value<U>;
 	/** `this ? whenTrue : whenFalse` without a branch: both are computed. At least one of them has to be a value. */
 	select<U extends Type>(this: Value<'bool'>, whenTrue: Value<U>, whenFalse: Operand<U>): Value<U>;
 	select<U extends Type>(this: Value<'bool'>, whenTrue: Operand<U>, whenFalse: Value<U>): Value<U>;
@@ -143,6 +146,15 @@ export interface FunctionBuilder<R extends ResultType = ResultType> {
 	variable<T extends Type>(type: T, initial: Operand<T>): Variable<T>;
 	/** Memory of the function's frame, one slot also in a loop. */
 	alloca(bytes: number, align?: number): Value<'ptr'>;
+
+	/**
+	 * A JavaScript value whose properties and methods are used as in JavaScript: `person.age = 5`, `list.at(i).name`,
+	 * `map.set(key, value)`. What they give is of the same kind, and of the type that it is used as: an operand, an
+	 * argument, a condition, a result. as() states it elsewhere.
+	 */
+	object(value: unknown): any;
+	/** `value` as `type`, for what has no type yet; cast() for a value. */
+	as<T extends Type>(type: T, value: Operand<T> | Value): Value<T>;
 
 	if(condition: Operand<'bool'>, then: () => void, otherwise?: () => void): void;
 	while(condition: () => Operand<'bool'>, body: () => void): void;

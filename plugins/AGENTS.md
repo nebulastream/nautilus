@@ -176,6 +176,8 @@ It adds no operations; it makes the core run in WebAssembly, with the preset `wa
 - A value of JavaScript (`any`) is a handle in compiled code (`handles` in `index.mjs`). Whoever makes one has to be in a
   call of compiled code, which frees it, or pin it. A closure in `index.mjs` that lives as long as compiled code must not
   hold the callback that built it; the test with `--expose-gc` notices.
+- `f.object()` is a proxy whose reads and calls wait for their type (`Reference`). A new operation that can change what
+  JavaScript sees, or that may not run, has to call `settle()` first; the test "in the same order" compares with JavaScript.
 - No exception of JavaScript may unwind compiled code: `addCallback` catches it, and the call throws it again.
 - The tests of the C API and the `.nir` run programs of the core run there too: `ctest --preset wasm`.
 - What stays in the core are three places behind `__EMSCRIPTEN__`: the export macro (`nautilus/c/common.h`), the tags

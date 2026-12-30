@@ -247,13 +247,133 @@ test('values of JavaScript', () => {
 	const building = build => () => engine.compile(['any', 'ptr'], 'void', build);
 	assert.throws(building((f, x) => void x.add(1)), Error);
 	assert.throws(building((f, x) => void x.lt(1)), TypeError);
-	assert.throws(building((f, x) => void x.cast('i64')), TypeError);
 	assert.throws(building((f, x) => void x.load('i32')), TypeError);
 	assert.throws(building((f, x) => void x.offset(8)), TypeError);
-	assert.throws(building((f, x, p) => void p.cast('any')), TypeError);
+	const convert = engine.compile(['any'], 'any', (f, x) => x.cast('i32').add(1).cast('any'));
+	assert.equal(convert(1), 2);
+	assert.throws(() => convert('1'), TypeError);
 	assert.throws(building((f, x, p) => void p.load('any')), TypeError);
 	assert.throws(building((f, x, p) => void p.getProperty('a', 'any')), TypeError);
 	assert.throws(building((f, x, p) => void x.eq(p)), TypeError);
+});
+
+test('objects by their properties', () => {
+	const people = [{name: 'Ann', age: 40, home: {city: 'Berlin'}}, {name: 'Bob', age: 20, home: {city: 'Rome'}}];
+	const collect = engine.compile(['any', 'i32', 'any'], 'i32', (f, list, count, out) => {
+		const [people, names] = [f.object(list), f.object(out)];
+		const sum = f.variable('i32', 0);
+		f.for(0, count, i => {
+			const person = people.at(i);
+			sum.set(sum.add(person.age));
+			f.if(f.as('i32', person.age).lt(30), () => names.push(person.name, person.home.city.toUpperCase(), i));
+			person.age = sum;
+			person.seen = true;
+			person['first name'] = person.name;
+		});
+		return sum;
+	});
+	const names = [];
+	assert.equal(collect(people, 2, names), 60);
+	assert.deepEqual(names, ['Bob', 'ROME', 1]);
+	assert.deepEqual(people[1],
+		{name: 'Bob', age: 60, home: {city: 'Rome'}, seen: true, 'first name': 'Bob'});
+
+	const once = (build, ...args) => engine.compile(args.map(() => 'any'), 'any', build)(...args);
+	assert.equal(once((f, x) => f.object(x).length, 'text'), 4);
+	assert.equal(once((f, x) => f.object(x)(1, 'a'), (...args) => args.join()), '1,a');
+	assert.equal(once(f => f.object(Math).hypot(3, 4)), 5);
+	assert.equal(once((f, map) => f.object(map).get('a').b, new Map([['a', {b: 1}]])), 1);
+	assert.equal(once((f, x) => f.object(x).add(1), {k: 10, add(y) { return this.k + y; }}), 11);
+	assert.throws(() => once((f, x) => f.object(x).missing.other, {}), TypeError);
+	assert.throws(() => once((f, x) => f.object(x).missing(), {}), /not a function/);
+	assert.throws(() => engine.compile(['any'], 'i32', (f, x) => f.object(x).name)({name: 'a'}), /i32 needs an integer/);
+
+	// the variable that an object came from can change
+	assert.equal(once((f, a, b) => {
+		const current = f.variable('any', a);
+		const first = f.object(current);
+		current.set(b);
+		return first.name;
+	}, {name: 'a'}, {name: 'b'}), 'a');
+});
+
+test('objects do what they do in JavaScript, in the same order', () => {
+	// the same function for compiled code and for JavaScript, whose accesses are written down
+	const compare = (expectedReads, body, compiledBody = body) => {
+		const make = () => {
+			const log = [];
+			const state = {a: 1, b: 2, list: [5]};
+			const object = {
+				get a() { return log.push('get a'), state.a; },
+				set a(value) { log.push(`a = ${value}`), state.a = value; },
+				get b() { return log.push('get b'), state.b; },
+				next() { return log.push('next'), ++state.a; },
+				put(value) { return log.push(`put ${value}`), state.a = value; },
+			};
+			return {object, log};
+		};
+		const [expected, actual] = [make(), make()];
+		const result = body(expected.object);
+		const compiled = engine.compile(['any'], 'any', (f, x) => f.as('any', compiledBody(f.object(x), f)));
+		assert.equal(compiled(actual.object), result, body);
+		assert.deepEqual(actual.log, expected.log, body);
+		assert.equal(actual.log.filter(entry => entry.startsWith('get')).length, expectedReads, body);
+	};
+	compare(1, o => { const old = o.a; o.a = 9; return old; });
+	compare(1, o => { const old = o.a; o.next(); return old; });
+	compare(2, o => { const old = o.a; o.put(7); return old + o.a; },
+		(o, f) => { const old = o.a; o.put(7); return f.as('i32', old).add(o.a); });
+	compare(1, o => { o.put(o.next()); return o.b; });
+	compare(0, o => { o.next(); o.next(); return o.next(); });
+	compare(1, o => { const old = o.a; if (true) { o.a = 5; } return old; },
+		(o, f) => { const old = o.a; f.if(true, () => { o.a = 5; }); return old; });
+	compare(1, o => { const old = o.a; for (let i = 0; i < 2; ++i) { o.next(); } return old; },
+		(o, f) => { const old = o.a; f.for(f.const('i32', 0), 2, () => { o.next(); }); return old; });
+	compare(4, o => { while (o.a < 4) { o.next(); } return 0; },
+		(o, f) => { f.while(() => f.as('i32', o.a).lt(4), () => { o.next(); }); return 0; });
+	compare(1, o => { const twice = o.b; return twice + twice; },
+		(o, f) => { const twice = o.b; return f.as('i32', twice).add(twice); });
+
+	// a read, and a call, come before a write to the same memory
+	const buffer = engine.buffer(Int32Array.of(1));
+	const swap = engine.compile(['any', 'ptr'], 'i32', (f, x, p) => {
+		const old = f.object(x)[0];
+		p.store('i32', 2);
+		return old;
+	});
+	assert.equal(swap(buffer.array, buffer), 1);
+	const fill = engine.compile(['any', 'ptr'], 'i32', (f, x, p) => {
+		f.object(x).fill(3);
+		return p.load('i32');
+	});
+	assert.equal(fill(buffer.array, buffer), 3);
+	// the last call of a function is made as well
+	let calls = 0;
+	engine.compile(['any'], 'void', (f, x) => { f.object(x)(); })(() => ++calls);
+	engine.compile(['any', 'bool'], 'void', (f, x, c) => f.if(c, () => { f.object(x)(); f.return(); }))(() => ++calls, true);
+	assert.equal(calls, 2);
+});
+
+test('what an object cannot do while the function is built', () => {
+	const building = (build, message) =>
+		assert.throws(() => engine.compile(['any', 'i32'], 'any', (f, x, i) => build(f.object(x), f, i)), message);
+	building(o => o.a + 1, /f\.as\(type, value\)/);
+	building(o => `${o.a}`, /f\.as\(type, value\)/);
+	building((o, f, i) => o[i], TypeError);
+	building(o => [...o], /f\.for\(\)/);
+	building(o => 'a' in o, /`in`/);
+	building(o => delete o.a, /`delete`/);
+	building(o => Object.keys(o), /properties/);
+	building(o => ({...o}), /properties/);
+	building((o, f) => {
+		let inner;
+		f.if(true, () => { inner = o.a; });
+		return inner;
+	}, withCode('STALE_HANDLE'));
+	let escaped;
+	engine.compile(['any'], 'any', (f, x) => (escaped = f.object(x)).a);
+	assert.throws(() => escaped.a, withCode('STALE_HANDLE'));
+	assert.throws(() => escaped(), withCode('STALE_HANDLE'));
 });
 
 test('compiled code does not keep values of JavaScript alive', async () => {

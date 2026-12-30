@@ -60,6 +60,18 @@ const module = engine.compileModule(m => {
 module.functions.even(2);
 log.dispose();
 
+engine.compile(['any', 'i32'], 'f64', (f, list, count) => {
+	const people = f.object(list);
+	const sum = f.variable('f64', 0);
+	f.for(0, count, i => {
+		const person = people.at(i);
+		f.if(person.active, () => sum.set(sum.add(person.income)));
+		person.visits = f.as('i32', person.visits).add(1);
+		person.name = 'x';
+	});
+	return sum;
+});
+
 // @ts-expect-error the number of arguments
 sumTo();
 // @ts-expect-error a string is not a number

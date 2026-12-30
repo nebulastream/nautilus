@@ -382,7 +382,7 @@ export class Value {
 	}
 	cast(type) {
 		if (this.type === 'any' || type === 'any') {
-			throw new TypeError("a value of type 'any' cannot be converted: f.invoke() can do it in JavaScript");
+			return this.#builder.convert(this, checkType(type));
 		}
 		return this.#builder.build(checkType(type),
 			(out, f) => native._nautilus_build_cast(out, f, pushValue(this), TYPES[type].id));
@@ -415,6 +415,7 @@ export class Value {
 		}
 		const {address, element} = this.#element(type, index);
 		const stored = this.#builder.operand(element, value);
+		this.#builder.settle(); // an array of JavaScript can be on the same memory
 		this.#builder.step(f => native._nautilus_build_store(f, pushValue(address), pushValue(stored)));
 	}
 	/** The type and the address of what `type`, a type or a field, means at `index`. */
@@ -435,8 +436,8 @@ export class Value {
 	getProperty(key, type) {
 		this.#require('any');
 		return key instanceof Value
-			? this.#builder.invoke((object, name) => object[name], ['any', key.type], type, [this, key])
-			: this.#builder.invoke(object => object[key], ['any'], type, [this]);
+			? this.#builder.read((object, name) => object[name], ['any', key.type], type, [this, key])
+			: this.#builder.read(object => object[key], ['any'], type, [this]);
 	}
 	setProperty(key, type, value) {
 		this.#require('any');
@@ -503,19 +504,36 @@ export class Variable extends Value {
 /** What the builder of a function (FunctionBuilder in index.d.mts) calls, kept away from its users. */
 class Builder {
 	open = false;
+	reads = new Set(); // the references to properties that were not read yet, in order
+	call; // that to the result of a call that was not made yet
 
 	constructor(module, name, params, result, handle) {
 		Object.assign(this, {module, name, params, result, handle});
 	}
 
-	#require() {
+	requireOpen() {
 		if (!this.open) {
 			throw new NautilusError('STALE_HANDLE', `the function '${this.name}' is not being built`);
 		}
 	}
+	/** Makes the call that waits for the type of its result. Nothing may be added before it. */
+	settleCall() {
+		this.call?.resolve('any');
+	}
+	/** Reads the properties that were accessed so far, before something that can change them, or that may not run. */
+	settle() {
+		this.settleCall();
+		this.reads.forEach(reference => reference.resolve('any'));
+	}
+	/** At the end of a branch or a loop: its references cannot be used any more. */
+	leave() {
+		this.settleCall();
+		this.reads.forEach(reference => reference.expire());
+	}
 	/** Adds an operation with a result; `call` gets the address of the result and the function. */
 	build(type, call, Class = Value) {
-		this.#require();
+		this.requireOpen();
+		this.settleCall();
 		return frame(() => {
 			const out = push(VALUE_SIZE);
 			call(BigInt(out), this.handle);
@@ -527,11 +545,16 @@ class Builder {
 	}
 	/** Adds one without a result. */
 	step(call) {
-		this.#require();
+		this.requireOpen();
+		this.settleCall();
 		frame(() => check(call(this.handle)));
 	}
 	/** `value` if it is one of the function, which has to be of `type`, or the constant of that type. */
 	operand(type, value) {
+		const reference = references.get(value);
+		if (reference !== undefined) {
+			return reference.resolve(type);
+		}
 		if (value instanceof Value) {
 			if (value.type !== type) {
 				throw new TypeError(`expected a value of type ${type}, not ${value.type}: use cast('${type}')`);
@@ -564,7 +587,20 @@ class Builder {
 		const value = this.operand(checkType(type), initial);
 		return this.build(type, (out, f) => native._nautilus_build_variable(out, f, pushValue(value)), Variable);
 	}
+	/** `value` as another type; to and from `any` as the arguments and results of JavaScript functions. */
+	convert(value, type) {
+		if (value.type === type) {
+			return value;
+		}
+		return value.type === 'any' || type === 'any' ? this.read(x => x, [value.type], type, [value]) : value.cast(type);
+	}
+	/** invoke() for a function that may have effects. */
 	invoke(callee, params, result, args) {
+		const values = args.map((arg, i) => i < params.length ? this.operand(checkType(params[i]), arg) : arg);
+		this.settle();
+		return this.read(callee, params, result, values);
+	}
+	read(callee, params, result, args) {
 		if (typeof callee !== 'function') {
 			throw new TypeError('what is called has to be a function');
 		}
@@ -580,9 +616,115 @@ class Builder {
 	}
 }
 
+// -- Objects of JavaScript, by their properties -------------------------------------------------------------------------
+
+/**
+ * What a proxy of f.object() stands for: a property or the result of a call, which is read or made as the type that it
+ * is used as. That is one call of JavaScript, where a read as `any` and a conversion would be two. To the program it
+ * looks as if it happened at once: whatever could make a difference settles the open references first.
+ */
+class Reference {
+	#builder;
+	#emit;
+	#value;
+
+	/** `emit` adds the operation for a type; `value` is there if there is nothing left to add. */
+	constructor(builder, emit, value) {
+		this.#builder = builder;
+		this.#emit = emit;
+		this.#value = value;
+	}
+	resolve(type) {
+		if (this.#value === undefined) {
+			this.#forget();
+			this.#value = this.#emit(type);
+		}
+		return this.#builder.convert(this.#value, type);
+	}
+	expire() {
+		this.#forget();
+		this.#emit = () => {
+			throw new NautilusError('STALE_HANDLE', 'a property that was accessed in a branch or a loop is used outside of it');
+		};
+	}
+	#forget() {
+		this.#builder.reads.delete(this);
+		if (this.#builder.call === this) {
+			this.#builder.call = undefined;
+		}
+	}
+
+	get(key) {
+		this.#builder.requireOpen();
+		const object = this.resolve('any');
+		const property = new Reference(this.#builder, type => object.getProperty(key, type));
+		this.#builder.reads.add(property);
+		return proxyOf(property, this);
+	}
+	set(key, value) {
+		const object = this.resolve('any');
+		const part = this.#argument(value);
+		object.setProperty(key, part.type, part);
+	}
+	/** Calls it as a method of `owner`. */
+	call(owner, args) {
+		const builder = this.#builder;
+		const callee = this.resolve('any');
+		const self = owner?.resolve('any') ?? builder.operand('any', undefined);
+		const values = args.map(arg => this.#argument(arg));
+		builder.settle();
+		const result = new Reference(builder, type => builder.read((callee, self, ...rest) => {
+			if (typeof callee !== 'function') {
+				throw new TypeError('what is called is not a function');
+			}
+			return Reflect.apply(callee, self, rest);
+		}, ['any', 'any', ...values.map(value => value.type)], type, [callee, self, ...values]));
+		builder.call = result;
+		return proxyOf(result);
+	}
+	#argument(value) {
+		return value instanceof Value ? value : this.#builder.operand('any', value);
+	}
+}
+
+const references = new WeakMap(); // by proxy
+
+function proxyOf(reference, owner) {
+	const unsupported = what => () => {
+		throw new TypeError(`${what} does not work on an object of f.object(): do it in a function with f.invoke()`);
+	};
+	// the target is a function, so that the proxy can be called
+	const proxy = new Proxy(() => {}, {
+		get(target, key) {
+			if (key === Symbol.toPrimitive) {
+				throw new TypeError('a value of f.object() has no value yet: f.as(type, value) gives it a type, whose methods '
+					+ 'take the place of operators, and list.at(i) that of list[i]');
+			}
+			if (key === Symbol.iterator) {
+				throw new TypeError('a value of f.object() cannot be iterated while the function is built: use f.for()');
+			}
+			return typeof key === 'symbol' ? undefined : reference.get(key);
+		},
+		set(target, key, value) {
+			reference.set(key, value);
+			return true;
+		},
+		apply: (target, self, args) => reference.call(owner, args),
+		has: unsupported('`in`'),
+		deleteProperty: unsupported('`delete`'),
+		ownKeys: unsupported('listing the properties'),
+		defineProperty: unsupported('defining a property'),
+	});
+	references.set(proxy, reference);
+	return proxy;
+}
+
 /** Runs a callback that adds operations. */
 function run(body, ...args) {
 	const result = body(...args);
+	if (references.has(result)) {
+		return result;
+	}
 	if (typeof result?.then === 'function') {
 		result.then(undefined, () => {});
 		throw new TypeError('a function that builds code cannot be asynchronous');
@@ -611,27 +753,47 @@ class FunctionBuilder {
 		return this.#b.build('ptr', (out, f) => native._nautilus_build_alloca(out, f, bytes, align));
 	}
 
+	object(value) {
+		if (references.has(value)) {
+			return value;
+		}
+		const object = this.#b.operand('any', value);
+		return proxyOf(new Reference(this.#b, undefined, object instanceof Variable ? object.get() : object));
+	}
+	as(type, value) {
+		return value instanceof Value ? value.cast(type) : this.#b.operand(checkType(type), value);
+	}
+
 	if(condition, then, otherwise) {
-		this.#b.step(f => native._nautilus_begin_if(f, pushValue(this.#b.operand('bool', condition))));
+		const holds = this.#b.operand('bool', condition);
+		this.#b.settle();
+		this.#b.step(f => native._nautilus_begin_if(f, pushValue(holds)));
 		run(then);
+		this.#b.leave();
 		if (otherwise !== undefined) {
 			this.#b.step(f => native._nautilus_begin_else(f));
 			run(otherwise);
+			this.#b.leave();
 		}
 		this.#b.step(f => native._nautilus_end_if(f));
 	}
 	while(condition, body) {
+		this.#b.settle();
 		this.#b.step(f => native._nautilus_begin_loop(f));
 		const holds = this.#b.operand('bool', run(condition));
+		this.#b.settle();
 		this.#b.step(f => native._nautilus_loop_while(f, pushValue(holds)));
 		run(body);
+		this.#b.leave();
 		this.#b.step(f => native._nautilus_end_loop(f));
 	}
 	for(begin, end, body, step = 1) {
 		const [first, last, distance] = this.#b.pair(begin, end, step);
+		this.#b.settle();
 		const index = this.#b.build(first.type,
 			(out, f) => native._nautilus_begin_for(out, f, pushValue(first), pushValue(last), pushValue(distance)), Variable);
 		run(body, index);
+		this.#b.leave();
 		this.#b.step(f => native._nautilus_end_for(f));
 	}
 	break() {
@@ -656,6 +818,7 @@ class FunctionBuilder {
 			throw new TypeError(`'${name}' takes ${params.length} arguments, not ${args.length}`);
 		}
 		const values = args.map((arg, i) => this.#b.operand(params[i], arg));
+		this.#b.settle();
 		const value = this.#b.build(result,
 			(out, f) => native._nautilus_build_call(out, f, handle, pushValues(values), BigInt(values.length)));
 		return result === 'void' ? undefined : value;
@@ -684,6 +847,7 @@ class ModuleFunction {
 			if (result !== undefined) {
 				f.return(result);
 			}
+			builder.leave();
 			check(native._nautilus_function_finish(builder.handle));
 		} finally {
 			builder.open = false;

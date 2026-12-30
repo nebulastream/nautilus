@@ -119,34 +119,52 @@ iterated.
 
 ## Values of JavaScript
 
-Compiled code can have any value of JavaScript, as an `any`. It can keep it in a variable, compare it with `eq` and `ne`,
-and pass it on; everything else is done by JavaScript:
+Compiled code can have any value of JavaScript, as an `any`: in a variable, as an argument, and compared with `eq` and
+`ne`. `f.object(value)` gives it the syntax of JavaScript for properties and methods:
 
 ```js
-const oldest = engine.compile(['any', 'i32'], 'any', (f, people, count) => {
+const oldest = engine.compile(['any', 'i32'], 'any', (f, list, count) => {
+	const people = f.object(list);
 	const best = f.variable('any', undefined);
 	const age = f.variable('i32', -1);
 	f.for(0, count, i => {
-		const person = people.getProperty(i, 'any');
-		const years = person.getProperty('age', 'i32');
-		f.if(years.gt(age), () => {
+		const person = people.at(i);
+		f.if(age.lt(person.age), () => {
 			best.set(person);
-			age.set(years);
+			age.set(person.age);
+			person.name = person.name.toUpperCase();
 		});
 	});
 	return best;
 });
-oldest([{name: 'Ann', age: 40}, {name: 'Bob', age: 20}], 2); // {name: 'Ann', age: 40}
+oldest([{name: 'Ann', age: 40}, {name: 'Bob', age: 20}], 2); // {name: 'ANN', age: 40}
 ```
 
-- `object.getProperty(key, type)`, `object.setProperty(key, type, value)` and
-  `object.callMethod(name, params, result, ...args)` are calls of JavaScript like [`f.invoke`](#calls).
+What `person.age` or a method gives has the type that it is used as: here `i32`, since `age` is one. It has to be a value
+of that type, or the function throws a `TypeError` when it runs. Where nothing says the type, such as on the left of an
+operation, `f.as` does: `f.as('i32', person.age).add(1)`.
+
+Reads, writes and calls happen in the order in which they are written, as in JavaScript. Some syntax would run once, while
+the function is built:
+
+| Instead of | |
+|---|---|
+| `list[i]`, with an index of the function | `list.at(i)`; `list[0]` works |
+| `person.age + 1`, `person.age < 30` | `f.as('i32', person.age).add(1)`, `….lt(30)` |
+| `if (person.active)`, `person.active && …` | `f.if(person.active, …)`. This cannot be recognized, the others throw |
+| `for (const person of people)` | `f.for(0, count, i => …)` |
+| `key in object`, `delete object.key`, `{...object}` | `f.invoke(object => …, ['any'], …, object)` |
+
+- `value.getProperty(key, type)`, `value.setProperty(key, type, value)` and `value.callMethod(name, params, result, ...args)`
+  do the same on an `any` with the types stated, which TypeScript checks. `f.object` is an `any` of TypeScript.
+- `cast` takes a value out of an `any`, and puts one in: `x.cast('i32')`, `n.cast('any')`.
 - `eq` compares as `Object.is` does for objects and strings: two objects are equal if they are the same one, two strings if
   they have the same text.
 - A value that a call gets is kept until the outermost call of compiled code returns, also in a long loop. A constant is
   kept as long as its function.
 
-Each of these calls takes about 0.5 µs. For many rows, a buffer of records or a typed array per column is about 100 times
+Every property and every method is a call of JavaScript, and takes about 0.5 µs. One `f.invoke` that does several steps
+saves the others. For many rows, a buffer of records or a typed array per column is about 100 times
 faster.
 
 ## Calls
