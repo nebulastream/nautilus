@@ -60,6 +60,8 @@ struct RequiredSymbol {
 
 struct Emitted {
 	std::vector<uint8_t> object;
+	/// Declares every exported function. An enum is its integer type there; call the function as it is declared, since
+	/// compilers disagree on how a narrow enum is passed.
 	std::string header;
 	/// Sorted by name.
 	std::vector<RequiredSymbol> requiredSymbols;

@@ -129,6 +129,19 @@ void nameEveryAddress(engine::NautilusEngine& engine);
 /// as long as @p library exists.
 void* linkAheadOfTime(const engine::CompiledModule& compiled, std::shared_ptr<void>& library);
 
+/// The type that stands for @p T in the header of an emitted object, up to the pointee type of a pointer.
+template <typename T>
+struct CTypeOf {
+	using type = T;
+};
+template <typename T>
+    requires(std::is_enum_v<T>)
+struct CTypeOf<T> {
+	using type = std::underlying_type_t<T>;
+};
+template <typename T>
+using CType = typename CTypeOf<T>::type;
+
 /// The function on the reference evaluator.
 class EvaluatedProgram {
 public:
@@ -265,8 +278,13 @@ private:
 			auto traced = std::make_shared<engine::CompiledModule>(module.compile());
 			std::shared_ptr<void> library;
 			if (void* address = details::linkAheadOfTime(*traced, library)) {
-				auto* call = reinterpret_cast<R (*)(Args...)>(address);
-				return {name_, [library, call](Args... args) -> R { return call(args...); }, interpreter};
+				// as the header declares it, with an enum as its integer: GCC does not extend a narrow scoped enum
+				auto* call = reinterpret_cast<details::CType<R> (*)(details::CType<Args>...)>(address);
+				return {name_,
+				        [library, call](Args... args) -> R {
+					        return static_cast<R>(call(static_cast<details::CType<Args>>(args)...));
+				        },
+				        interpreter};
 			}
 			auto call =
 			    std::make_shared<engine::ModuleFunction<R(Args...)>>(traced->getFunction<R(Args...)>("execute"));
