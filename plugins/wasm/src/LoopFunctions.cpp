@@ -615,6 +615,7 @@ private:
 			// a block ahead of the header that counts
 			BlockWriter counter(loop, out_, origin);
 			std::vector<Ref> values;
+			values.reserve(task.parameters.size());
 			for (const auto& parameter : task.parameters) {
 				values.push_back(counter.parameter(parameter.type));
 			}
@@ -684,6 +685,7 @@ private:
 		const uint32_t exit = nir::condBrList(last.list).falseBlock();
 		BlockWriter question(loop, out_, origin);
 		std::vector<Ref> values;
+		values.reserve(task.parameters.size());
 		for (const auto& parameter : task.parameters) {
 			values.push_back(parameter.uid);
 		}
@@ -710,6 +712,7 @@ private:
 		std::vector<MBlock> blocks;
 		BlockWriter start(fn_, out_, origin, task.headerUid);
 		std::vector<Ref> state;
+		state.reserve(task.parameters.size());
 		for (const auto& parameter : task.parameters) {
 			state.push_back(start.parameter(parameter.type));
 		}
@@ -724,6 +727,7 @@ private:
 		blocks.push_back(start.take());
 
 		std::vector<Ref> arguments;
+		arguments.reserve(task.parameters.size());
 		for (const auto& parameter : task.parameters) {
 			arguments.push_back(call.parameter(parameter.type));
 		}
