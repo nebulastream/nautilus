@@ -68,3 +68,4 @@ See [engine.md](engine.md) and [options.md](options.md).
 | `nautilus::nautilus-builtin` | `nautilus/builtin/` | [builtin](builtin.md) |
 | `nautilus::nautilus-gpu` | `nautilus/gpu/` | [gpu](gpu.md) |
 | `nautilus::nautilus-cache` | `nautilus/cache/plugin.hpp` | [cache-plugin](cache-plugin.md) |
+| `nautilus::nautilus-wasm` | `nautilus/wasm/wasm.hpp` | [wasm](wasm.md) |

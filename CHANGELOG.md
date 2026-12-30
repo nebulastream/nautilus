@@ -60,6 +60,9 @@
 - A C API (`nautilus/c/`), and `libnautilus-c`.
 - Extension types and operations for plugins. `val<vec<T>>` and `val<__int128>` use them, and work on every backend.
 - The GPU plugin on NIR: parallel loops, launches, device memory and an emulator. CUDA is experimental.
+- The WebAssembly plugin (`ENABLE_WASM_PLUGIN`): a compiled module or its image as a WebAssembly module, and a
+  JavaScript library that calls it with typed arrays, strings and numbers ([guide](docs/wasm.md),
+  [example](plugins/wasm/example/README.md)).
 - The lint plugin (`ENABLE_LINT_PLUGIN`): clang-tidy checks for code that is traced wrongly or inefficiently (#625).
 - A Claude Code plugin for users of Nautilus (`tools/claude-plugin/`), and an MCP server that compiles, runs and explains
   kernels in the sandbox of the playground (`tools/playground/`).

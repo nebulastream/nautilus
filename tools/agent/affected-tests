@@ -47,6 +47,8 @@ PLUGINS = {
     "cache": ["nautilus-cache-tests", "nautilus-cache-gpu-tests"],
     "gpu": ["nautilus-gpu-execution-tests", "nautilus-gpu-source-tests", "nautilus-gpu-tracing-tests",
             "nautilus-gpu-codegen-tests", "nautilus-gpu-fuzz-replay"],
+    "wasm": ["nautilus-wasm-tests", "nautilus-wasm-plugin-tests", "nautilus-nir-wasm",
+             "nautilus-wasm-example"],
     "lint": ["nautilus-lint-tests"],
 }
 # targets that a default (`dev`) configure does not build
@@ -187,7 +189,7 @@ def target_dirs(root):
     dirs = {}
     for f in (x for x in out.split("\0") if x):
         with open(os.path.join(root, f), errors="replace") as fh:
-            for m in re.finditer(r"(?:add_executable|nautilus_add_test)\(\s*(nautilus-[A-Za-z0-9_-]+)", fh.read()):
+            for m in re.finditer(r"(?:add_executable|add_custom_target|nautilus_add_test)\(\s*(nautilus-[A-Za-z0-9_-]+)", fh.read()):
                 dirs.setdefault(m.group(1), os.path.dirname(f))
     return dirs
 
@@ -230,6 +232,8 @@ def self_test():
         (["plugins/std/src/string.cpp"], ["nautilus-std-tests"], [FORMAT_CHECK]),
         (["plugins/simd/include/nautilus/simd.hpp"], ["nautilus-simd-nir-tests", "nautilus-simd-tests"], [FORMAT_CHECK]),
         (["plugins/cache/src/Cache.cpp"], ["nautilus-cache-tests", "nautilus-cache-gpu-tests"], [FORMAT_CHECK]),
+        (["plugins/wasm/src/WasmLowering.cpp"], ["nautilus-nir-wasm", "nautilus-wasm-example", "nautilus-wasm-plugin-tests",
+                                                    "nautilus-wasm-tests"], [FORMAT_CHECK]),
         (["plugins/lint/src/LintModule.cpp"], ["nautilus-lint-tests"], [FORMAT_CHECK]),
         (["nautilus/test/nir-tests/compat/0.4.0/calls.nart"], [EXECUTION], []),
         (["nautilus/test/val-tests/ValueTest.cpp"], [VALUE], [FORMAT_CHECK]),
