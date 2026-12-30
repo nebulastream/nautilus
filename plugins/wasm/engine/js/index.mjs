@@ -984,7 +984,31 @@ class ArrayArguments {
 	}
 }
 
-function compiledFunction(callable, {name, params, result}, executable) {
+/** Calls through the C API, which works for every function: it passes on what C++ and JavaScript throw. */
+function callCallable(callable, params, result, args) {
+	const scalars = push(SCALAR_SIZE * args.length);
+	args.forEach((arg, i) => writeScalar(scalars + SCALAR_SIZE * i, params[i], arg));
+	const out = push(SCALAR_SIZE);
+	const status = native._nautilus_callable_call(callable, BigInt(scalars), BigInt(args.length), BigInt(out));
+	if (status === EXCEPTION && thrown !== undefined) {
+		const {error} = thrown;
+		thrown = undefined;
+		throw error;
+	}
+	check(status);
+	return readScalar(out, result);
+}
+
+/** The compiled function `name` as a WebAssembly function, or undefined if it may throw. */
+function entryPoint(executable, name) {
+	return frame(() => {
+		const out = push(8);
+		const status = native._nautilus_executable_function_pointer(executable, pushString(name), BigInt(out));
+		return status === 0 ? native.getWasmTableEntry(Number(native.HEAPU64[out / 8])) : undefined;
+	});
+}
+
+function compiledFunction(callable, entry, {name, params, result}, executable) {
 	const call = (...args) => {
 		if (executable.disposed) {
 			throw new NautilusError('STALE_HANDLE', `'${name}' was disposed of`);
@@ -995,23 +1019,14 @@ function compiledFunction(callable, {name, params, result}, executable) {
 		let arrays;
 		handles.enter();
 		try {
-			return frame(() => {
-				const scalars = push(SCALAR_SIZE * args.length);
-				args.forEach((arg, i) => {
-					const isArray = params[i] === 'ptr' && ArrayBuffer.isView(arg);
-					const value = isArray ? (arrays ??= new ArrayArguments()).address(arg) : arg;
-					writeScalar(scalars + SCALAR_SIZE * i, params[i], value);
-				});
-				const out = push(SCALAR_SIZE);
-				const status = native._nautilus_callable_call(callable, BigInt(scalars), BigInt(args.length), BigInt(out));
-				if (status === EXCEPTION && thrown !== undefined) {
-					const {error} = thrown;
-					thrown = undefined;
-					throw error;
+			args.forEach((arg, i) => {
+				if (params[i] === 'ptr' && ArrayBuffer.isView(arg)) {
+					args[i] = (arrays ??= new ArrayArguments()).address(arg);
 				}
-				check(status);
-				return readScalar(out, result);
 			});
+			return frame(() => entry === undefined
+				? callCallable(callable, params, result, args)
+				: fromNative(result, entry(...args.map((arg, i) => toNative(params[i], arg)))));
 		} finally {
 			arrays?.finish();
 			handles.leave();
@@ -1166,7 +1181,7 @@ export class Engine {
 			const functions = Object.fromEntries(module.exported.map(signature => {
 				const callable = frame(() =>
 					checkHandle(native._nautilus_executable_find(handle, pushString(signature.name))));
-				return [signature.name, compiledFunction(callable, signature, executable)];
+				return [signature.name, compiledFunction(callable, entryPoint(handle, signature.name), signature, executable)];
 			}));
 			const compiled = disposable({functions, get ir() { return module.print(); }}, () => {
 				executable.disposed = true;
