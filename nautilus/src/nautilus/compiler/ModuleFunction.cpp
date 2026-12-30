@@ -107,8 +107,8 @@ ModuleFunctionBase::makeImplementation(const std::shared_ptr<FunctionTable>& tab
 		for (const auto& variant : code->variants) {
 			bool guarded = true;
 			for (const auto& constraint : variant.constraints) {
-				guarded = guarded && constraint.parameter < 32 &&
-				          (operations.readable >> constraint.parameter & 1u) != 0;
+				guarded =
+				    guarded && constraint.parameter < 32 && (operations.readable >> constraint.parameter & 1u) != 0;
 			}
 			if (guarded) {
 				implementation->variants.push_back({&variant, calleeOf(variant.executable, operations)});
