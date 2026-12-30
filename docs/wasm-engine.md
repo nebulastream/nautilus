@@ -5,7 +5,7 @@ as a library for C and C++. It runs the interpreter of the `tbc` backend: the ot
 native code, which a WebAssembly program cannot do.
 
 ```js
-import {Engine} from 'nautilus-wasm';
+import {Engine} from 'nautilus-engine';
 
 const engine = await Engine.create();
 const sumAbove = engine.compile(['ptr', 'i32', 'i32'], 'i64', (f, values, count, limit) => {
@@ -31,8 +31,8 @@ It needs an activated [Emscripten SDK](https://emscripten.org/docs/getting_start
 ```bash
 source <emsdk>/emsdk_env.sh
 cmake --preset wasm
-cmake --build --preset wasm --target nautilus-wasm
-npm install ./build/wasm/plugins/wasm/package    # in the project that uses it
+cmake --build --preset wasm --target nautilus-engine
+npm install ./build/wasm/plugins/wasm/engine/package    # in the project that uses it
 ```
 
 The package is not on npm. It has no dependencies, works without a bundler, and includes types for TypeScript.
@@ -98,7 +98,7 @@ accesses: one out of bounds can overwrite the memory of the engine.
 A `struct` describes records, with the layout of a struct in C. They are objects on both sides:
 
 ```js
-import {struct} from 'nautilus-wasm';
+import {struct} from 'nautilus-engine';
 
 const Row = struct({key: 'i32', price: 'f64'});
 const rows = engine.buffer(Row, [{key: 1, price: 2.5}, {key: 2, price: 4}]);
@@ -210,10 +210,10 @@ functions.even(10); // true
 
 ## The C API from JavaScript
 
-`nautilus-wasm/raw` exports the whole C API, for what the JavaScript API does not have, such as images. It has the
+`nautilus-engine/raw` exports the whole C API, for what the JavaScript API does not have, such as images. It has the
 conventions of WebAssembly: pointers and 64-bit integers are BigInts (`_malloc` and `_free` use numbers), a struct
 argument is the address of the struct, and a struct result is written to an address that is the first argument.
-`plugins/wasm/js/index.mjs` shows how to call it.
+`plugins/wasm/engine/js/index.mjs` shows how to call it.
 
 ## From C and C++
 

@@ -1,4 +1,4 @@
-// The JavaScript API of Nautilus (docs/wasm-plugin.md).
+// The JavaScript API of Nautilus (docs/wasm-engine.md).
 
 export type IntegerType = 'i8' | 'i16' | 'i32' | 'i64' | 'u8' | 'u16' | 'u32' | 'u64';
 export type FloatType = 'f32' | 'f64';

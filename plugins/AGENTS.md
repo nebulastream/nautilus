@@ -15,7 +15,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 | `rust` | not a library but a cargo workspace: the Rust API on `libnautilus-c` (`docs/rust-api.md`; `ENABLE_RUST_PLUGIN`, off by default) |
 | `cache` | finds the code of a module again, in memory and on disk (`docs/cache-plugin.md`; `ENABLE_CACHE_PLUGIN`, off by default, on in the presets) |
 | `lint` | clang-tidy checks of the C++ code of users, no runtime library (`plugins/lint/README.md`; `ENABLE_LINT_PLUGIN`, off by default, needs `libclang-<version>-dev`) |
-| `wasm` | the build for WebAssembly, with a JavaScript API on the C API (`docs/wasm-plugin.md`; `ENABLE_WASM_PLUGIN`, on with Emscripten and only there) |
+| `wasm` | the build for WebAssembly, with a JavaScript API on the C API (`docs/wasm-engine.md`; `ENABLE_WASM_PLUGIN`, on with Emscripten and only there) |
 
 - Plugins register intrinsics and backend lowerings at static-initialization
   time (see `builtin/src/BuiltinPluginInit.cpp`). A lowering must behave
@@ -166,13 +166,13 @@ It adds no operations; it makes the core run in WebAssembly, with the preset `wa
 
 | Path | Content |
 |---|---|
-| `plugins/wasm/cmake/NautilusWasm.cmake` | what has to be set before the libraries are defined: no native backends, WebAssembly exceptions, the replacement of dyncall |
-| `plugins/wasm/src/Dyncall.cpp` | the functions of dyncall that Nautilus uses, through JavaScript. A new use of dyncall in `tbc` needs its function there |
-| `plugins/wasm/js/` | the JavaScript API, by hand on the exported C API, and its types. Everything that is specific to the ABI is in the helpers at the top of `index.mjs` |
-| `plugins/wasm/CMakeLists.txt` | the package `nautilus-wasm`, and the options that every program with Nautilus links with |
-| `plugins/wasm/test/` | the tests of the JavaScript API, of its types (`tsc -p plugins/wasm/test`), and that tracing C++ fails with an explanation |
+| `plugins/wasm/engine/cmake/NautilusEngine.cmake` | what has to be set before the libraries are defined: no native backends, WebAssembly exceptions, the replacement of dyncall |
+| `plugins/wasm/engine/src/Dyncall.cpp` | the functions of dyncall that Nautilus uses, through JavaScript. A new use of dyncall in `tbc` needs its function there |
+| `plugins/wasm/engine/js/` | the JavaScript API, by hand on the exported C API, and its types. Everything that is specific to the ABI is in the helpers at the top of `index.mjs` |
+| `plugins/wasm/engine/CMakeLists.txt` | the package `nautilus-engine`, and the options that every program with Nautilus links with |
+| `plugins/wasm/engine/test/` | the tests of the JavaScript API, of its types (`tsc -p plugins/wasm/engine/test`), and that tracing C++ fails with an explanation |
 
-- A change of the API needs `index.mjs`, `index.d.mts`, a case in both tests and `docs/wasm-plugin.md`.
+- A change of the API needs `index.mjs`, `index.d.mts`, a case in both tests and `docs/wasm-engine.md`.
 - A value of JavaScript (`any`) is a handle in compiled code (`handles` in `index.mjs`). Whoever makes one has to be in a
   call of compiled code, which frees it, or pin it. A closure in `index.mjs` that lives as long as compiled code must not
   hold the callback that built it; the test with `--expose-gc` notices.

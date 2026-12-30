@@ -1,9 +1,9 @@
-// The JavaScript API of Nautilus (docs/wasm-plugin.md), on the C API that nautilus-wasm.mjs exports.
+// The JavaScript API of Nautilus (docs/wasm-engine.md), on the C API that nautilus-engine.mjs exports.
 //
 // How the C API looks from here: pointers and 64-bit integers are BigInts, a struct argument is the address of the
 // struct, and a struct result is written to an address that is the first argument. All such structs are on the stack of
 // the WebAssembly program, in a frame() that lasts for one call.
-import createNative from './nautilus-wasm.mjs';
+import createNative from './nautilus-engine.mjs';
 
 // NautilusType: its number, its size, and its letter in the signatures of Emscripten
 const TYPES = {

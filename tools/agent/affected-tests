@@ -60,7 +60,7 @@ ALL = sorted({EXECUTION, PROGRAM, TRACING_UNIT, VALUE, COMMON, NIR, EXTENSION, C
 FORMAT_CHECK = "./format.sh"
 DOC_CHECK = "python3 tools/doc-check/doc-check.py"
 RUST_TEST = "ctest --test-dir build/<ENABLE_RUST_PLUGIN=ON> -R nautilus-rust-tests --output-on-failure  # docs/rust-api.md"
-WASM_TEST = "cmake --preset wasm && cmake --build --preset wasm && ctest --preset wasm  # docs/wasm-plugin.md"
+WASM_TEST = "cmake --preset wasm && cmake --build --preset wasm && ctest --preset wasm  # docs/wasm-engine.md"
 RUST_BINDINGS = "plugins/rust/bindgen/generate.sh --check"
 PLAYGROUND_TEST = "npm --prefix tools/playground/server test"
 DOC_EXAMPLES = "cmake --build build/dev --target nautilus-doc-examples"
@@ -232,7 +232,7 @@ def self_test():
         (["nautilus/test/data/nir-conformance/a.nir"], [NIR], []),
         (["plugins/rust/nautilus-jit/src/val.rs"], [], [RUST_TEST]),
         (["plugins/simd/include/nautilus/c/simd.h"], ["nautilus-simd-nir-tests", "nautilus-simd-tests"], [FORMAT_CHECK, RUST_BINDINGS, RUST_TEST]),
-        (["plugins/wasm/src/Dyncall.cpp"], [], [FORMAT_CHECK, WASM_TEST]),
+        (["plugins/wasm/engine/src/Dyncall.cpp"], [], [FORMAT_CHECK, WASM_TEST]),
         (["AGENTS.md"], [], [DOC_CHECK]),
         (["docs/getting-started.md"], [], [DOC_EXAMPLES]),
         (["docs/plans/nautilus-0.4/00-overview.md"], [], []),

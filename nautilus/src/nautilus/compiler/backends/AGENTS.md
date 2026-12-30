@@ -32,7 +32,7 @@ parts follow each other their includes are between `clang-format off` and `on`, 
   through capture thunks (`CapturedExceptionTransport`); MLIR code unwinds
   natively.
 - **WebAssembly** has only the interpreter of `tbc`, with a dyncall of its own (`plugins/wasm`): a new use of dyncall
-  needs its function in `plugins/wasm/src/Dyncall.cpp`.
+  needs its function in `plugins/wasm/engine/src/Dyncall.cpp`.
 - **Every backend change** needs `nautilus-execution-tests` on that backend and
   the fuzzer replay; for `asmjit`, also diff the assembly dumps before and
   after (`perf-investigation` skill). Patches to `third_party/asmjit` must keep

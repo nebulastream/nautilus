@@ -1,10 +1,10 @@
-// The JavaScript API: NAUTILUS_WASM_PACKAGE=<directory of the package> node --expose-gc --test api.test.mjs
+// The JavaScript API: NAUTILUS_ENGINE_PACKAGE=<directory of the package> node --expose-gc --test api.test.mjs
 import assert from 'node:assert/strict';
 import {after, before, test} from 'node:test';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-const load = file => import(pathToFileURL(path.join(process.env.NAUTILUS_WASM_PACKAGE, file)));
+const load = file => import(pathToFileURL(path.join(process.env.NAUTILUS_ENGINE_PACKAGE, file)));
 const {Engine, NautilusError, struct, types} = await load('index.mjs');
 
 let engine;
@@ -529,7 +529,7 @@ test('compiling again and again does not use up the memory', async () => {
 });
 
 test('the raw module exports the C API and nothing else', async () => {
-	const {default: createNautilus} = await load('nautilus-wasm.mjs');
+	const {default: createNautilus} = await load('nautilus-engine.mjs');
 	const names = Object.keys(await createNautilus()).filter(name => name.startsWith('_'));
 	assert.ok(names.includes('_nautilus_module_create'));
 	assert.deepEqual(names.filter(name => !/^_(nautilus_|malloc$|free$)/.test(name)), []);

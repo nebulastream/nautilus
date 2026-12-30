@@ -1,5 +1,5 @@
 // Not run: tsc checks that index.d.mts takes what the API takes, and rejects what it rejects.
-//     tsc -p plugins/wasm/test
+//     tsc -p plugins/wasm/engine/test
 import {Engine, struct, type NumberBuffer, type RecordBuffer, type Value} from '../js/index.mjs';
 
 const engine: Engine = await Engine.create({'engine.backend': 'tbc', 'dump.all': false});

@@ -61,7 +61,7 @@ namespace {
 // WebAssembly keeps the return addresses outside of the memory of the program, so an operation has no tag.
 size_t TagRecorder::backtraceStack(TagAddress* /*stack*/) const {
 	throw TagCreationException("C++ functions cannot be traced in WebAssembly, which gives a program no access to its "
-	                           "call stack. Build the function with the C API (docs/wasm-plugin.md).");
+	                           "call stack. Build the function with the C API (docs/wasm-engine.md).");
 }
 #else
 size_t TagRecorder::backtraceStack(TagAddress* stack) const {

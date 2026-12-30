@@ -29,7 +29,7 @@ Rules that matter most when writing traced code: use `val<T>` for run-time value
 
 - [Engine](docs/engine.md): backends, tiers, modules, saving and loading, runtime bindings
 - [Cache plugin](docs/cache-plugin.md): reuse between compiles and processes
-- [WebAssembly plugin](docs/wasm-plugin.md): the JavaScript API, for the browser and Node
+- [WebAssembly plugin](docs/wasm-engine.md): the JavaScript API, for the browser and Node
 - [C API](docs/c-api.md)
 - [Rust API](docs/rust-api.md)
 - [Graphs of the IR](docs/graphs.md): `dump.graph`
