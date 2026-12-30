@@ -292,16 +292,9 @@ void checkPair(testing::Stage& stage) {
 	}
 }
 
-template <typename L>
-void checkWithAll(testing::Stage& stage) {
-	checkPair<L, int8_t>(stage);
-	checkPair<L, uint16_t>(stage);
-	checkPair<L, int32_t>(stage);
-	checkPair<L, uint32_t>(stage);
-	checkPair<L, int64_t>(stage);
-	checkPair<L, uint64_t>(stage);
-	checkPair<L, float>(stage);
-	checkPair<L, double>(stage);
+template <typename L, typename... Rs>
+void checkWith(testing::Stage& stage) {
+	(checkPair<L, Rs>(stage), ...);
 }
 
 // ---- unary operators
@@ -499,15 +492,10 @@ void checkElementPair(testing::Stage& stage) {
 	}
 }
 
-template <typename E>
+// Every element type with one integer and one floating-point operand, and each of these with several element types.
+template <typename E, typename... Rs>
 void checkElement(testing::Stage& stage) {
-	checkElementPair<E, int8_t>(stage);
-	checkElementPair<E, uint16_t>(stage);
-	checkElementPair<E, int32_t>(stage);
-	checkElementPair<E, uint32_t>(stage);
-	checkElementPair<E, int64_t>(stage);
-	checkElementPair<E, float>(stage);
-	checkElementPair<E, double>(stage);
+	(checkElementPair<E, Rs>(stage), ...);
 
 	auto constants =
 	    stage.registerFunction(&elementConstantBody<static_val<int>, val<E*>, val<int64_t*>, val<double*>>);
@@ -636,25 +624,25 @@ TEST_CASE("The complement of a small type is an int") {
 
 TEST_CASE("Mixed types: an element of a narrow integer array as the left operand") {
 	testing::forEachStage([](testing::Stage& stage) {
-		checkElement<char>(stage);
-		checkElement<int8_t>(stage);
-		checkElement<uint8_t>(stage);
-		checkElement<uint16_t>(stage);
+		checkElement<char, int32_t, float>(stage);
+		checkElement<int8_t, uint16_t, float>(stage);
+		checkElement<uint8_t, uint32_t, double>(stage);
+		checkElement<uint16_t, int8_t, float>(stage);
 	});
 }
 
 TEST_CASE("Mixed types: an element of an int, uint or int64 array as the left operand") {
 	testing::forEachStage([](testing::Stage& stage) {
-		checkElement<int32_t>(stage);
-		checkElement<uint32_t>(stage);
-		checkElement<int64_t>(stage);
+		checkElement<int32_t, int64_t, double>(stage);
+		checkElement<uint32_t, int32_t, float>(stage);
+		checkElement<int64_t, uint32_t, double>(stage);
 	});
 }
 
 TEST_CASE("Mixed types: an element of a floating-point array as the left operand") {
 	testing::forEachStage([](testing::Stage& stage) {
-		checkElement<float>(stage);
-		checkElement<double>(stage);
+		checkElement<float, int64_t, double>(stage);
+		checkElement<double, int8_t, float>(stage);
 	});
 }
 
@@ -675,31 +663,34 @@ TEST_CASE("Mixed types: an element of an array as either operand") {
 	});
 }
 
+// An operator converts both operands to their common type and works on that. So there are several pairs for each common
+// type, with the conversion on either side, and not all 64: the types of the results are checked for every pair above,
+// and CastTest has the conversions between every two types.
 TEST_CASE("Mixed types: a narrow left operand") {
 	testing::forEachStage([](testing::Stage& stage) {
-		checkWithAll<int8_t>(stage);
-		checkWithAll<uint16_t>(stage);
+		checkWith<int8_t, int8_t, uint16_t, uint32_t, uint64_t, double>(stage);
+		checkWith<uint16_t, uint16_t, int32_t, float>(stage);
 	});
 }
 
 TEST_CASE("Mixed types: a 32-bit left operand") {
 	testing::forEachStage([](testing::Stage& stage) {
-		checkWithAll<int32_t>(stage);
-		checkWithAll<uint32_t>(stage);
+		checkWith<int32_t, int8_t, int64_t, double>(stage);
+		checkWith<uint32_t, int32_t, int64_t, float>(stage);
 	});
 }
 
 TEST_CASE("Mixed types: a 64-bit left operand") {
 	testing::forEachStage([](testing::Stage& stage) {
-		checkWithAll<int64_t>(stage);
-		checkWithAll<uint64_t>(stage);
+		checkWith<int64_t, uint16_t, uint64_t, float>(stage);
+		checkWith<uint64_t, uint32_t, int64_t, double>(stage);
 	});
 }
 
 TEST_CASE("Mixed types: a floating-point left operand") {
 	testing::forEachStage([](testing::Stage& stage) {
-		checkWithAll<float>(stage);
-		checkWithAll<double>(stage);
+		checkWith<float, int32_t, uint64_t, double>(stage);
+		checkWith<double, int8_t, int64_t, float>(stage);
 	});
 }
 
