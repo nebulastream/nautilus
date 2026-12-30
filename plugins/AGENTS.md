@@ -193,7 +193,7 @@ engine. `plugins/wasm/src/WasmLowering.hpp` describes the lowering, `WasmWriter.
 | Path | Content |
 |---|---|
 | `plugins/wasm/engine/cmake/NautilusEngine.cmake` | what has to be set before the libraries are defined: none of the backends of the core, WebAssembly exceptions |
-| `plugins/wasm/engine/src/WasmBackend.cpp` | the backend `wasm`: lowers with `WasmLowering.cpp` (`HostProcess`: addresses are constants), instantiates the binary on the memory and stack of the program, and puts its functions into the function table. Their indices are the function pointers; they are reserved before the lowering and given back with the executable |
+| `plugins/wasm/engine/src/WasmBackend.cpp` | the backend `wasm`: lowers with `WasmLowering.cpp` (`HostProcess`: addresses are constants), instantiates the binary on the memory and stack of the program (a 64-bit memory, or a 32-bit one if the program is linked with `-sMEMORY64=2`, as the package is), and puts its functions into the function table. Their indices are the function pointers; they are reserved before the lowering and given back with the executable |
 | `plugins/wasm/engine/js/` | the JavaScript API, by hand on the exported C API, and its types. Everything that is specific to the ABI is in the helpers at the top of `index.mjs` |
 | `plugins/wasm/engine/CMakeLists.txt` | the package `nautilus-engine`, and the options that every program with Nautilus links with |
 | `plugins/wasm/engine/test/` | the tests of the JavaScript API, of its types (`tsc -p plugins/wasm/engine/test`), and that tracing C++ fails with an explanation |

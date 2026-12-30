@@ -225,8 +225,10 @@ API as on other platforms.
 
 ## What is different from other platforms
 
-- **64-bit memory.** Nautilus needs a WebAssembly engine with 64-bit memories (Memory64), which Node 24 has and Node 22
-  has not.
+- **At most 4 GB of memory.** The package has a 32-bit memory, because engines access it faster than a 64-bit one:
+  they check the address of each access to a 64-bit memory. Pointers still have 64 bits, and the package runs on Node 22.
+  A C or C++ program chooses when it is linked: `-sMEMORY64=2` gives it a 32-bit memory too. Without the option it has a
+  64-bit one, and needs an engine with Memory64, such as Node 24.
 - **A JavaScript host.** Only JavaScript can add code to a running WebAssembly program, so a browser or Node can run
   Nautilus, but not a standalone runtime. A call through the JavaScript API, in either direction, takes about 0.15 to
   0.5 µs, most of it for the conversion of the arguments: give a function many rows rather than one.

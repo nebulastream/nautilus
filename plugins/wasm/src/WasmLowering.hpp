@@ -54,8 +54,9 @@ struct HostProcess {
 ///  - **Stack slots** (`alloca`) are in linear memory, below `__stack_pointer`, which grows down as in the C ABI of
 ///    WebAssembly. A function that moved it puts it back when it returns and when an exception leaves or enters it.
 ///
-/// With `process`, the binary is one for that process: `options` must import the memory and have 64-bit addresses, the
-/// function table has 64-bit indices, the data objects are those in `module`, and every function is an export, under
+/// With `process`, the binary is one for that process, whose pointers have 64 bits: `options` must import the memory, a
+/// `ptr` in a signature and `__stack_pointer` are `i64`, and `Options::memory64` says which addresses the memory and
+/// which indices the function table has. The data objects are those in `module`, and every function is an export, under
 /// its index. `module` must outlive the instance.
 Module lower(const nir::Module& module, const Options& options, const HostProcess* process = nullptr);
 

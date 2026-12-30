@@ -30,6 +30,10 @@ set_target_properties(nautilus-engine PROPERTIES
         LINKER_LANGUAGE CXX
         RUNTIME_OUTPUT_DIRECTORY ${NAUTILUS_ENGINE_PACKAGE})
 target_link_options(nautilus-engine PRIVATE
+        # 64-bit pointers in a 32-bit memory: engines check every access to a 64-bit memory in the code, and one to a
+        # 32-bit memory with the pages behind it. (Emscripten says that it may drop the mode. Without the option the
+        # memory is a 64-bit one, and everything works too, slower.)
+        -sMEMORY64=2 -Wno-deprecated
         --no-entry -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createNautilus
         # to pass strings and structs, and to give JavaScript functions to nautilus_build_call_native()
         -sEXPORTED_FUNCTIONS=_malloc,_free,${NAUTILUS_ENGINE_EXPORTS}

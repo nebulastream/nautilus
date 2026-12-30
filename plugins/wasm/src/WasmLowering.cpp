@@ -197,8 +197,9 @@ constexpr KnownIntrinsic KNOWN_INTRINSICS[] = {
 class Lowering {
 public:
 	Lowering(const nir::Module& module, const Options& options, const HostProcess* process)
-	    : m_(module), options_(options), process_(process), address_(options.memory64 ? ValType::I64 : ValType::I32) {
-		if (process_ != nullptr && !(options.memory64 && options.importMemory)) {
+	    : m_(module), options_(options), process_(process), address_(options.memory64 ? ValType::I64 : ValType::I32),
+	      pointer_(process != nullptr ? ValType::I64 : address_) {
+		if (process_ != nullptr && !options.importMemory) {
 			broken("a module for this process has its memory");
 		}
 	}
@@ -225,10 +226,12 @@ private:
 	const nir::Module& m_;
 	const Options& options_;
 	const HostProcess* const process_;
-	/// The type of an address of the memory: of the stack pointer, of the globals that hold addresses, and of a `ptr`
-	/// in a signature. Inside a function a `ptr` is an `i64` in both modes, so that arithmetic on addresses is the
-	/// 64-bit arithmetic of NIR; a 32-bit memory takes the lower half where it is accessed.
+	/// The type of an address of the memory where it is accessed. Inside a function a `ptr` is an `i64` in both modes,
+	/// so that arithmetic on addresses is the 64-bit arithmetic of NIR; a 32-bit memory takes the lower half.
 	const ValType address_;
+	/// The type of a `ptr` in a signature, of the stack pointer, and of the globals that hold addresses. It is
+	/// `address_`, except in a process with 64-bit pointers in a 32-bit memory.
+	const ValType pointer_;
 
 	// ---- the module ------------------------------------------------------------------------------------------
 
@@ -284,10 +287,17 @@ private:
 
 	/// The type of a value in a signature.
 	ValType abiType(TypeId type) const {
-		return type == TypeId::Ptr ? address_ : valueType(type);
+		return type == TypeId::Ptr ? pointer_ : valueType(type);
 	}
 	bool narrowAddress() const {
 		return address_ == ValType::I32;
+	}
+	bool narrowPointer() const {
+		return pointer_ == ValType::I32;
+	}
+	/// Whether the function table has 64-bit indices: that of a process with a 64-bit memory.
+	bool wideTable() const {
+		return process_ != nullptr && options_.memory64;
 	}
 
 	FunctionType functionType(const nir::SignatureRecord& signature) const {
@@ -560,10 +570,10 @@ private:
 		}
 		if (options_.importMemory) {
 			if (usesStack_) {
-				stackPointer_ = importGlobal("__stack_pointer", Import::Role::Linkage, address_, true);
+				stackPointer_ = importGlobal("__stack_pointer", Import::Role::Linkage, pointer_, true);
 			}
 			if (usesData_) {
-				memoryBase_ = importGlobal("__memory_base", Import::Role::Linkage, address_, false);
+				memoryBase_ = importGlobal("__memory_base", Import::Role::Linkage, pointer_, false);
 			}
 			if (!elements_.empty()) {
 				// an index of the table, which has 32-bit indices in both modes
@@ -574,11 +584,11 @@ private:
 		// mutable, so that the host of a self-contained module can set it once the memory exists.
 		for (const uint32_t b : bindings) {
 			const auto& binding = m_.bindings.at(b);
-			bindingGlobal_[b] = importGlobal(std::string(m_.name(binding.nameId)), Import::Role::Binding, address_,
+			bindingGlobal_[b] = importGlobal(std::string(m_.name(binding.nameId)), Import::Role::Binding, pointer_,
 			                                 true, binding.size, binding.align);
 		}
 		for (const uint32_t p : pointers) {
-			pointerGlobal_[p] = importGlobal(pointerName(p, "traced address"), Import::Role::Address, address_, true);
+			pointerGlobal_[p] = importGlobal(pointerName(p, "traced address"), Import::Role::Address, pointer_, true);
 		}
 		for (const auto& data : m_.data) {
 			dataAlign_ = std::max(dataAlign_, data.align);
@@ -691,18 +701,20 @@ private:
 		op(op::I64_CONST);
 		code_.s64(static_cast<int64_t>(bits));
 	}
+	/// An address or an offset as an operand of arithmetic on what is a pointer in a signature.
 	void addressConst(uint64_t address) {
-		if (narrowAddress()) {
+		if (narrowPointer()) {
 			i32Const(static_cast<uint32_t>(address));
 		} else {
 			i64Const(address);
 		}
 	}
-	/// An address of the memory, which is on the stack, as the value of a `ptr` or as the lower 32 bits of one.
+	/// A pointer of a signature or a global, which is on the stack, as the value of a `ptr` or as the lower 32 bits
+	/// of one.
 	void addressToPointer(bool low) {
-		if (narrowAddress() && !low) {
+		if (narrowPointer() && !low) {
 			op(op::I64_EXTEND_I32_U);
-		} else if (!narrowAddress() && low) {
+		} else if (!narrowPointer() && low) {
 			op(op::I32_WRAP_I64);
 		}
 	}
@@ -889,6 +901,11 @@ private:
 				f(ref);
 			}
 		};
+		auto pointer = [&](nir::Ref ref) {
+			if (!narrowPointer()) {
+				f(ref);
+			}
+		};
 		switch (static_cast<N>(inst.op)) {
 		case N::Br:
 		case N::CondBr:
@@ -920,7 +937,7 @@ private:
 			return;
 		case N::Ret:
 			if (inst.a != NONE) {
-				typeOfRef(inst.a) == TypeId::Ptr ? address(inst.a) : f(inst.a);
+				typeOfRef(inst.a) == TypeId::Ptr ? pointer(inst.a) : f(inst.a);
 			}
 			return;
 		case N::Call:
@@ -933,13 +950,17 @@ private:
 			if (known != nullptr && !low) {
 				f(arguments[0]); // the result
 			}
-			if (process_ != nullptr && static_cast<N>(inst.op) == N::CallIndirect) {
-				f(inst.a); // an index of the table, which are 64-bit there
+			if (wideTable() && static_cast<N>(inst.op) == N::CallIndirect) {
+				f(inst.a); // an index of the table
 			}
 			for (uint32_t i = 0; i < arguments.size(); ++i) {
-				// the length of a copy is an address-sized integer
-				typeOfRef(arguments[i]) == TypeId::Ptr || (known != nullptr && i == 2) ? address(arguments[i])
-				                                                                       : f(arguments[i]);
+				if (known != nullptr && (typeOfRef(arguments[i]) == TypeId::Ptr || i == 2)) {
+					address(arguments[i]); // of a copy; its length is an address-sized integer
+				} else if (typeOfRef(arguments[i]) == TypeId::Ptr) {
+					pointer(arguments[i]);
+				} else {
+					f(arguments[i]);
+				}
 			}
 			return; // (else a function address is an index of the table that has 32 bits)
 		}
@@ -980,7 +1001,7 @@ private:
 		// a parameter of the function has the type of the signature
 		for (uint32_t p = 0; p < blocks_[0].argCount; ++p) {
 			auto& low = low_[blocks_[0].first + p];
-			low = low && narrowAddress() && static_cast<TypeId>(insts_[blocks_[0].first + p].type) == TypeId::Ptr;
+			low = low && narrowPointer() && static_cast<TypeId>(insts_[blocks_[0].first + p].type) == TypeId::Ptr;
 		}
 
 		std::vector<uint32_t> widened;
@@ -1083,7 +1104,7 @@ private:
 		// a parameter is its local, except a `ptr` that arrives as a 32-bit address and is needed as 64 bits
 		for (uint32_t p = 0; p < blocks_[0].argCount; ++p) {
 			const uint32_t id = blocks_[0].first + p;
-			if (static_cast<TypeId>(insts_[id].type) != TypeId::Ptr || !narrowAddress() || low_[id]) {
+			if (static_cast<TypeId>(insts_[id].type) != TypeId::Ptr || !narrowPointer() || low_[id]) {
 				local_[blocks_[0].first + p] = p;
 			}
 		}
@@ -1690,7 +1711,7 @@ private:
 	/// an address.
 	void emitAbiValue(nir::Ref ref, nir::TypeWord word) {
 		if (nir::typeOf(word) == TypeId::Ptr) {
-			emitAddress(ref);
+			emitValue(ref, narrowPointer());
 			return;
 		}
 		emitValue(ref);
@@ -1778,11 +1799,11 @@ private:
 		code_.u32(typeIndex(type));
 		code_.u32(0);
 	}
-	/// The address that the slot of an import holds.
-	void loadSlot(const HostProcess::ImportSlot& slot) {
-		i64Const(addressOf(slot.cell));
-		op(op::I64_LOAD);
-		code_.u32(3);
+	/// The address that the slot of an import holds, as a pointer or as an index of the function table.
+	void loadSlot(const HostProcess::ImportSlot& slot, bool asIndex) {
+		pointerConst(addressOf(slot.cell), narrowAddress());
+		op(asIndex && !wideTable() ? op::I32_LOAD : op::I64_LOAD);
+		code_.u32(2);
 		code_.u32(0);
 	}
 
@@ -1803,7 +1824,7 @@ private:
 				slot.thunk = nullptr;
 			}
 			if (slot.thunk != nullptr) {
-				loadSlot(slot);
+				loadSlot(slot, false);
 				type = thunkType(std::move(type));
 			}
 		}
@@ -1812,17 +1833,13 @@ private:
 		}
 		if (indirect) {
 			// a function address is an index of the table
-			if (process_ != nullptr) {
-				emitValue(inst.a);
-			} else {
-				emitLow(inst.a);
-			}
+			emitValue(inst.a, !wideTable());
 			callTable(type);
 		} else if (slot.cell != nullptr) {
 			if (slot.thunk != nullptr) {
-				i64Const(addressOf(slot.thunk));
+				pointerConst(addressOf(slot.thunk), !wideTable());
 			} else {
-				loadSlot(slot);
+				loadSlot(slot, true);
 			}
 			callTable(type);
 		} else {
@@ -1931,7 +1948,7 @@ private:
 			localGet(fpLocal_);
 			if (allocaOffset_[inst.a] != 0) {
 				addressConst(allocaOffset_[inst.a]);
-				intOp(address_, op::ADD);
+				intOp(pointer_, op::ADD);
 			}
 			addressToPointer(low);
 			return;
@@ -1977,7 +1994,7 @@ private:
 				globalGet(memoryBase_);
 				if (offset != 0) {
 					addressConst(offset);
-					intOp(address_, op::ADD);
+					intOp(pointer_, op::ADD);
 				}
 				addressToPointer(low);
 			} else {
@@ -2367,7 +2384,7 @@ private:
 			}
 		}
 		if (hasAllocas_ || hasPads_) {
-			sp0Local_ = newLocal(address_);
+			sp0Local_ = newLocal(pointer_);
 			globalGet(stackPointer_);
 			localSet(sp0Local_);
 		}
@@ -2388,12 +2405,12 @@ private:
 				unsupported("stack slots of more than 2 GiB in one function");
 			}
 			// the frame is below the stack pointer of the caller, at the alignment of its most aligned slot
-			fpLocal_ = newLocal(address_);
+			fpLocal_ = newLocal(pointer_);
 			localGet(sp0Local_);
 			addressConst(alignUp(size, align));
-			intOp(address_, op::SUB);
+			intOp(pointer_, op::SUB);
 			addressConst(~(align - 1));
-			intOp(address_, op::AND);
+			intOp(pointer_, op::AND);
 			localTee(fpLocal_);
 			globalSet(stackPointer_);
 		}
@@ -2557,7 +2574,7 @@ private:
 				imports.name("__indirect_function_table");
 				imports.u8(static_cast<uint8_t>(ExternKind::Table));
 				imports.u8(static_cast<uint8_t>(ValType::FuncRef));
-				limits(imports, 0, process_ != nullptr);
+				limits(imports, 0, wideTable());
 				linkage("__indirect_function_table", Import::Kind::Table);
 				++importCount;
 			}

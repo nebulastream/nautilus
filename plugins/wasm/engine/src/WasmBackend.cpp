@@ -31,6 +31,12 @@ EM_JS(double, nautilus_wasm_reserve_function, (), {
 	return Number(getEmptyTableSlot());
 })
 
+// Whether the memory and the function table take 64-bit addresses. A program that is linked with -sMEMORY64=2 has 64-bit
+// pointers in a 32-bit memory.
+EM_JS(int, nautilus_wasm_has_memory64, (), {
+	return typeof wasmTable.length === "bigint" ? 1 : 0;
+})
+
 EM_JS(void, nautilus_wasm_release_function, (double index), {
 	functionsInTableMap?.delete(getWasmTableEntry(index));
 	setWasmTableEntry(index, null);
@@ -184,7 +190,7 @@ public:
 		auto entries = std::make_unique<TableEntries>(module->functions.size());
 		const auto process = processFor(*module, context.host, *entries);
 		nautilus::wasm::Options options;
-		options.memory64 = true;
+		options.memory64 = nautilus_wasm_has_memory64() != 0;
 		options.importMemory = true;
 		options.interfaceSection = false;
 		nautilus::wasm::Module binary;
