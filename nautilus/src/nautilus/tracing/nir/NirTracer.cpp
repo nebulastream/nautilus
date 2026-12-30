@@ -1,4 +1,5 @@
 #include "nautilus/tracing/nir/NirTracerParts.hpp"
+#include <cstdlib>
 
 namespace nautilus::tracing::nirtrace {
 
@@ -59,7 +60,10 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	copyTags_.clear();
 	checkOperands_ = options.getOptionOrDefault("tracing.checkOperands", true);
 	checkDivergence_ = options.getOptionOrDefault("tracing.checkDivergence", true);
-	exploreSeed_ = static_cast<uint64_t>(options.getOptionOrDefault("tracing.exploreSeed", 0));
+	// `NAUTILUS_EXPLORE_SEED` is the seed of a function whose options set none (the tests set it per process)
+	const char* seedVariable = std::getenv("NAUTILUS_EXPLORE_SEED");
+	const int environmentSeed = seedVariable != nullptr && *seedVariable != '\0' ? std::atoi(seedVariable) : 0;
+	exploreSeed_ = static_cast<uint64_t>(options.getOptionOrDefault("tracing.exploreSeed", environmentSeed));
 	shortCircuit_ = options.getOptionOrDefault("tracing.shortCircuit", false);
 	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);
 	loops_.clear();
@@ -878,8 +882,10 @@ bool NirTracer::traceBool(TypedValueRef value, double probability) {
 		trace.meta[first].operands = operandsOf(JMP, value);
 		lastBranchTag_ = tag.getTag();
 		state->explorer.recorded(trace.conds, condIndex);
-		trace.setCurrentBlock(trueBlock);
-		return true;
+		const bool startsTrue = state->explorer.firstDirection();
+		trace.conds[condIndex].swapped = !startsTrue;
+		trace.setCurrentBlock(startsTrue ? trueBlock : falseBlock);
+		return startsTrue;
 	}
 	// a merge with a recorded branch, whose directions the pass may still flip, or a branch of the followed path
 	if (recording && !continueAfterMerge()) {
@@ -894,8 +900,10 @@ bool NirTracer::traceBool(TypedValueRef value, double probability) {
 		return false;
 	}
 	const auto& branch = trace.currentRecord();
-	trace.setCurrentBlock(*direction ? branch.b : trace.conds[branch.c].falseBlock);
-	return *direction;
+	// the explorer's direction is the side recorded first or the other one
+	const bool taken = *direction != trace.conds[branch.c].swapped;
+	trace.setCurrentBlock(taken ? branch.b : trace.conds[branch.c].falseBlock);
+	return taken;
 }
 
 // ---- `&&` and `||`

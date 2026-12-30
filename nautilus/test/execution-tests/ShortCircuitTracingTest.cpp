@@ -145,9 +145,14 @@ struct Traced {
 };
 
 template <typename F>
-Traced trace(F function, bool shortCircuit = true) {
-	auto engine = testing::makeEngine(
-	    pinnedBackend(), [&](Options& options) { options.setOption("tracing.shortCircuit", shortCircuit); });
+Traced trace(F function, bool shortCircuit = true, bool fixedOrder = false) {
+	auto engine = testing::makeEngine(pinnedBackend(), [&](Options& options) {
+		options.setOption("tracing.shortCircuit", shortCircuit);
+		if (fixedOrder) {
+			// the passes that are counted are those of the fixed order; another order takes more
+			options.setOption("tracing.exploreSeed", 0);
+		}
+	});
 	auto compiled = engine.registerFunction(function);
 	Traced traced {};
 	for (int64_t x = -2; x < 30; x += 3) {
@@ -169,9 +174,13 @@ TEST_CASE("&& and || cost no pass of the tracer") {
 	if (pinnedBackend().empty()) {
 		SKIP("No compilation backend available");
 	}
-	const auto plain = trace(plainChain);
-	const auto cheap = trace(cheapChain);
-	const auto guarded = trace(guardedChain);
+	const auto plain = trace(plainChain, true, true);
+	const auto cheap = trace(cheapChain, true, true);
+	const auto guarded = trace(guardedChain, true, true);
+	// another order of the passes computes the same
+	CHECK(trace(plainChain).results == plain.results);
+	CHECK(trace(cheapChain).results == cheap.results);
+	CHECK(trace(guardedChain).results == guarded.results);
 	// a pass per side of the `if`s, whatever their conditions are
 	CHECK(plain.passes == 2);
 	CHECK(cheap.passes == 2);

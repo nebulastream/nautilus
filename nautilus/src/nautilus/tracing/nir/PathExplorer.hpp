@@ -162,6 +162,10 @@ public:
 		take(info, direction);
 		return true;
 	}
+	/// The direction a new branch takes first: true, or with a seed either one at random.
+	bool firstDirection() {
+		return seed_ == 0 || (nextRandom() & 1) != 0;
+	}
 	/// A pass that goes on reached the open branch @p cond. True if it follows the recorded true side instead of
 	/// flipping the branch (only with a seed, at random); the branch then stays open for a later pass.
 	bool followOpen(std::vector<CondInfo>& conds, uint32_t cond) {

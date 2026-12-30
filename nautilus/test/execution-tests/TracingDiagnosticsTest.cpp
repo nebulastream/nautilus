@@ -411,7 +411,12 @@ void checkRejectedOrRight(Body body) {
 	static Body traced = body;
 	const auto run = [](bool check, bool c) {
 		auto engine = testing::makeEngine(
-		    nirBackend(), [&](engine::Options& options) { options.setOption("tracing.checkOperands", check); });
+		    nirBackend(), [&](engine::Options& options) {
+			    options.setOption("tracing.checkOperands", check);
+			    // The fixed order reaches every operation of these bodies after the merge and compares it. Another
+			    // order can record code after the merge in one path only, which no pass then compares (the loop).
+			    options.setOption("tracing.exploreSeed", 0);
+		    });
 		auto f = engine.registerFunction(
 		    +[](val<bool> c, val<int32_t> x, val<int32_t> y) -> val<int32_t> { return traced(c, x, y); });
 		return f(c, 10, 20);

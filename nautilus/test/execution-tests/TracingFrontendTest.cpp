@@ -231,12 +231,16 @@ struct ContinueRun {
 };
 
 template <typename F>
-ContinueRun runContinuing(bool continueAfterMerge, F fn, bool checkOperands = true) {
+ContinueRun runContinuing(bool continueAfterMerge, F fn, bool checkOperands = true, bool fixedOrder = false) {
 	auto engine = testing::makeEngine(pinnedBackend(), [&](Options& options) {
 		options.setOption("tracing.continueAfterMerge", continueAfterMerge);
 		options.setOption("tracing.checkOperands", checkOperands);
 		// the checks of a merge go together: without them, host state that differs between the arms is compiled
 		options.setOption("tracing.checkDivergence", checkOperands);
+		if (fixedOrder) {
+			// the passes that are counted are those of the fixed order; another order takes more
+			options.setOption("tracing.exploreSeed", 0);
+		}
 	});
 	auto function = engine.registerFunction(fn);
 	ContinueRun run {};
@@ -267,9 +271,11 @@ TEST_CASE("Passes that go on after a merge explore several branches (tracing.con
 	    GENERATE(Case {"chain", rerunChain, 2}, Case {"nested", nestedBranches, 5}, Case {"loops", branchesInLoops, 2},
 	             Case {"returns", earlyReturns, 11}, Case {"regions", branchesAroundRegions, 0});
 	DYNAMIC_SECTION(name) {
-		const auto each = runContinuing(false, function);
-		const auto several = runContinuing(true, function);
+		const auto each = runContinuing(false, function, true, true);
+		const auto several = runContinuing(true, function, true, true);
 		CHECK(several.results == each.results);
+		// another order of the passes computes the same
+		CHECK(runContinuing(true, function).results == each.results);
 		// everything is recorded once, however many passes it takes
 		CHECK(several.operations == each.operations);
 		if (passes != 0) {
@@ -285,12 +291,14 @@ TEST_CASE("The passes over a chain of branches do not grow with its length") {
 	}
 	const int before = chainLength;
 	chainLength = 50;
-	const auto shorter = runContinuing(true, rerunChain);
+	const auto shorter = runContinuing(true, rerunChain, true, true);
 	chainLength = 400;
-	const auto longer = runContinuing(true, rerunChain);
-	const auto longerNested = runContinuing(true, nestedBranches);
+	const auto longer = runContinuing(true, rerunChain, true, true);
+	const auto longerNested = runContinuing(true, nestedBranches, true, true);
+	CHECK(runContinuing(true, rerunChain).results == longer.results);
+	CHECK(runContinuing(true, nestedBranches).results == longerNested.results);
 	chainLength = before;
-	const auto shorterNested = runContinuing(true, nestedBranches);
+	const auto shorterNested = runContinuing(true, nestedBranches, true, true);
 	CHECK(shorter.iterations == 2);
 	CHECK(longer.iterations == 2);
 	// a side with open branches inside is preferred, so the depth of the nesting counts and not the length

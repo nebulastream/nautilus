@@ -181,7 +181,10 @@ val<int32_t*> pointerPlusZero(val<int32_t*> p) {
 /// The statistics of tracing @p function.
 tracing::TracingStatistics statisticsOf(std::function<void()> function) {
 	common::Arena arena;
-	return traceFunction(std::move(function), arena).statistics;
+	engine::Options options;
+	// the passes that are counted are those of the fixed order; another order takes more
+	options.setOption("tracing.exploreSeed", 0);
+	return traceFunction(std::move(function), arena, options).statistics;
 }
 
 } // namespace
