@@ -1,6 +1,6 @@
+#include "CallAdapters.hpp"
+#include "EngineInternal.hpp"
 #include "nautilus/ModuleImage.hpp"
-#include "nautilus/api/c/CallAdapters.hpp"
-#include "nautilus/api/c/EngineInternal.hpp"
 #include "nautilus/c/image.h"
 #include "nautilus/nir/ImageLoader.hpp"
 #include "nautilus/persist/ImageLoading.hpp"

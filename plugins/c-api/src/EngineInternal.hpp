@@ -2,10 +2,10 @@
 
 // The engine and the executable of the C API (docs/c-api.md). Not installed.
 
+#include "CApiInternal.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/Executable.hpp"
 #include "nautilus/Module.hpp"
-#include "nautilus/api/c/CApiInternal.hpp"
 #include <algorithm>
 #include <functional>
 #include <memory>

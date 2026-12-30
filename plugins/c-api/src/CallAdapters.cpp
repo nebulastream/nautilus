@@ -1,4 +1,4 @@
-#include "nautilus/api/c/CallAdapters.hpp"
+#include "CallAdapters.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/nir/Builder.hpp"
 #include <algorithm>

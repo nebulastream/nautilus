@@ -55,7 +55,7 @@
 - Declared effects of callees (`invoke<no_throw, pure, …>`), and `engine.checkDeclarations` to test them.
 - Constant data objects (`constData`).
 - Tracing diagnostics with stable codes (`engine.diagnostics`), and `CompiledModule::explain()`.
-- A C API (`nautilus/c/`), and `libnautilus-c`.
+- A C API (`nautilus/c/`) in the library `nautilus-c-api`, and `libnautilus-c`.
 - Extension types and operations for plugins. `val<vec<T>>` and `val<__int128>` use them, and work on every backend.
 - The GPU plugin on NIR: parallel loops, launches, device memory and an emulator. CUDA is experimental.
 - The WebAssembly plugin (`ENABLE_WASM_PLUGIN`): a compiled module or its image as a WebAssembly module, and a

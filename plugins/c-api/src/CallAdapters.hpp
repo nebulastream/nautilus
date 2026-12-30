@@ -1,6 +1,6 @@
 #pragma once
 
-#include "nautilus/api/c/CApiInternal.hpp"
+#include "CApiInternal.hpp"
 
 namespace nautilus::capi {
 

@@ -1,6 +1,9 @@
 #include <iostream>
 #include <nautilus/Engine.hpp>
 #include <nautilus/exceptions/ArithmeticException.hpp>
+#ifdef WITH_C_API
+#include <nautilus/c/engine.h>
+#endif
 #ifdef WITH_CACHE
 #include <nautilus/cache/plugin.hpp>
 #endif
@@ -26,6 +29,12 @@ int main() {
 	} catch (const ArithmeticException&) {
 		thrown = true; // an exception type of the library, caught in the application
 	}
+#ifdef WITH_C_API
+	if (nautilus_c_api_version() != NAUTILUS_C_API_VERSION) {
+		return 1;
+	}
+	nautilus_engine_dispose(nautilus_engine_create(nullptr));
+#endif
 	std::cout << function(42, 6) << " " << thrown << "\n";
 	return function(42, 6) == 7 && thrown ? 0 : 1;
 }

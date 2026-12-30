@@ -4,8 +4,8 @@ set_source_files_properties(CApiPrograms.c CIrPrograms.c SharedLibraryTest.c PRO
         LANGUAGE C
         COMPILE_OPTIONS "${NAUTILUS_C_API_STRICT_C_OPTIONS}")
 
-nautilus_add_test(nautilus-c-api-tests SOURCES CApiPrograms.c CIrPrograms.c BuilderCApiTest.cpp EngineCApiTest.cpp
-        ImageCApiTest.cpp IrCApiTest.cpp NativeCApiTest.cpp)
+nautilus_add_test(nautilus-c-api-tests LIBRARIES nautilus-c-api SOURCES CApiPrograms.c CIrPrograms.c BuilderCApiTest.cpp
+        EngineCApiTest.cpp ImageCApiTest.cpp IrCApiTest.cpp NativeCApiTest.cpp)
 
 if (ENABLE_MLIR_BACKEND)
     # a type of a plugin with its lowering
@@ -16,7 +16,6 @@ endif ()
 
 if (ENABLE_C_API_SHARED_LIBRARY)
     add_executable(nautilus-c-api-shared-library-test SharedLibraryTest.c CApiPrograms.c CIrPrograms.c)
-    target_include_directories(nautilus-c-api-shared-library-test PRIVATE ${PROJECT_SOURCE_DIR}/nautilus/include)
     target_link_libraries(nautilus-c-api-shared-library-test PRIVATE nautilus-c)
     add_test(NAME nautilus-c-api-shared-library-test COMMAND nautilus-c-api-shared-library-test)
 
@@ -31,7 +30,7 @@ if (ENABLE_C_API_SHARED_LIBRARY)
         find_program(NAUTILUS_CARGO cargo REQUIRED)
         add_test(NAME nautilus-c-api-rust-bindings
                 COMMAND ${CMAKE_COMMAND} -E env
-                NAUTILUS_INCLUDE_DIR=${PROJECT_SOURCE_DIR}/nautilus/include
+                NAUTILUS_INCLUDE_DIR=${PROJECT_SOURCE_DIR}/plugins/c-api/include
                 NAUTILUS_C_LIBRARY_DIR=$<TARGET_FILE_DIR:nautilus-c>
                 ${NAUTILUS_CARGO} run --locked
                 --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml
