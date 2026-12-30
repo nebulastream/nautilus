@@ -482,15 +482,11 @@ public:
 	template <typename R, typename... FunctionArguments>
 	void registerFunction(const std::string& name, std::function<R(val<FunctionArguments>...)> func,
 	                      [[maybe_unused]] std::source_location location = std::source_location::current()) {
-		requireFunctionName(name);
-		interpretedFunctions_[name] = details::interpretedFunction(func);
-		declareExport<R, FunctionArguments...>(name);
+		const auto signature = &details::exportSignature<R, FunctionArguments...>;
+		addInterpreted(name, details::interpretedFunction(func), signature);
 #ifdef ENABLE_TRACING
 		if (compiled_) {
-			auto wrapper = details::createFunctionWrapper(std::move(func));
-			functions_.emplace_back(name, std::move(wrapper), std::unordered_map<std::string, std::string> {}, nullptr,
-			                        SourceLocation::from(location));
-			functions_.back().setSignature(&details::exportSignature<R, FunctionArguments...>);
+			addTraced(name, details::createFunctionWrapper(std::move(func)), signature, location);
 		}
 #endif
 	}
@@ -504,16 +500,12 @@ public:
 	template <typename R, is_val... FunctionArguments>
 	void registerFunction(const std::string& name, R (*fnptr)(val<FunctionArguments>...),
 	                      [[maybe_unused]] std::source_location location = std::source_location::current()) {
-		std::function<R(val<FunctionArguments>...)> func = fnptr;
-		requireFunctionName(name);
-		interpretedFunctions_[name] = details::interpretedFunction(func);
-		declareExport<R, FunctionArguments...>(name);
+		const auto signature = &details::exportSignature<R, FunctionArguments...>;
+		addInterpreted(name, details::interpretedFunction(std::function<R(val<FunctionArguments>...)>(fnptr)),
+		               signature);
 #ifdef ENABLE_TRACING
 		if (compiled_) {
-			auto wrapper = details::createFunctionWrapper(fnptr);
-			functions_.emplace_back(name, std::move(wrapper), std::unordered_map<std::string, std::string> {}, nullptr,
-			                        SourceLocation::from(location));
-			functions_.back().setSignature(&details::exportSignature<R, FunctionArguments...>);
+			addTraced(name, details::createFunctionWrapper(fnptr), signature, location);
 		}
 #endif
 	}
@@ -523,57 +515,16 @@ public:
 	 * When compilation is disabled, returns a module that interprets functions directly.
 	 * @return CompiledModule with all functions accessible by name
 	 */
-	CompiledModule compile() {
-		// from the first compile on, the namer and the resolver of the engine are fixed (07 §3)
-		if (const auto& symbols = moduleOptions_.symbolEnvironment(); symbols) {
-			symbols->freeze();
-		}
-		// A named module, or one with imports, takes part in the module registry of its engine (13 §4.4): the session
-		// reserves the name now, the compilation pipeline links the imports, and the commit registers the exports.
-		const bool linked = registry_ && (!name_.empty() || !imports_.empty());
-#ifdef ENABLE_TRACING
-		if (compiled_) {
-			// Compile into a freshly created module state. Each compile() carries
-			// its own IR to its own (optional, tiered) background promotion, so
-			// concurrent compiles on a shared engine share no compiler-level
-			// state. A tiered compiler swaps in the tier-1 executable and bumps
-			// the version on this state when promotion completes.
-			auto state = std::make_shared<details::ModuleState>();
-			state->interpretedFunctions = std::move(interpretedFunctions_);
-			if (linked) {
-				details::LinkSession session(registry_, name_, std::move(exports_), std::move(imports_));
-				jit_.compileModule(functions_, moduleOptions_, state);
-				session.commit(state);
-			} else {
-				jit_.compileModule(functions_, moduleOptions_, state);
-			}
-			return CompiledModule(std::move(state));
-		}
-#endif
-		CompiledModule module(std::move(interpretedFunctions_));
-		if (linked) {
-			// interpreted: the functions are the code importers call
-			details::LinkSession session(registry_, name_, std::move(exports_), std::move(imports_));
-			session.commit(module.getState());
-		}
-		return module;
-	}
+	CompiledModule compile();
 
 private:
-	/// A function is found by its name, and a backend names the code after it: the `mlir` backend ran into nothing
-	/// that it could call for a function without one.
-	static void requireFunctionName(const std::string& name) {
-		if (name.empty()) {
-			throw std::invalid_argument("a function of a module needs a name");
-		}
-	}
-
-	template <typename R, typename... FunctionArguments>
-	void declareExport(const std::string& name) {
-		if (!name_.empty()) {
-			exports_.push_back(details::makeExportDeclaration<R, FunctionArguments...>(name));
-		}
-	}
+	// The parts of registerFunction that do not depend on the signature, which are compiled once, in the library.
+	using SignatureWords = std::vector<uint32_t> (*)();
+	void addInterpreted(const std::string& name, std::any function, SignatureWords signature);
+#ifdef ENABLE_TRACING
+	void addTraced(const std::string& name, std::function<void()> wrapper, SignatureWords signature,
+	               std::source_location location);
+#endif
 
 	std::unordered_map<std::string, std::any> interpretedFunctions_;
 	ModuleOptions moduleOptions_;
@@ -598,14 +549,6 @@ inline NautilusModule NautilusEngine::createModule(ModuleOptions overrides) cons
 
 inline NautilusModule NautilusEngine::createModule(std::string name) const {
 	return createModule(std::move(name), ModuleOptions {});
-}
-
-inline NautilusModule NautilusEngine::createModule(std::string name, ModuleOptions overrides) const {
-	auto moduleOptions = options.deriveModuleOptions();
-	moduleOptions.applyOverrides(overrides);
-	// the engine's symbols belong to every module it creates, whatever the overrides carried
-	moduleOptions.setSymbolEnvironment(symbols_);
-	return NautilusModule(*jit_, isCompiled(), std::move(moduleOptions), std::move(name), registry_);
 }
 
 namespace details {

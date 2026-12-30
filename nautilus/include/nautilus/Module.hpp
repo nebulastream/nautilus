@@ -36,28 +36,6 @@
 
 namespace nautilus::engine {
 
-/**
- * @brief A stable, lightweight function handle returned by CompiledModule::getFunction().
- *
- * ModuleFunction is callable via operator() and caches its underlying implementation
- * (compiled or interpreted). When the owning CompiledModule's executable is swapped
- * via setExecutable(), all outstanding ModuleFunction handles automatically pick up
- * the new implementation on their next call — no re-fetching required.
- *
- * Thread-safety: operator() is safe to call concurrently with setExecutable(), and a
- * single handle may be shared by many threads. The hot path (cached version matches)
- * is lock-free: two atomic loads. Re-resolution takes a shared lock, setExecutable
- * takes an exclusive lock.
- *
- * Lifetime: a handle keeps every executable it has resolved against alive until the
- * handle (and, for a copy, that copy) is destroyed, not just while a call is running.
- * Swapping in a new executable therefore does not free the old one's JIT'd code
- * while any handle that has called into it still exists. Retention is bounded by
- * the number of distinct executables the handle has seen: swapping the same
- * executables back and forth adds nothing.
- *
- * @tparam Signature Raw function signature, e.g. int32_t(int32_t, int32_t)
- */
 namespace details {
 /// The NIR type word of the C++ type @p T at a native boundary (13 §4.5.1); defined below.
 template <typename T>
@@ -92,242 +70,254 @@ std::function<interpreted_return_t<R>(Args...)> interpretedFunction(std::functio
 }
 } // namespace details
 
+namespace details {
+
+/// One way into the code of a function, with the types of its signature erased. ModuleFunction<Signature> puts them
+/// back. (A `void (*)()` stands for a function pointer of another type.)
+struct Callee {
+	/// Keeps the code alive for as long as the implementation that calls it is reachable.
+	std::shared_ptr<compiler::Executable> executable;
+	/// The raw entry point, where calling it directly is allowed, else null.
+	void* pointer = nullptr;
+	/// Else what `invoke` calls: an Executable::Invocable, or the std::function of an interpreted function. Destroyed
+	/// before the executable it calls into.
+	std::shared_ptr<void> target;
+	/// R (*)(void* target, Args...)
+	void (*invoke)() = nullptr;
+};
+
+/// One resolved implementation of a function, immutable once published.
+struct Implementation {
+	/// R (*)(const Implementation&, Args...): what a call of the handle runs
+	void (*call)() = nullptr;
+	Callee generic;
+	/// Specialized variants: the first whose guard accepts the arguments runs, else `generic`.
+	struct Variant {
+		const FunctionCode::Variant* guard;
+		Callee callee;
+	};
+	std::vector<Variant> variants;
+	/// What a function that is promoted on its own counts and asks. `code` has the guards of `variants`.
+	std::shared_ptr<FunctionTable> table;
+	FunctionState* function = nullptr;
+	std::shared_ptr<const FunctionCode> code;
+	/// The arguments that a counted call records.
+	uint32_t profiled = 0;
+};
+
+/// What the resolution of a handle needs to know of its signature.
+struct SignatureOperations {
+	/// `profiledArguments` of the parameters.
+	uint32_t readable;
+	/// The values of `Implementation::call`, each of which has one thing to do less than the one before.
+	void (*callVariants)();
+	void (*callCounted)();
+	void (*callTarget)();
+	void (*callPointer)();
+	/// Fill in `target` and `invoke` for a function of `callee.executable`, or for an interpreted one, which throws
+	/// std::bad_any_cast if it has another signature.
+	void (*bindCompiled)(Callee& callee, const std::string& name);
+	void (*bindInterpreted)(Callee& callee, const std::any& function);
+};
+
+/// The implementations that a handle has resolved.
+///
+/// Every resolved implementation is immutable once published, and superseded
+/// implementations are retired rather than destroyed: they stay alive, together
+/// with the executable they capture, until the cache itself is destroyed. A
+/// thread that shares this handle and is still running inside an older
+/// implementation when another thread re-resolves after a swap therefore never
+/// has that functor or its JIT'd code freed under it (see issue #506). This keeps
+/// the hot path free of locks and reference counting: a version check plus one
+/// acquire load of the current implementation.
+///
+/// Re-resolving against an executable this cache has already seen reuses its
+/// entry, so the cache holds at most one entry per distinct executable (plus one
+/// for interpreted mode), however often the module swaps back and forth. The
+/// cost is that every executable this handle has resolved against lives as long
+/// as the handle does, even after the module has moved on to a newer one.
+struct ImplementationCache {
+	/// One resolved implementation, keyed by what it dispatches into: the executable
+	/// of the module (null for interpreted mode) or, for a function that was promoted
+	/// on its own, the snapshot of its code (FunctionCode). The implementation
+	/// holds a shared_ptr to that object, so the key's address cannot be reused by
+	/// another one while the entry exists.
+	struct Entry {
+		const void* key;
+		std::unique_ptr<const Implementation> implementation;
+	};
+
+	std::atomic<const Implementation*> current {nullptr};
+	std::atomic<uint64_t> version {~0ULL}; // force first resolve
+	std::mutex mutex;
+	std::vector<Entry> entries; // guarded by mutex
+};
+
+/// The part of ModuleFunction that does not depend on the signature. It is compiled once, in the library: a program
+/// has a ModuleFunction for every signature it uses, and each had a copy of all of this.
+class ModuleFunctionBase {
+protected:
+	ModuleFunctionBase(std::shared_ptr<ModuleState> state, std::string name);
+	/// Each copy gets its own cache, so copies resolve independently of one another.
+	ModuleFunctionBase(const ModuleFunctionBase& other);
+	ModuleFunctionBase(ModuleFunctionBase&&) noexcept;
+	ModuleFunctionBase& operator=(const ModuleFunctionBase& other);
+	ModuleFunctionBase& operator=(ModuleFunctionBase&&) noexcept;
+	~ModuleFunctionBase();
+
+	/// Whether the module got other code since the last `resolve`.
+	bool outdated() const {
+		return cache_->version.load(std::memory_order_acquire) != state_->version.load(std::memory_order_acquire);
+	}
+	/// Finds or makes the implementation for the current code of the module.
+	void resolve(const SignatureOperations& operations) const;
+	const Implementation& implementation() const {
+		return *cache_->current.load(std::memory_order_acquire);
+	}
+
+private:
+	Callee calleeOf(std::shared_ptr<compiler::Executable> executable, const SignatureOperations& operations) const;
+	std::unique_ptr<const Implementation> makeImplementation(const std::shared_ptr<FunctionTable>& table,
+	                                                         FunctionState* function,
+	                                                         const std::shared_ptr<const FunctionCode>& code,
+	                                                         const SignatureOperations& operations) const;
+
+	std::shared_ptr<ModuleState> state_;
+	std::string name_;
+	std::shared_ptr<ImplementationCache> cache_;
+};
+
+} // namespace details
+
+/**
+ * @brief A stable, lightweight function handle returned by CompiledModule::getFunction().
+ *
+ * ModuleFunction is callable via operator() and caches its underlying implementation
+ * (compiled or interpreted). When the owning CompiledModule's executable is swapped
+ * via setExecutable(), all outstanding ModuleFunction handles automatically pick up
+ * the new implementation on their next call — no re-fetching required.
+ *
+ * Thread-safety: operator() is safe to call concurrently with setExecutable(), and a
+ * single handle may be shared by many threads. The hot path (cached version matches)
+ * is lock-free: two atomic loads. Re-resolution takes a shared lock, setExecutable
+ * takes an exclusive lock.
+ *
+ * Lifetime: a handle keeps every executable it has resolved against alive until the
+ * handle (and, for a copy, that copy) is destroyed, not just while a call is running.
+ * Swapping in a new executable therefore does not free the old one's JIT'd code
+ * while any handle that has called into it still exists. Retention is bounded by
+ * the number of distinct executables the handle has seen: swapping the same
+ * executables back and forth adds nothing.
+ *
+ * @tparam Signature Raw function signature, e.g. int32_t(int32_t, int32_t)
+ */
 template <typename Signature>
 class ModuleFunction;
 
 template <typename R, typename... Args>
-class ModuleFunction<R(Args...)> {
+class ModuleFunction<R(Args...)> : private details::ModuleFunctionBase {
 	using ValReturnType = details::interpreted_return_t<std::conditional_t<std::is_void_v<R>, void, val<R>>>;
 	using ValFuncType = std::function<ValReturnType(val<Args>...)>;
-	using ImplType = std::function<R(Args...)>;
+	using Invocable = compiler::Executable::Invocable<R, Args...>;
 
-	/// One resolved implementation, keyed by what it dispatches into: the executable
-	/// of the module (null for interpreted mode) or, for a function that was promoted
-	/// on its own, the snapshot of its code (details::FunctionCode). The functor
-	/// captures a shared_ptr to that object, so the key's address cannot be reused by
-	/// another one while the entry exists.
-	struct Entry {
-		const void* key;
-		std::unique_ptr<const ImplType> impl;
-	};
+	using Pointer = R (*)(compiler::generated_code_argument_t<Args>...);
+	using Invoke = R (*)(void*, Args...);
+	using Call = R (*)(const details::Implementation&, Args...);
 
-	/// Every resolved implementation is immutable once published, and superseded
-	/// implementations are retired rather than destroyed: they stay alive, together
-	/// with the executable they capture, until the cache itself is destroyed. A
-	/// thread that shares this handle and is still running inside an older
-	/// implementation when another thread re-resolves after a swap therefore never
-	/// has that functor or its JIT'd code freed under it (see issue #506). This keeps
-	/// the hot path free of locks and reference counting: a version check plus one
-	/// acquire load of the current implementation.
-	///
-	/// Re-resolving against an executable this cache has already seen reuses its
-	/// entry, so the cache holds at most one entry per distinct executable (plus one
-	/// for interpreted mode), however often the module swaps back and forth. The
-	/// cost is that every executable this handle has resolved against lives as long
-	/// as the handle does, even after the module has moved on to a newer one.
-	struct Cache {
-		std::atomic<const ImplType*> current {nullptr};
-		std::atomic<uint64_t> version {~0ULL}; // force first resolve
-		std::mutex mutex;
-		std::vector<Entry> entries; // guarded by mutex
-	};
+	template <typename F>
+	static void (*erase(F* function))() {
+		return reinterpret_cast<void (*)()>(function);
+	}
 
-	std::shared_ptr<details::ModuleState> state_;
-	std::string name_;
-	std::shared_ptr<Cache> cache_;
-
-	void resolve() const {
-		std::unique_lock<std::mutex> resolveLock(cache_->mutex);
-		// Double-check after acquiring the local lock.
-		if (cache_->version.load(std::memory_order_relaxed) == state_->version.load(std::memory_order_relaxed)) {
-			return;
+	// See NAUTILUS_NO_SANITIZE_FUNCTION in Executable.hpp: the pointer is a JIT entry point with no UBSan
+	// type-hash prologue, so the indirect call through it must be exempted from -fsanitize=function.
+	static R callPointer(const details::Implementation& self, Args... args) NAUTILUS_NO_SANITIZE_FUNCTION {
+		return reinterpret_cast<Pointer>(self.generic.pointer)(
+		    static_cast<compiler::generated_code_argument_t<Args>>(args)...);
+	}
+	static R callTarget(const details::Implementation& self, Args... args) {
+		return reinterpret_cast<Invoke>(self.generic.invoke)(self.generic.target.get(), std::forward<Args>(args)...);
+	}
+	static R callCallee(const details::Callee& callee, Args... args) NAUTILUS_NO_SANITIZE_FUNCTION {
+		if (callee.pointer != nullptr) {
+			return reinterpret_cast<Pointer>(callee.pointer)(
+			    static_cast<compiler::generated_code_argument_t<Args>>(args)...);
 		}
-		std::shared_lock<std::shared_mutex> lock(state_->mutex);
-		// A function that is promoted on its own (20-function-tiering.md) runs the code of its snapshot, which then is
-		// the key; every other one runs the executable of its module.
-		const std::shared_ptr<details::FunctionTable> table = state_->functions;
-		details::FunctionState* function = table ? table->find(name_) : nullptr;
-		const std::shared_ptr<const details::FunctionCode> code =
-		    function != nullptr ? table->codeOf(*function) : nullptr;
-		const void* key = code ? static_cast<const void*>(code.get()) : state_->executable.get();
-		const ImplType* reused = nullptr;
-		for (const auto& entry : cache_->entries) {
-			if (entry.key == key) {
-				reused = entry.impl.get();
-				break;
+		return reinterpret_cast<Invoke>(callee.invoke)(callee.target.get(), std::forward<Args>(args)...);
+	}
+
+	/// Tier 0 of a function that is promoted when it is hot: count the call and record its integer arguments.
+	/// The implementation that a promotion publishes does neither.
+	static R callCounted(const details::Implementation& self, Args... args) {
+		const uint64_t words[sizeof...(Args) + 1] = {details::argumentWord(args)..., 0};
+		if (self.function->enter(words, self.profiled)) [[unlikely]] {
+			self.table->hot(*self.function);
+		}
+		return callCallee(self.generic, std::forward<Args>(args)...);
+	}
+
+	static R callVariants(const details::Implementation& self, Args... args) {
+		const uint64_t words[sizeof...(Args) + 1] = {details::argumentWord(args)..., 0};
+		for (const auto& variant : self.variants) {
+			if (variant.guard->accepts(words)) {
+				return callCallee(variant.callee, std::forward<Args>(args)...);
 			}
 		}
-		if (reused != nullptr) {
-			cache_->current.store(reused, std::memory_order_release);
+		constexpr uint32_t readable = details::profiledArguments<Args...>();
+		if ((self.function->shape.load(std::memory_order_relaxed) & ~readable) == 0 && self.function->miss(words))
+		    [[unlikely]] {
+			self.table->variantHot(*self.function, words);
+		}
+		return callCallee(self.generic, std::forward<Args>(args)...);
+	}
+
+	static R invokeCompiled(void* target, Args... args) {
+		return (*static_cast<Invocable*>(target))(std::forward<Args>(args)...);
+	}
+	static R invokeInterpreted(void* target, Args... args) {
+		const auto& function = *static_cast<const ValFuncType*>(target);
+		if constexpr (std::is_void_v<R>) {
+			nautilus::details::callAsFunction([&]() { function(make_value(args)...); });
 		} else {
-			cache_->entries.push_back({key, makeImpl(table, function, code)});
-			cache_->current.store(cache_->entries.back().impl.get(), std::memory_order_release);
+			auto result = nautilus::details::callAsFunction([&]() { return function(make_value(args)...); });
+			return static_cast<R>(
+			    nautilus::details::RawValueResolver<typename ValReturnType::raw_type>::getRawValue(result));
 		}
-		cache_->version.store(state_->version.load(std::memory_order_relaxed), std::memory_order_release);
 	}
 
-	/// How one piece of code is called: through the raw entry point where that is allowed, else through a functor.
-	/// The wrappers of a counted or specialized function call it without a second std::function in between.
-	struct Callee {
-		using Pointer = R (*)(compiler::generated_code_argument_t<Args>...);
-		/// Keeps the code alive for as long as the implementation that calls it is reachable.
-		std::shared_ptr<compiler::Executable> executable;
-		Pointer pointer = nullptr;
-		ImplType function;
-
-		// See NAUTILUS_NO_SANITIZE_FUNCTION in Executable.hpp: the pointer is a JIT entry point with no UBSan
-		// type-hash prologue, so the indirect call through it must be exempted from -fsanitize=function.
-		R operator()(Args... args) const NAUTILUS_NO_SANITIZE_FUNCTION {
-			if (pointer != nullptr) {
-				return pointer(static_cast<compiler::generated_code_argument_t<Args>>(args)...);
-			}
-			return function(std::forward<Args>(args)...);
-		}
-	};
-
-	/// The way to call this function in @p executable, or the interpreted function for null. Caller holds a shared
-	/// lock on state_->mutex.
-	Callee calleeOf(std::shared_ptr<compiler::Executable> executable) const {
-		Callee callee;
-		if (executable) {
-			// The callee takes its own reference to the executable so it outlives a concurrent
-			// swap: the impl published below captures it, keeping the executable (and its
-			// JIT'd code) alive for as long as this cached impl is reachable, even
-			// after ModuleState::executable itself has moved on to a newer tier.
-			// The version check in operator() is unlocked and happens *before* the
-			// call, so ownership has to be held across the call itself, not just
-			// checked ahead of it (see issue #449).
-			// A NativeUnwind backend (MLIR), or a captured-host-rethrow function
-			// with no exceptional call sites of its own, can be called through
-			// the raw function pointer: neither ever touches the ExceptionFrame
-			// machinery. Everything else must go through the Invocable wrapper
-			// so the frame is pushed/rethrown around the call.
-			if (executable->hasInvocableFunctionPtr() &&
-			    executable->getExceptionPropagationMode(name_) == compiler::ExceptionPropagationMode::NativeUnwind) {
-				callee.pointer = reinterpret_cast<typename Callee::Pointer>(executable->getInvocableFunctionPtr(name_));
-			} else {
-				auto invocable = std::make_shared<compiler::Executable::Invocable<R, Args...>>(
-				    executable->getInvocableMember<R, Args...>(name_));
-				callee.function = [executable, invocable](Args... args) -> R {
-					return (*invocable)(std::forward<Args>(args)...);
-				};
-			}
-			callee.executable = std::move(executable);
-			return callee;
-		}
-		try {
-			auto typedFunc = std::any_cast<ValFuncType>(state_->interpretedFunctions.at(name_));
-			callee.function = [typedFunc = std::move(typedFunc)](Args... args) -> R {
-				if constexpr (std::is_void_v<R>) {
-					nautilus::details::callAsFunction([&]() { typedFunc(make_value(args)...); });
-				} else {
-					auto result = nautilus::details::callAsFunction([&]() { return typedFunc(make_value(args)...); });
-					return static_cast<R>(
-					    nautilus::details::RawValueResolver<typename ValReturnType::raw_type>::getRawValue(result));
-				}
-			};
-		} catch (const std::bad_any_cast&) {
-			throw std::runtime_error("ModuleFunction type mismatch for '" + name_ + "'");
-		}
-		return callee;
+	static void bindCompiled(details::Callee& callee, const std::string& name) {
+		callee.target = std::make_shared<Invocable>(callee.executable->getInvocableMember<R, Args...>(name));
+		callee.invoke = erase(&invokeCompiled);
+	}
+	static void bindInterpreted(details::Callee& callee, const std::any& function) {
+		callee.target = std::make_shared<ValFuncType>(std::any_cast<const ValFuncType&>(function));
+		callee.invoke = erase(&invokeInterpreted);
 	}
 
-	/// Builds the implementation for the current code of the function: that of @p code if the function was promoted
-	/// on its own, else the module's current executable (or its interpreted function). Caller holds cache_->mutex and
-	/// a shared lock on state_->mutex.
-	std::unique_ptr<const ImplType> makeImpl(const std::shared_ptr<details::FunctionTable>& table,
-	                                         details::FunctionState* function,
-	                                         const std::shared_ptr<const details::FunctionCode>& code) const {
-		Callee generic = calleeOf(code && code->generic ? code->generic : state_->executable);
-		if (code && !code->variants.empty()) {
-			// Specialized variants: the first whose guard accepts the arguments runs, else the unspecialized code.
-			// The snapshot is captured: it is the key of this implementation.
-			struct Variant {
-				const details::FunctionCode::Variant* guard;
-				Callee callee;
-			};
-			// A guard reads the arguments that this handle can turn into words. (A handle of another signature
-			// than the function's is an error of the caller; it must not read past its arguments.)
-			const uint32_t readable = details::profiledArguments<Args...>();
-			std::vector<Variant> variants;
-			variants.reserve(code->variants.size());
-			for (const auto& variant : code->variants) {
-				bool guarded = true;
-				for (const auto& constraint : variant.constraints) {
-					guarded = guarded && constraint.parameter < 32 && (readable >> constraint.parameter & 1u) != 0;
-				}
-				if (guarded) {
-					variants.push_back({&variant, calleeOf(variant.executable)});
-				}
-			}
-			return std::make_unique<const ImplType>([table, function, code, variants = std::move(variants),
-			                                         generic = std::move(generic)](Args... args) -> R {
-				const uint64_t words[sizeof...(Args) + 1] = {details::argumentWord(args)..., 0};
-				for (const auto& variant : variants) {
-					if (variant.guard->accepts(words)) {
-						return variant.callee(std::forward<Args>(args)...);
-					}
-				}
-				constexpr uint32_t readable = details::profiledArguments<Args...>();
-				if ((function->shape.load(std::memory_order_relaxed) & ~readable) == 0 && function->miss(words))
-				    [[unlikely]] {
-					table->variantHot(*function, words);
-				}
-				return generic(std::forward<Args>(args)...);
-			});
-		}
-		if (function != nullptr && function->counts()) {
-			// Tier 0 of a function that is promoted when it is hot: count the call and record its integer arguments.
-			// The implementation that a promotion publishes does neither.
-			const uint32_t profiled = function->specializable & details::profiledArguments<Args...>() &
-			                          ((1u << details::FunctionState::MAX_PROFILED) - 1);
-			return std::make_unique<const ImplType>(
-			    [table, function, profiled, generic = std::move(generic)](Args... args) -> R {
-				    const uint64_t words[sizeof...(Args) + 1] = {details::argumentWord(args)..., 0};
-				    if (function->enter(words, profiled)) [[unlikely]] {
-					    table->hot(*function);
-				    }
-				    return generic(std::forward<Args>(args)...);
-			    });
-		}
-		if (generic.pointer != nullptr) {
-			return std::make_unique<const ImplType>(
-			    [executable = std::move(generic.executable), fptr = generic.pointer](Args... args)
-			        NAUTILUS_NO_SANITIZE_FUNCTION -> R {
-				        return fptr(static_cast<compiler::generated_code_argument_t<Args>>(args)...);
-			        });
-		}
-		// (a functor of `calleeOf` holds the executable it calls into itself)
-		return std::make_unique<const ImplType>(std::move(generic.function));
+	/// Not inlined: operator() is, into every caller, and rarely needs this.
+	[[gnu::noinline, gnu::cold]] void refresh() const {
+		resolve({
+		    .readable = details::profiledArguments<Args...>(),
+		    .callVariants = erase(&callVariants),
+		    .callCounted = erase(&callCounted),
+		    .callTarget = erase(&callTarget),
+		    .callPointer = erase(&callPointer),
+		    .bindCompiled = &bindCompiled,
+		    .bindInterpreted = &bindInterpreted,
+		});
 	}
 
 public:
 	ModuleFunction(std::shared_ptr<details::ModuleState> state, std::string name)
-	    : state_(std::move(state)), name_(std::move(name)), cache_(std::make_shared<Cache>()) {
+	    : ModuleFunctionBase(std::move(state), std::move(name)) {
 	}
-
-	/// Each copy gets its own cache, so copies resolve independently of one another.
-	ModuleFunction(const ModuleFunction& other)
-	    : state_(other.state_), name_(other.name_), cache_(std::make_shared<Cache>()) {
-	}
-
-	ModuleFunction(ModuleFunction&&) noexcept = default;
-	ModuleFunction& operator=(const ModuleFunction& other) {
-		if (this != &other) {
-			state_ = other.state_;
-			name_ = other.name_;
-			cache_ = std::make_shared<Cache>();
-		}
-		return *this;
-	}
-	ModuleFunction& operator=(ModuleFunction&&) noexcept = default;
 
 	R operator()(Args... args) const {
-		if (cache_->version.load(std::memory_order_acquire) != state_->version.load(std::memory_order_acquire)) {
-			resolve();
+		if (outdated()) {
+			refresh();
 		}
-		const ImplType* impl = cache_->current.load(std::memory_order_acquire);
-		return (*impl)(std::forward<Args>(args)...);
+		const details::Implementation& current = implementation();
+		return reinterpret_cast<Call>(current.call)(current, std::forward<Args>(args)...);
 	}
 };
 
@@ -717,11 +707,6 @@ struct ExportedResult<R, std::void_t<typename R::raw_type>> {
 template <typename R, typename... Args>
 std::vector<uint32_t> exportSignature() {
 	return {signatureWordOf<typename ExportedResult<R>::type>(), signatureWordOf<typename val<Args>::raw_type>()...};
-}
-
-template <typename R, typename... Args>
-ExportDeclaration makeExportDeclaration(std::string name) {
-	return ExportDeclaration {std::move(name), exportSignature<R, Args...>(), {}};
 }
 
 /// The declaration of an import of the raw signature @p Signature with its typed exception thunks.

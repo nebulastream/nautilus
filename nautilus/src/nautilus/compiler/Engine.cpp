@@ -19,6 +19,71 @@
 
 namespace nautilus::engine {
 
+NautilusModule NautilusEngine::createModule(std::string name, ModuleOptions overrides) const {
+	auto moduleOptions = options.deriveModuleOptions();
+	moduleOptions.applyOverrides(overrides);
+	// the engine's symbols belong to every module it creates, whatever the overrides carried
+	moduleOptions.setSymbolEnvironment(symbols_);
+	return NautilusModule(*jit_, isCompiled(), std::move(moduleOptions), std::move(name), registry_);
+}
+
+void NautilusModule::addInterpreted(const std::string& name, std::any function, SignatureWords signature) {
+	// A function is found by its name, and a backend names the code after it: the `mlir` backend ran into nothing
+	// that it could call for a function without one.
+	if (name.empty()) {
+		throw std::invalid_argument("a function of a module needs a name");
+	}
+	interpretedFunctions_[name] = std::move(function);
+	if (!name_.empty()) {
+		exports_.push_back({name, signature(), {}});
+	}
+}
+
+#ifdef ENABLE_TRACING
+void NautilusModule::addTraced(const std::string& name, std::function<void()> wrapper, SignatureWords signature,
+                               std::source_location location) {
+	functions_.emplace_back(name, std::move(wrapper), std::unordered_map<std::string, std::string> {}, nullptr,
+	                        SourceLocation::from(location));
+	functions_.back().setSignature(signature);
+}
+#endif
+
+CompiledModule NautilusModule::compile() {
+	// from the first compile on, the namer and the resolver of the engine are fixed (07 §3)
+	if (const auto& symbols = moduleOptions_.symbolEnvironment(); symbols) {
+		symbols->freeze();
+	}
+	// A named module, or one with imports, takes part in the module registry of its engine (13 §4.4): the session
+	// reserves the name now, the compilation pipeline links the imports, and the commit registers the exports.
+	const bool linked = registry_ && (!name_.empty() || !imports_.empty());
+#ifdef ENABLE_TRACING
+	if (compiled_) {
+		// Compile into a freshly created module state. Each compile() carries
+		// its own IR to its own (optional, tiered) background promotion, so
+		// concurrent compiles on a shared engine share no compiler-level
+		// state. A tiered compiler swaps in the tier-1 executable and bumps
+		// the version on this state when promotion completes.
+		auto state = std::make_shared<details::ModuleState>();
+		state->interpretedFunctions = std::move(interpretedFunctions_);
+		if (linked) {
+			details::LinkSession session(registry_, name_, std::move(exports_), std::move(imports_));
+			jit_.compileModule(functions_, moduleOptions_, state);
+			session.commit(state);
+		} else {
+			jit_.compileModule(functions_, moduleOptions_, state);
+		}
+		return CompiledModule(std::move(state));
+	}
+#endif
+	CompiledModule module(std::move(interpretedFunctions_));
+	if (linked) {
+		// interpreted: the functions are the code importers call
+		details::LinkSession session(registry_, name_, std::move(exports_), std::move(imports_));
+		session.commit(module.getState());
+	}
+	return module;
+}
+
 namespace {
 
 std::string_view trimmed(std::string_view text) {
