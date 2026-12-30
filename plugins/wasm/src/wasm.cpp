@@ -1,5 +1,6 @@
 #include "nautilus/wasm/wasm.hpp"
 #include "IfConversion.hpp"
+#include "LoopFunctions.hpp"
 #include "WasmLowering.hpp"
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
@@ -89,6 +90,9 @@ Module compileImpl(const engine::CompiledModule& compiled, const SymbolNamer& na
 
 } // namespace
 
+/// The stack of a module for which loops may use some of it.
+static constexpr uint32_t MINIMUM_STACK = 4096;
+
 Module detail::prepareAndLower(const nir::Module& module, const Options& options) {
 	// as every backend does it: what the plugins require of a module before it is lowered (the hints of the
 	// specialization plugin go away, the vectors of the SIMD plugin become scalars), then the extensions that are left
@@ -103,7 +107,11 @@ Module detail::prepareAndLower(const nir::Module& module, const Options& options
 	const auto finish = [&](const nir::Module& legal) {
 		// a memory that the host supplies may be empty, one that the module defines has a page
 		const auto converted = convertIfs(legal, {.readableNull = !options.importMemory});
-		return lower(converted ? *converted : legal, options);
+		const auto& straight = converted ? *converted : legal;
+		// the loops need some bytes of a stack, which the host may not have
+		const auto outlined =
+		    options.importMemory || options.stackSize < MINIMUM_STACK ? std::nullopt : outlineLoops(straight);
+		return lower(outlined ? *outlined : straight, options);
 	};
 	if (!passes::usesExtensions(ready)) {
 		return finish(ready);

@@ -5,6 +5,7 @@
 // only.
 
 #include "IfConversion.hpp"
+#include "LoopFunctions.hpp"
 #include "WasmLowering.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/compiler/CompilationUnit.hpp"
@@ -188,6 +189,9 @@ public:
 		}
 		if (auto converted = nautilus::wasm::detail::convertIfs(*module, {.readableNull = true, .scratch = &scratch})) {
 			module = std::make_shared<const nir::Module>(std::move(*converted));
+		}
+		if (auto outlined = nautilus::wasm::detail::outlineLoops(*module)) {
+			module = std::make_shared<const nir::Module>(std::move(*outlined));
 		}
 		for (uint32_t f = 0; f < module->functions.size(); ++f) {
 			nirbackend::checkStackSlots(module->functionAllocas(f), "wasm");
