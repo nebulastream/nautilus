@@ -259,20 +259,31 @@ int firstDifference(const Results& got, const Results& expected) {
 	return -1;
 }
 
+// The operands come from memory, so that every pair of types has the same signature. A signature is what makes a test
+// expensive to compile: with one per pair, this file took a compiler 5 GB.
+template <typename L, typename R>
+void arithmeticProgram(val<void*> a, val<void*> b, val<int64_t*> integers, val<double*> floats) {
+	arithmeticBody<val<L>, val<R>>(*static_cast<val<L*>>(a), *static_cast<val<R*>>(b), integers, floats);
+}
+template <typename L, typename R>
+void divisionProgram(val<void*> a, val<void*> b, val<int64_t*> integers, val<double*> floats) {
+	divisionBody<val<L>, val<R>>(*static_cast<val<L*>>(a), *static_cast<val<R*>>(b), integers, floats);
+}
+
 template <typename L, typename R>
 void checkPair(testing::Stage& stage) {
-	auto arithmetic = stage.registerFunction(&arithmeticBody<val<L>, val<R>, val<int64_t*>, val<double*>>);
-	auto division = stage.registerFunction(&divisionBody<val<L>, val<R>, val<int64_t*>, val<double*>>);
-	for (const L a : operandValues<L>()) {
-		for (const R b : operandValues<R>()) {
+	auto arithmetic = stage.registerFunction(&arithmeticProgram<L, R>);
+	auto division = stage.registerFunction(&divisionProgram<L, R>);
+	for (L a : operandValues<L>()) {
+		for (R b : operandValues<R>()) {
 			INFO("a = " << +a << " (" << typeid(L).name() << "), b = " << +b << " (" << typeid(R).name() << ")");
 			Results got, expected;
-			arithmetic(a, b, got.integers.data(), got.floats.data());
+			arithmetic(&a, &b, got.integers.data(), got.floats.data());
 			arithmeticBody<L, R, int64_t*, double*>(a, b, expected.integers.data(), expected.floats.data());
 			REQUIRE(firstDifference(got, expected) == -1);
 			if (divisionIsDefined(a, b)) {
 				Results gotQuotient, expectedQuotient;
-				division(a, b, gotQuotient.integers.data(), gotQuotient.floats.data());
+				division(&a, &b, gotQuotient.integers.data(), gotQuotient.floats.data());
 				divisionBody<L, R, int64_t*, double*>(a, b, expectedQuotient.integers.data(),
 				                                      expectedQuotient.floats.data());
 				REQUIRE(firstDifference(gotQuotient, expectedQuotient) == -1);
@@ -436,9 +447,18 @@ template <typename E>
 using Elements = std::array<E, 8>;
 
 template <typename E, typename R>
+void elementProgram(val<void*> elements, val<void*> b, val<int64_t*> integers, val<double*> floats) {
+	elementBody<val<E*>, val<R>>(static_cast<val<E*>>(elements), *static_cast<val<R*>>(b), integers, floats);
+}
+template <typename E, typename R>
+void elementDivisionProgram(val<void*> elements, val<void*> b) {
+	elementDivisionBody<val<E*>, val<R>>(static_cast<val<E*>>(elements), *static_cast<val<R*>>(b));
+}
+
+template <typename E, typename R>
 void checkElementPair(testing::Stage& stage) {
-	auto operators = stage.registerFunction(&elementBody<val<E*>, val<R>, val<int64_t*>, val<double*>>);
-	auto division = stage.registerFunction(&elementDivisionBody<val<E*>, val<R>>);
+	auto operators = stage.registerFunction(&elementProgram<E, R>);
+	auto division = stage.registerFunction(&elementDivisionProgram<E, R>);
 	for (const double element : {0.0, 1.0, 9.0, 100.0, -1.0, -8.0}) {
 		for (const double operand : {0.0, 1.0, 1.5, 7.0, 257.0, 4294967298.0, -2.0}) {
 			// Only values both types hold. A floating-point result has to fit an integer element.
@@ -449,7 +469,7 @@ void checkElementPair(testing::Stage& stage) {
 				continue;
 			}
 			const E a = static_cast<E>(element);
-			const R b = static_cast<R>(operand);
+			R b = static_cast<R>(operand);
 			INFO("element = " << +a << " (" << typeid(E).name() << "), b = " << +b << " (" << typeid(R).name() << ")");
 			const bool storesFloat = std::is_integral_v<E> && std::is_floating_point_v<R>;
 			const auto fits = [](double v) {
@@ -461,7 +481,7 @@ void checkElementPair(testing::Stage& stage) {
 				got.fill(a);
 				expected.fill(a);
 				Results gotResults, expectedResults;
-				operators(got.data(), b, gotResults.integers.data(), gotResults.floats.data());
+				operators(got.data(), &b, gotResults.integers.data(), gotResults.floats.data());
 				elementBody<E*, R, int64_t*, double*>(expected.data(), b, expectedResults.integers.data(),
 				                                      expectedResults.floats.data());
 				REQUIRE(firstDifference(gotResults, expectedResults) == -1);
@@ -471,7 +491,7 @@ void checkElementPair(testing::Stage& stage) {
 				Elements<E> got, expected;
 				got.fill(a);
 				expected.fill(a);
-				division(got.data(), b);
+				division(got.data(), &b);
 				elementDivisionBody<E*, R>(expected.data(), b);
 				REQUIRE(got == expected);
 			}
