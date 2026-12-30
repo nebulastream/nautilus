@@ -1070,6 +1070,17 @@ private:
 		return low_[id] ? ValType::I32 : valueType(static_cast<TypeId>(insts_[id].type));
 	}
 
+	/// Calls `f` for each value that the code of an instruction reads.
+	template <class F>
+	void forEachReadRef(const nir::Inst& inst, F&& f) const {
+		if (const auto factors = vectors_.extendedFactors(inst)) {
+			f(factors->a);
+			f(factors->b);
+			return;
+		}
+		nir::forEachRef(inst, m_.extra.data(), nir::Level::SSA, f);
+	}
+
 	/// Use counts, the values that stay on the operand stack, and the locals of the parameters.
 	void analyze() {
 		const auto n = static_cast<uint32_t>(insts_.size());
@@ -1085,7 +1096,7 @@ private:
 		}
 		for (uint32_t i = 0; i < n; ++i) {
 			const auto& inst = insts_[i];
-			nir::forEachRef(inst, m_.extra.data(), nir::Level::SSA, [&](const nir::Ref& ref) {
+			forEachReadRef(inst, [&](const nir::Ref& ref) {
 				if (nir::isValueRef(ref)) {
 					++useCount_[ref];
 					user_[ref] = i;
@@ -1203,7 +1214,7 @@ private:
 				const auto& inst = insts_[i];
 				// what is kept on the stack is computed where it is used
 				const uint32_t use = position[inline_[i] ? evalPosition_[i] : i];
-				nir::forEachRef(inst, m_.extra.data(), nir::Level::SSA, [&](const nir::Ref& ref) {
+				forEachReadRef(inst, [&](const nir::Ref& ref) {
 					if (nir::isValueRef(ref)) {
 						lastUse[ref] = std::max(lastUse[ref], use);
 					}

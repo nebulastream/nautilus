@@ -3,6 +3,7 @@
 #include "WasmWriter.hpp"
 #include "nautilus/nir/Module.hpp"
 #include <functional>
+#include <optional>
 #include <span>
 #include <vector>
 #ifdef NAUTILUS_WASM_VECTORS
@@ -54,6 +55,13 @@ public:
 	static uint16_t loadOperation();
 	static uint16_t storeOperation();
 	static uint16_t splatOperation();
+	/// The factors of a product whose operands are integers of at most 32 bits that were extended to 64 bits.
+	struct ExtendedFactors {
+		nir::Ref a, b;
+		bool isSigned;
+	};
+	/// Those factors, which the code reads instead of the operands, if there is an instruction for the product.
+	std::optional<ExtendedFactors> extendedFactors(const nir::Inst& inst) const;
 	/// Calls `f(ref, isAddress, severalTimes)` for the operands that are scalars; the last one says that the code
 	/// for the operation reads the operand more than once, so that it has to be in a local.
 	void forEachScalar(const nir::Inst& inst, const std::function<void(nir::Ref, bool, bool)>& f) const;

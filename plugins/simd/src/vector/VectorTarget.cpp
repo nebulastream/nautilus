@@ -77,8 +77,7 @@ bool VectorTarget::legal(VOp op, TypeId elem, uint8_t flags, TypeId from) const 
 	if (isa == Isa::Wasm) {
 		// (the float to integer casts saturate, and there are none to narrow integers)
 		const auto kind = nir::castKind(flags);
-		return op != VOp::Fma && op != VOp::Scatter && !(op == VOp::Mul && elem == TypeId::I8) &&
-		       !(op == VOp::Insert && elem == TypeId::Bool) &&
+		return op != VOp::Fma && op != VOp::Scatter && !(op == VOp::Insert && elem == TypeId::Bool) &&
 		       !(op == VOp::Cast && (kind == nir::CastKind::FpToSi || kind == nir::CastKind::FpToUi) &&
 		         nir::sizeOf(elem) < 4);
 	}

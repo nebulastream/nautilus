@@ -44,7 +44,9 @@ enum : uint32_t {
 	NARROW16_U = 102,
 	NARROW32_S = 133,
 	NARROW32_U = 134,
-	COMPARE64 = 214, // eq ne lt_s gt_s le_s ge_s
+	EXTMUL_LOW_I8 = 156,  // low_s high_s
+	EXTMUL_LOW_I32 = 220, // low_s high_s low_u high_u
+	COMPARE64 = 214,      // eq ne lt_s gt_s le_s ge_s
 	TRUNC_F32_S = 248,
 	CONVERT_I32_F32_S = 250,
 	TRUNC_F64_S_ZERO = 252,
@@ -370,6 +372,24 @@ void VectorWriter::bits(Ref ref) {
 	const uint32_t bytes = maskWidth(shapeOf(ref).lanes);
 	mask(ref, bytes, 0);
 	simdOp(v::INTEGERS[logOf(bytes)] + v::BITMASK);
+}
+std::optional<VectorWriter::ExtendedFactors> VectorWriter::extendedFactors(const nir::Inst& inst) const {
+	const auto extension = [&](Ref ref) -> const nir::Inst* {
+		const auto* cast = definition(ref);
+		return cast != nullptr && simd::vopOf(cast->op) == VOp::Cast &&
+		               nir::isIntegerExtension(nir::castKind(cast->flags)) && !shapeOf(cast->a).isMask() &&
+		               nir::sizeOf(shapeOf(cast->a).elem) <= 4
+		           ? cast
+		           : nullptr;
+	};
+	if (simd::vopOf(inst.op) != VOp::Mul || simd::shapeOf(static_cast<TypeId>(inst.type))->elem != TypeId::I64) {
+		return std::nullopt;
+	}
+	const auto *a = extension(inst.a), *b = extension(inst.b);
+	if (a == nullptr || b == nullptr || nir::castKind(a->flags) != nir::castKind(b->flags)) {
+		return std::nullopt;
+	}
+	return ExtendedFactors {a->a, b->a, nir::castKind(a->flags) == CastKind::Sext};
 }
 bool VectorWriter::isZero(Ref ref) const {
 	const auto* inst = definition(ref);
@@ -1083,6 +1103,35 @@ void VectorWriter::write(uint32_t id, uint32_t result) {
 	case VOp::Step:
 		each([&](uint32_t p) { step(inst, shape, p); });
 		return;
+	case VOp::Mul:
+		if (const auto factors = extendedFactors(inst)) {
+			each([&](uint32_t p) {
+				for (const Ref ref : {factors->a, factors->b}) {
+					const Shape from = shapeOf(ref);
+					resize(nir::sizeOf(from.elem), 4, p / 2, partsOfShape(from), factors->isSigned, false,
+					       [&](uint32_t q) { part(ref, q); });
+				}
+				simdOp(v::EXTMUL_LOW_I32 + p % 2 + (factors->isSigned ? 0 : 2));
+			});
+			return;
+		}
+		if (shape.elem == TypeId::I8) {
+			// the low bytes of the products of the lower and the upper lanes
+			each([&](uint32_t p) {
+				for (const uint32_t half : {uint32_t {v::EXTMUL_LOW_I8}, v::EXTMUL_LOW_I8 + 1}) {
+					part(inst.a, p);
+					part(inst.b, p);
+					simdOp(half);
+				}
+				simdOp(v::SHUFFLE);
+				for (uint8_t byte = 0; byte < 32; byte += 2) {
+					op(byte);
+				}
+			});
+			return;
+		}
+		each([&](uint32_t p) { binary(inst, shape, p); });
+		return;
 	case VOp::BAnd:
 	case VOp::BOr:
 	case VOp::BXor:
@@ -1097,7 +1146,6 @@ void VectorWriter::write(uint32_t id, uint32_t result) {
 		[[fallthrough]];
 	case VOp::Add:
 	case VOp::Sub:
-	case VOp::Mul:
 	case VOp::Div:
 	case VOp::Min:
 	case VOp::Max:
@@ -1251,6 +1299,9 @@ uint16_t VectorWriter::storeOperation() {
 }
 uint16_t VectorWriter::splatOperation() {
 	return 0;
+}
+std::optional<VectorWriter::ExtendedFactors> VectorWriter::extendedFactors(const nir::Inst&) const {
+	return std::nullopt;
 }
 void VectorWriter::write(uint32_t, uint32_t) {
 }
