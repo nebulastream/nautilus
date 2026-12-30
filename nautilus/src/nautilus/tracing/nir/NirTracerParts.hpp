@@ -157,6 +157,7 @@ inline TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&
 		return dummyRef_;
 	}
 	if (isFollowing()) {
+		compareConstants(state->trace.operationAhead(), constants);
 		return follow(operands);
 	}
 	auto tag = recordSnapshot();

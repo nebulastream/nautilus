@@ -54,6 +54,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"tracing.continueAfterMerge", OptionType::Bool, "true", false, {}},
 	    {"tracing.checkOperands", OptionType::Bool, "true", false, {}},
 	    {"tracing.checkDivergence", OptionType::Bool, "true", false, {}},
+	    {"tracing.exploreSeed", OptionType::Int, "0", false, {}},
 	    {"tracing.shortCircuit", OptionType::Bool, "false", false, {}},
 	    {"tracing.unwindPausedPasses", OptionType::Bool, "false", false, {}},
 	    {"tracing.forceConstructRestarts", OptionType::Bool, "false", false, {}},

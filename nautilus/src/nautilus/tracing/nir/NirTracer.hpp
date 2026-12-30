@@ -155,6 +155,10 @@ private:
 	/// Fails (NAUT-T007) when a pass that goes on after a merge leaves the recording: it reaches @p what where the
 	/// recorded path did something else, so the merge was wrong. Does nothing with `tracing.checkDivergence=false`.
 	void diverged(const char* what);
+	/// Following after a merge (`tracing.checkDivergence`): the constants of an operation are compared with the
+	/// recorded ones, which the merge did not see.
+	[[nodiscard]] bool comparesConstants() const;
+	void compareConstants(uint32_t operation, const OperandConstants& constants);
 	/// The pass reached recorded operations (`FlatTrace::checkTag` merged). True if it follows them from here to the
 	/// next open branch (`PathExplorer`); otherwise the pass is over, and paused.
 	bool continueAfterMerge();
@@ -353,6 +357,7 @@ private:
 	bool checkOperands_ = true;
 	/// `tracing.checkDivergence` (on the session's tracer).
 	bool checkDivergence_ = true;
+	uint64_t exploreSeed_ = 0;
 	/// `tracing.shortCircuit` (on the session's tracer).
 	bool shortCircuit_ = true;
 	/// Whether the `&&` or `||` of the marker @p marker evaluates its right operand whatever the left one is: what was

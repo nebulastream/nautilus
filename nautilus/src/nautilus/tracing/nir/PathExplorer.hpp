@@ -34,9 +34,12 @@ public:
 	};
 
 	/// Forgets the branches; @p continueAfterMerge is `tracing.continueAfterMerge` and @p checkOperands
-	/// `tracing.checkOperands`.
-	void reset(bool continueAfterMerge, bool checkOperands) {
+	/// `tracing.checkOperands`. A @p seed other than 0 (`tracing.exploreSeed`) picks the open branch a pass flips and
+	/// the directions a pass takes after a merge at random, so that other seeds follow other paths.
+	void reset(bool continueAfterMerge, bool checkOperands, uint64_t seed = 0) {
 		mode_ = Mode::Record;
+		seed_ = seed;
+		random_ = seed * 0x9E3779B97F4A7C15ull + 1;
 		continueAfterMerge_ = continueAfterMerge;
 		checkOperands_ = checkOperands;
 		queue_.clear();
@@ -62,6 +65,16 @@ public:
 		}
 		if (next_ == queue_.size()) {
 			return false;
+		}
+		if (seed_ != 0) {
+			// a random open branch flips next; the branches before `next_` stay closed
+			std::vector<size_t> open;
+			for (auto i = next_; i < queue_.size(); ++i) {
+				if (!conds[queue_[i]].falseExplored) {
+					open.push_back(i);
+				}
+			}
+			std::swap(queue_[next_], queue_[open[nextRandom() % open.size()]]);
 		}
 		++pass_;
 		path_.clear();
@@ -141,8 +154,22 @@ public:
 		if (taken == (TOOK_TRUE | TOOK_FALSE)) {
 			return false;
 		}
-		direction = taken == 0 ? info.loops || arms_[info.falseArm].open == 0 : taken == TOOK_FALSE;
+		if (taken == 0 && seed_ != 0 && !info.loops) {
+			direction = (nextRandom() & 1) != 0;
+		} else {
+			direction = taken == 0 ? info.loops || arms_[info.falseArm].open == 0 : taken == TOOK_FALSE;
+		}
 		take(info, direction);
+		return true;
+	}
+	/// A pass that goes on reached the open branch @p cond. True if it follows the recorded true side instead of
+	/// flipping the branch (only with a seed, at random); the branch then stays open for a later pass.
+	bool followOpen(std::vector<CondInfo>& conds, uint32_t cond) {
+		auto& info = conds[cond];
+		if (seed_ == 0 || (info.pass == pass_ && info.taken != 0) || (nextRandom() & 1) == 0) {
+			return false;
+		}
+		take(info, true);
 		return true;
 	}
 
@@ -166,6 +193,15 @@ private:
 		cond.taken |= direction ? TOOK_TRUE : TOOK_FALSE;
 	}
 
+	uint64_t nextRandom() {
+		random_ ^= random_ << 13;
+		random_ ^= random_ >> 7;
+		random_ ^= random_ << 17;
+		return random_ >> 11;
+	}
+
+	uint64_t seed_ = 0;
+	uint64_t random_ = 1;
 	Mode mode_ = Mode::Record;
 	bool continueAfterMerge_ = false;
 	bool checkOperands_ = false;

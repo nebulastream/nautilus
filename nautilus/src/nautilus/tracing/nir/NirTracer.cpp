@@ -59,6 +59,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	copyTags_.clear();
 	checkOperands_ = options.getOptionOrDefault("tracing.checkOperands", true);
 	checkDivergence_ = options.getOptionOrDefault("tracing.checkDivergence", true);
+	exploreSeed_ = static_cast<uint64_t>(options.getOptionOrDefault("tracing.exploreSeed", 0));
 	shortCircuit_ = options.getOptionOrDefault("tracing.shortCircuit", false);
 	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);
 	loops_.clear();
@@ -100,7 +101,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		TagRecorder tr(arena, ++lastRecorder_);
 		// kept by the thread: its tables survive from one function to the next
 		static thread_local PathExplorer explorer;
-		explorer.reset(continueAfterMerge_, checkOperands_ || checkDivergence_);
+		explorer.reset(continueAfterMerge_, checkOperands_ || checkDivergence_, exploreSeed_);
 		state.emplace(TraceScope {tr, trace, explorer, options});
 
 		if (regionState_) {
@@ -348,6 +349,29 @@ void NirTracer::checkOperands(uint32_t operation, uint32_t operands) {
 	    "a reference to it as an operand; do not let a traced branch change plain C++ state"));
 }
 
+bool NirTracer::comparesConstants() const {
+	return session_->checkDivergence_ && state->explorer.mode() == PathExplorer::Mode::Continue;
+}
+
+void NirTracer::compareConstants(uint32_t operation, const OperandConstants& constants) {
+	if (operation == nir::NONE || !comparesConstants()) {
+		return;
+	}
+	const auto& recorded = state->trace.recs[operation];
+	const auto op = static_cast<NOp>(recorded.op);
+	if (op == NOp::Cast || op == NOp::PtrConst) {
+		return; // a conversion before the operation: its operand is not the one compared
+	}
+	// a constant of the recording that a merge turned into a variable takes the value of each path; it is not compared
+	const auto differs = [](nir::Ref recordedOperand, nir::Ref current) {
+		return current != nir::NONE && current != nir::CONST_BIT && nir::isConstRef(recordedOperand) &&
+		       recordedOperand != current;
+	};
+	if (differs(recorded.a, constants.a) || (op != NOp::Var && differs(recorded.b, constants.b))) {
+		diverged("an operation on another constant");
+	}
+}
+
 void NirTracer::diverged(const char* what) {
 	if (!session_->checkDivergence_) {
 		return;
@@ -469,6 +493,11 @@ TypedValueRef& NirTracer::traceConstant(Type type, const ConstantLiteral& value)
 		return dummyRef_;
 	}
 	if (isFollowing()) {
+		if (comparesConstants() && typeInfo(type).id != TypeId::Ptr) {
+			const auto constant =
+			    state->trace.module().consts.intern(typeInfo(type).id, nir::Provenance::Literal, literalBits(value));
+			compareConstants(state->trace.operationAhead(), {constant, nir::NONE});
+		}
 		return follow();
 	}
 	auto tag = recordSnapshot();
@@ -507,7 +536,7 @@ TypedValueRef& NirTracer::traceConstant(Type type, const ConstantLiteral& value)
 }
 
 TypedValueRef NirTracer::constantOperand(Type type, uint64_t bits) {
-	if (paused_ || isFollowing()) {
+	if (paused_ || (isFollowing() && !comparesConstants())) {
 		return {nir::CONST_BIT, type}; // some constant: the operation is recorded already
 	}
 	return {state->trace.module().consts.intern(typeInfo(type).id, nir::Provenance::Literal, bits), type};
@@ -1033,7 +1062,7 @@ std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
 				diverged("a branch in another state");
 				return std::nullopt;
 			}
-			direction = explorer.flip(trace.conds, cond);
+			direction = explorer.followOpen(trace.conds, cond) || explorer.flip(trace.conds, cond);
 		}
 	}
 	if (explorer.mode() == PathExplorer::Mode::Record) {
