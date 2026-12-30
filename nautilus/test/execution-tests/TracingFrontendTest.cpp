@@ -6,6 +6,7 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/control_flow.hpp"
+#include "nautilus/nautilus_function.hpp"
 #include "nautilus/region.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
@@ -322,6 +323,30 @@ TEST_CASE("Paused passes: a region in a re-run is found without a snapshot of it
 			CHECK(function(100, 0) == 6);
 			CHECK(function(-1, 9) == 1000);
 		}
+	}
+}
+
+namespace {
+
+/// Not inlined, so that the definitions of both functions are at the same address of the stack.
+[[gnu::noinline]] val<int64_t> callLocalAdd(val<int64_t> x) {
+	NautilusFunction add {"localAdd", +[](val<int64_t> a) -> val<int64_t> { return a + 1; }};
+	return add(x);
+}
+[[gnu::noinline]] val<int64_t> callLocalScale(val<int64_t> x) {
+	NautilusFunction scale {"localScale", +[](val<int64_t> a) -> val<int64_t> { return a * 10; }};
+	return scale(x);
+}
+
+} // namespace
+
+TEST_CASE("A NautilusFunction that is a local variable is not taken for the one before it", "[tracing]") {
+	for (const auto& name : testing::availableBackends()) {
+		CAPTURE(name);
+		auto engine = testing::makeEngine(name);
+		auto function =
+		    engine.registerFunction(+[](val<int64_t> x) -> val<int64_t> { return callLocalScale(callLocalAdd(x)); });
+		CHECK(function(4) == 50);
 	}
 }
 

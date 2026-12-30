@@ -313,8 +313,15 @@ uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* defi
                                           bool takesAddress) {
 	auto& session = *session_->sessionState_;
 	uint32_t index;
-	if (const auto it = session.registeredFunctions.find(definition); it != session.registeredFunctions.end()) {
-		index = it->second;
+	auto& atAddress = session.registeredFunctions[definition];
+	const auto& location = definition->location();
+	const auto known = std::find_if(atAddress.begin(), atAddress.end(), [&](const auto& registered) {
+		return registered.location.line == location.line && registered.location.column == location.column &&
+		       registered.location.file == location.file && registered.location.function == location.function &&
+		       registered.name == definition->name();
+	});
+	if (known != atAddress.end()) {
+		index = known->index;
 	} else {
 		// registered for tracing on first sight, by its name (two functions of one name get distinct ones)
 		std::string name = definition->name();
@@ -331,7 +338,7 @@ uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* defi
 		}
 		session.usedFunctionNames.insert(name);
 		index = session.indexOf(name);
-		session.registeredFunctions.emplace(definition, index);
+		atAddress.push_back({definition->name(), location, index});
 		session.functionsToTrace.push_back(
 		    compiler::CompilableFunction(name, fwrapper, definition->attributes(), definition, definition->location()));
 	}
