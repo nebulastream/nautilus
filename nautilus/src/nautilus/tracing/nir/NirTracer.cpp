@@ -1,5 +1,6 @@
 #include "nautilus/tracing/nir/NirTracerParts.hpp"
 #include <cstdlib>
+#include <queue>
 
 namespace nautilus::tracing::nirtrace {
 
@@ -64,9 +65,16 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	const char* seedVariable = std::getenv("NAUTILUS_EXPLORE_SEED");
 	const int environmentSeed = seedVariable != nullptr && *seedVariable != '\0' ? std::atoi(seedVariable) : 0;
 	exploreSeed_ = static_cast<uint64_t>(options.getOptionOrDefault("tracing.exploreSeed", environmentSeed));
+	followAlways_ = options.getOptionOrDefault("tracing.followAfterMerge", std::string("purpose")) == "always";
+	{
+		const auto steering = options.getOptionOrDefault("tracing.followSteering", std::string("none"));
+		followSteering_ = steering == "cycles" ? 1 : steering == "operations" ? 2 : 0;
+	}
 	shortCircuit_ = options.getOptionOrDefault("tracing.shortCircuit", false);
 	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);
 	loops_.clear();
+	// The tracer lives on per thread: costs of a previous function must not steer this one
+	costToEndFor_ = SIZE_MAX;
 	diagnosticsMode_ = diagnosticsMode(options);
 	hotTag_ = lastBranchTag_ = lastTag_ = nullptr;
 	hotFile_.clear();
@@ -105,7 +113,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		TagRecorder tr(arena, ++lastRecorder_);
 		// kept by the thread: its tables survive from one function to the next
 		static thread_local PathExplorer explorer;
-		explorer.reset(continueAfterMerge_, checkOperands_ || checkDivergence_, exploreSeed_);
+		explorer.reset(continueAfterMerge_, checkOperands_ || checkDivergence_, exploreSeed_, followAlways_);
 		state.emplace(TraceScope {tr, trace, explorer, options});
 
 		if (regionState_) {
@@ -267,6 +275,7 @@ void NirTracer::runScope(std::function<void()>& body) {
 		traceIteration = traceIteration + 1;
 		state->trace.setCurrentBlock(entryBlock_);
 		resume();
+		lastCycles_ = cycleCounter();
 		++session_->stats_.iterations;
 		if (parent_ == nullptr) {
 			beginPass(traceIteration > 1);
@@ -376,6 +385,73 @@ void NirTracer::compareConstants(uint32_t operation, const OperandConstants& con
 	if (differs(recorded.a, constants.a) || (op != NOp::Var && differs(recorded.b, constants.b))) {
 		diverged("an operation on another constant");
 	}
+}
+
+std::optional<bool> NirTracer::steerToEnd(uint32_t cond) {
+	if (session_->followSteering_ == 0 || !state->explorer.purposeless()) {
+		return {};
+	}
+	auto& trace = state->trace;
+	constexpr uint64_t UNKNOWN = UINT64_MAX;
+	if (costToEndFor_ != trace.recs.size()) {
+		// the cost of a block is that of its operations (cycles or their number) and one for the block; the cost to
+		// the end is the least over the recorded paths to a `ret`, found backward from the blocks that return
+		const auto count = trace.blocks.size();
+		std::vector<uint64_t> own(count, 1);
+		std::vector<std::vector<uint32_t>> predecessors(count);
+		std::vector<uint32_t> returns;
+		for (uint32_t block = 0; block < count; ++block) {
+			const auto& ops = trace.blocks[block].ops;
+			if (ops.empty()) {
+				continue;
+			}
+			for (const auto id : ops) {
+				own[block] += session_->followSteering_ == 1 ? trace.meta[id].cycles
+				                                             : ((trace.meta[id].flags & RecGroup) != 0 ? 1 : 0);
+			}
+			nir::Inst last = trace.recs[ops.back()];
+			if (last.op == static_cast<uint16_t>(NOp::Ret)) {
+				returns.push_back(block);
+			} else if (last.op == static_cast<uint16_t>(NOp::Br) || last.op == static_cast<uint16_t>(NOp::CondBr)) {
+				trace.forEachTarget(last, [&](uint32_t& target) {
+					if (target < count) {
+						predecessors[target].push_back(block);
+					}
+				});
+			}
+		}
+		costToEnd_.assign(count, UNKNOWN);
+		using Entry = std::pair<uint64_t, uint32_t>;
+		std::priority_queue<Entry, std::vector<Entry>, std::greater<>> queue;
+		for (const auto block : returns) {
+			costToEnd_[block] = own[block];
+			queue.push({own[block], block});
+		}
+		while (!queue.empty()) {
+			const auto [cost, block] = queue.top();
+			queue.pop();
+			if (cost != costToEnd_[block]) {
+				continue;
+			}
+			for (const auto predecessor : predecessors[block]) {
+				const auto through = cost + own[predecessor];
+				if (through < costToEnd_[predecessor]) {
+					costToEnd_[predecessor] = through;
+					queue.push({through, predecessor});
+				}
+			}
+		}
+		costToEndFor_ = trace.recs.size();
+	}
+	const auto& branch = trace.currentRecord();
+	const auto toTrue = branch.b < costToEnd_.size() ? costToEnd_[branch.b] : UNKNOWN;
+	const auto falseBlock = trace.conds[cond].falseBlock;
+	const auto toFalse = falseBlock < costToEnd_.size() ? costToEnd_[falseBlock] : UNKNOWN;
+	if (toTrue == UNKNOWN && toFalse == UNKNOWN) {
+		return {};
+	}
+	const bool taken = toTrue <= toFalse;
+	return taken != trace.conds[cond].swapped; // the explorer's direction: the side recorded first or the other one
 }
 
 void NirTracer::diverged(const char* what) {
@@ -1061,7 +1137,7 @@ std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
 		}
 		const auto cond = trace.currentRecord().c;
 		if (trace.conds[cond].falseExplored) {
-			if (!explorer.pass(trace.conds, cond, direction)) {
+			if (!explorer.pass(trace.conds, cond, direction, steerToEnd(cond))) {
 				return std::nullopt;
 			}
 		} else {
@@ -1077,6 +1153,7 @@ std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
 	}
 	if (explorer.mode() == PathExplorer::Mode::Record) {
 		enterPhase(Phase::Record);
+		lastCycles_ = cycleCounter(); // the cycles of following are no operation's
 	}
 	return direction;
 }

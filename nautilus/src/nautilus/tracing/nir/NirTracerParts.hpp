@@ -1,4 +1,9 @@
 #pragma once
+#if defined(__x86_64__) || defined(__i386__)
+#include <x86intrin.h>
+#endif
+#include <algorithm>
+#include <chrono>
 
 // What the parts of the tracer share (NirTracer.cpp, NirTracerCalls.cpp, NirTracerScopes.cpp, NirTracerEmission.cpp,
 // NirTracerDiagnostics.cpp) and ModuleRecorder.cpp, which records through the same members. Not for another file to
@@ -181,7 +186,25 @@ inline TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&
 	return continueAfterMerge() ? follow(operands) : dummyRef_;
 }
 
+/// The cheapest clock there is: the time stamp counter (x86), the virtual counter (AArch64).
+inline uint64_t cycleCounter() {
+#if defined(__x86_64__) || defined(__i386__)
+	return __rdtsc();
+#elif defined(__aarch64__)
+	uint64_t value;
+	asm volatile("mrs %0, cntvct_el0" : "=r"(value));
+	return value;
+#else
+	return static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+#endif
+}
+
 inline void NirTracer::noteSource(uint32_t first) {
+	if (session_->followSteering_ == 1) [[unlikely]] {
+		const auto now = cycleCounter();
+		state->trace.meta[first].cycles = static_cast<uint32_t>(std::min<uint64_t>(now - lastCycles_, UINT32_MAX));
+		lastCycles_ = now;
+	}
 	if (!session_->recordSources_) [[likely]] {
 		return;
 	}

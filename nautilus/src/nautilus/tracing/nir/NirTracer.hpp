@@ -155,6 +155,9 @@ private:
 	/// Fails (NAUT-T007) when a pass that goes on after a merge leaves the recording: it reaches @p what where the
 	/// recorded path did something else, so the merge was wrong. Does nothing with `tracing.checkDivergence=false`.
 	void diverged(const char* what);
+	/// For a pass with nothing left to flip or compare: the direction of the branch @p cond whose recorded path to the
+	/// end of the function costs least (`tracing.followSteering`), in the explorer's terms; none if unknown.
+	std::optional<bool> steerToEnd(uint32_t cond);
 	/// Following after a merge (`tracing.checkDivergence`): the constants of an operation are compared with the
 	/// recorded ones, which the merge did not see.
 	[[nodiscard]] bool comparesConstants() const;
@@ -358,6 +361,14 @@ private:
 	/// `tracing.checkDivergence` (on the session's tracer).
 	bool checkDivergence_ = true;
 	uint64_t exploreSeed_ = 0;
+	/// `tracing.followAfterMerge=always`, and `tracing.followSteering`: 0 none, 1 cycles, 2 operations
+	bool followAlways_ = false;
+	uint8_t followSteering_ = 0;
+	/// The cycle counter at the operation recorded last (`tracing.followSteering=cycles`)
+	uint64_t lastCycles_ = 0;
+	/// The cost to the end per block, and the size of the trace it was computed for
+	std::vector<uint64_t> costToEnd_;
+	size_t costToEndFor_ = SIZE_MAX;
 	/// `tracing.shortCircuit` (on the session's tracer).
 	bool shortCircuit_ = true;
 	/// Whether the `&&` or `||` of the marker @p marker evaluates its right operand whatever the left one is: what was

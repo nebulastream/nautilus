@@ -116,6 +116,9 @@ struct RecordMeta {
 	uint32_t block = 0;
 	/// For the first record of an operation: a hash of its operands (NirTracer::checkOperands), 0 if it has none.
 	uint32_t operands = 0;
+	/// For the first record of an operation, with `tracing.followSteering=cycles`: the cycles since the operation
+	/// recorded before it, the C++ code in between included.
+	uint32_t cycles = 0;
 };
 
 /// The operands of a binary operation that are constants, `NONE` for one that is a value. A constant has no record that

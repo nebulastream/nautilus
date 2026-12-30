@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace nautilus::tracing::nirtrace {
@@ -36,8 +37,9 @@ public:
 	/// Forgets the branches; @p continueAfterMerge is `tracing.continueAfterMerge` and @p checkOperands
 	/// `tracing.checkOperands`. A @p seed other than 0 (`tracing.exploreSeed`) picks the open branch a pass flips and
 	/// the directions a pass takes after a merge at random, so that other seeds follow other paths.
-	void reset(bool continueAfterMerge, bool checkOperands, uint64_t seed = 0) {
+	void reset(bool continueAfterMerge, bool checkOperands, uint64_t seed = 0, bool followAlways = false) {
 		mode_ = Mode::Record;
+		followAlways_ = followAlways;
 		seed_ = seed;
 		random_ = seed * 0x9E3779B97F4A7C15ull + 1;
 		continueAfterMerge_ = continueAfterMerge;
@@ -134,12 +136,16 @@ public:
 	/// @p operations is the size of the recording: no more of it is followed before a branch flips, so that a cycle
 	/// without a branch ends.
 	bool continueAfterMerge(size_t operations) {
-		if (!continueAfterMerge_ || (arms_.front().open == 0 && !checkOperands_)) {
+		if (!continueAfterMerge_ || (purposeless() && !followAlways_)) {
 			return false;
 		}
 		mode_ = Mode::Continue;
 		budget_ = operations;
 		return true;
+	}
+	/// A pass that goes on after a merge has nothing to flip and nothing to compare: it only has to reach the end.
+	[[nodiscard]] bool purposeless() const {
+		return arms_.front().open == 0 && !checkOperands_;
 	}
 	/// Counts an operation that was followed in `Mode::Continue`; false if the pass followed enough.
 	bool spend() {
@@ -148,13 +154,16 @@ public:
 	/// A pass that goes on reached the branch @p cond, both sides of which are recorded: a direction that this pass did
 	/// not take yet. False if it took both. A loop runs its body once, then ends; any other branch goes to its false
 	/// side if a branch is open in there, as the pass does not come back.
-	bool pass(std::vector<CondInfo>& conds, uint32_t cond, bool& direction) {
+	/// @p preferred, if set, is the direction a branch that this pass did not take yet takes (`tracing.followSteering`).
+	bool pass(std::vector<CondInfo>& conds, uint32_t cond, bool& direction, std::optional<bool> preferred = {}) {
 		auto& info = conds[cond];
 		const auto taken = info.pass == pass_ ? info.taken : 0;
 		if (taken == (TOOK_TRUE | TOOK_FALSE)) {
 			return false;
 		}
-		if (taken == 0 && seed_ != 0 && !info.loops) {
+		if (taken == 0 && preferred) {
+			direction = *preferred;
+		} else if (taken == 0 && seed_ != 0 && !info.loops) {
 			direction = (nextRandom() & 1) != 0;
 		} else {
 			direction = taken == 0 ? info.loops || arms_[info.falseArm].open == 0 : taken == TOOK_FALSE;
@@ -205,6 +214,7 @@ private:
 	}
 
 	uint64_t seed_ = 0;
+	bool followAlways_ = false;
 	uint64_t random_ = 1;
 	Mode mode_ = Mode::Record;
 	bool continueAfterMerge_ = false;
