@@ -52,7 +52,26 @@ void checkProgramsOn(const std::string& category, engine::NautilusEngine& engine
 	forEachProgram(category, [&](const RegisteredProgram& program) { program.run(engine); });
 }
 
+engine::CompiledModule Stage::compile(const details::AddProgram& add) const {
+	auto module = engine_->createModule();
+	add(module);
+	auto compiled = module.compile();
+#ifdef ENABLE_TRACING
+	if (loader_ != nullptr) {
+		return details::reloadSaved(compiled, *loader_, artifact_);
+	}
+#endif
+	return compiled;
+}
+
 namespace details {
+
+engine::CompiledModule interpretProgram(const AddProgram& add) {
+	auto engine = makeEngine("interpreter");
+	auto module = engine.createModule();
+	add(module);
+	return module.compile();
+}
 
 namespace {
 
@@ -160,7 +179,11 @@ void checkLlvmIrStage(const ProgramStages& stages) {
 		for (const auto& reference : {expanded, called}) {
 			if (std::filesystem::exists(reference) || (create && reference == expanded)) {
 				auto engine = makeLlvmIrEngine(reference == expanded, stages.options.tweak);
-				compareLlvmIr(stages.llvmIr(engine), reference);
+				auto module = engine.createModule();
+				stages.add(module);
+				const auto compiled = module.compile();
+				compareLlvmIr(std::string(compiled.getExecutable()->getGeneratedFile("after_llvm_generation")),
+				              reference);
 			}
 		}
 	}
@@ -181,6 +204,12 @@ void runStages(const ProgramStages& stages) {
 #endif
 #endif
 	forEachStage(stages.onStage, stages.options);
+}
+
+void runStagesInSection(const ProgramStages& stages) {
+	DYNAMIC_SECTION(stages.name) {
+		runStages(stages);
+	}
 }
 
 } // namespace details

@@ -130,6 +130,13 @@ private:
 	std::unique_ptr<State> state_;
 };
 
+/// Adds the function of a program to a module, as "execute". The stages know nothing else of its type, so that they are
+/// compiled once and not for every signature.
+using AddProgram = std::function<void(engine::NautilusModule&)>;
+
+/// The module with the function in the interpreter.
+engine::CompiledModule interpretProgram(const AddProgram& add);
+
 } // namespace details
 
 /// The `f` of a PROGRAM_TEST.
@@ -214,9 +221,11 @@ public:
 private:
 	template <typename R, typename... Args, typename F>
 	ProgramFunction<R(Args...)> registerAs(std::type_identity<ProgramFunction<R(Args...)>>, F function) {
-		const auto interpreter = [function](Args... args) -> R {
-			auto engine = makeEngine("interpreter");
-			return engine.registerFunction(function)(args...);
+		const details::AddProgram add = [function](engine::NautilusModule& module) {
+			module.registerFunction("execute", function);
+		};
+		const auto interpreter = [add](Args... args) -> R {
+			return details::interpretProgram(add).template getFunction<R(Args...)>("execute")(args...);
 		};
 #ifdef ENABLE_TRACING
 		if (engine_ == nullptr) {
@@ -233,20 +242,15 @@ private:
 			        },
 			        interpreter};
 		}
-		if (loader_ != nullptr) {
-			auto module = engine_->createModule();
-			module.registerFunction("execute", function);
-			auto loaded =
-			    std::make_shared<engine::CompiledModule>(details::reloadSaved(module.compile(), *loader_, artifact_));
-			auto call =
-			    std::make_shared<engine::ModuleFunction<R(Args...)>>(loaded->getFunction<R(Args...)>("execute"));
-			return {name_, [loaded, call](Args... args) -> R { return (*call)(args...); }, interpreter};
-		}
 #endif
-		auto compiled =
-		    std::make_shared<decltype(engine_->registerFunction(function))>(engine_->registerFunction(function));
-		return {name_, [compiled](Args... args) -> R { return (*compiled)(args...); }, interpreter};
+		// (a copy of a function handle resolves the function again)
+		auto call = std::make_shared<engine::ModuleFunction<R(Args...)>>(
+		    compile(add).template getFunction<R(Args...)>("execute"));
+		return {name_, [call](Args... args) -> R { return (*call)(args...); }, interpreter};
 	}
+
+	/// The module with the function on the engine of this stage, saved and loaded if the stage does that.
+	engine::CompiledModule compile(const details::AddProgram& add) const;
 
 	std::string name_;
 	OptionsTweak tweak_;
@@ -293,27 +297,34 @@ struct ProgramStages {
 	std::function<void(Stage&)> onStage;
 	/// Traces the function.
 	std::function<void()> wrapper = {};
-	/// Compiles the function; returns the file with the LLVM IR of it.
-	std::function<std::string(engine::NautilusEngine&)> llvmIr = {};
+	/// Adds the function to a module.
+	AddProgram add = {};
 };
 
 /// Runs every stage, each in a section.
 void runStages(const ProgramStages& stages);
+/// The same in a section with the name of the program.
+void runStagesInSection(const ProgramStages& stages);
 
+/// The stages of a program; they refer to the arguments.
 template <typename F, typename Body>
-void runProgram(const std::string& name, const ProgramOptions& options, const F& function, const Body& body) {
-	ProgramStages stages {.name = name, .options = options, .onStage = [&](Stage& stage) {
+ProgramStages stagesOf(const std::string& name, const ProgramOptions& options, const F& function, const Body& body) {
+	ProgramStages stages {.name = name, .options = options, .onStage = [&function, &body](Stage& stage) {
 		                      auto f = stage.registerFunction(function);
 		                      body(f);
 	                      }};
 #ifdef ENABLE_TRACING
 	stages.wrapper = engine::details::createFunctionWrapper(function);
-	stages.llvmIr = [&](engine::NautilusEngine& engine) {
-		return std::string(
-		    engine.registerFunction(function).getExecutable()->getGeneratedFile("after_llvm_generation"));
+	stages.add = [&function](engine::NautilusModule& module) {
+		module.registerFunction("execute", function);
 	};
 #endif
-	runStages(stages);
+	return stages;
+}
+
+template <typename F, typename Body>
+void runProgram(const std::string& name, const ProgramOptions& options, const F& function, const Body& body) {
+	runStages(stagesOf(name, options, function, body));
 }
 
 struct ProgramRegistration {
@@ -334,9 +345,7 @@ struct ProgramRegistration {
 ///                [](auto& f) { REQUIRE(f(-1) == -1); });
 template <typename F, typename Body>
 void checkProgram(const std::string& name, const F& function, const Body& body, const ProgramOptions& options = {}) {
-	DYNAMIC_SECTION(name) {
-		details::runProgram(name, options, function, body);
-	}
+	details::runStagesInSection(details::stagesOf(name, options, function, body));
 }
 
 /// Runs the bodies of all programs of @p category on every backend, with further engine options: whatever the options
