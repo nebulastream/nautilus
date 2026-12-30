@@ -138,12 +138,12 @@ private:
 	MutableFunction& fn_;
 	nir::Module& out_;
 	const SpareMemory& memory_;
-	std::vector<uint32_t> index_;    ///< of a block, by its uid
-	std::vector<uint32_t> entries_;  ///< the edges into a block, by its index
-	std::vector<TypeId> types_;      ///< by uid
-	std::vector<Ref> replacement_;   ///< the values that the parameters of blocks with one edge left are, by uid
-	std::vector<uint8_t> dead_;      ///< blocks that were moved into the branch that entered them
-	std::vector<MInst> code_;        ///< what goes in front of the terminator
+	std::vector<uint32_t> index_;   ///< of a block, by its uid
+	std::vector<uint32_t> entries_; ///< the edges into a block, by its index
+	std::vector<TypeId> types_;     ///< by uid
+	std::vector<Ref> replacement_;  ///< the values that the parameters of blocks with one edge left are, by uid
+	std::vector<uint8_t> dead_;     ///< blocks that were moved into the branch that entered them
+	std::vector<MInst> code_;       ///< what goes in front of the terminator
 
 	Ref resolved(Ref ref) const {
 		while (nir::isValueRef(ref) && replacement_[ref] != NONE) {
@@ -336,7 +336,9 @@ private:
 			for (const uint32_t s : side->blocks) {
 				auto& insts = fn_.blocks[s].insts;
 				for (size_t i = 0; i + 1 < insts.size(); ++i) {
-					const auto isUpdate = [&](const Argument& arg) { return arg.update.operation == &insts[i]; };
+					const auto isUpdate = [&](const Argument& arg) {
+						return arg.update.operation == &insts[i];
+					};
 					if (std::any_of(arguments.begin(), arguments.end(), isUpdate)) {
 						continue; // written with the chosen operand below
 					}
@@ -402,8 +404,8 @@ std::optional<nir::Module> convertIfs(const nir::Module& module, const SpareMemo
 	const auto count = static_cast<uint32_t>(module.functions.size());
 	std::vector<uint8_t> candidates(count, 0);
 	for (uint32_t f = 0; f < count; ++f) {
-		candidates[f] = module.functions[f].level == static_cast<uint8_t>(nir::Level::SSA) &&
-		                hasCandidate(module, f, memory);
+		candidates[f] =
+		    module.functions[f].level == static_cast<uint8_t>(nir::Level::SSA) && hasCandidate(module, f, memory);
 	}
 	if (std::find(candidates.begin(), candidates.end(), 1) == candidates.end()) {
 		return std::nullopt;
