@@ -1,0 +1,13 @@
+# Standalone project against an installed Nautilus and its source tree (for the benchmark functions).
+cmake_minimum_required(VERSION 3.24)
+project(trace-cost CXX)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+find_package(MLIR CONFIG REQUIRED)
+link_directories(${LLVM_LIBRARY_DIRS})
+find_package(nautilus CONFIG REQUIRED)
+set(NAUTILUS_SOURCE "" CACHE PATH "Nautilus checkout whose nautilus/test/common has the benchmark functions")
+add_executable(trace-cost Main.cpp)
+target_include_directories(trace-cost PRIVATE ${NAUTILUS_SOURCE}/nautilus/test/common)
+target_compile_options(trace-cost PRIVATE -O2)
+target_link_libraries(trace-cost PRIVATE nautilus::nautilus)
