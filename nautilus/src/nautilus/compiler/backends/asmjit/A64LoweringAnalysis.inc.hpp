@@ -23,6 +23,7 @@ void prepare(Fn& f, uint32_t function) {
 	f.preds.assign(f.blocks.size(), 0);
 	f.converted.assign(f.blocks.size(), 0);
 	const auto& record = m_.functions[function];
+	nirbackend::checkStackSlots(m_.functionAllocas(function), "asmjit", maxStackSlotBytes<a64::Compiler>());
 	f.allocas.assign(record.allocaCount, std::nullopt);
 	for (uint32_t b = 0; b < f.blocks.size(); ++b) {
 		for (uint32_t i = 0; i < f.blocks[b].count; ++i) {

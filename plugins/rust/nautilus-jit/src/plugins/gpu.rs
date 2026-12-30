@@ -248,8 +248,19 @@ pub fn copy_in_out<T: 'static>(array: SliceMut<T>) -> HostArray<*mut T> {
     }
 }
 
+/// The traits of arguments and parameters are sealed: a launch passes the arguments as untyped memory, and the kernel
+/// takes from it what the parameters say.
+mod sealed {
+    pub trait Sealed {}
+}
+use sealed::Sealed;
+impl<T: Scalar> Sealed for T {}
+impl<T: Scalar> Sealed for Val<T> {}
+impl<T: Scalar> Sealed for Var<T> {}
+impl<P: Scalar> Sealed for HostArray<P> {}
+
 /// An argument for the parameter `T` of a kernel: something that is [`IntoVal`], or a [`HostArray`].
-pub trait KernelArgument {
+pub trait KernelArgument: Sealed {
     /// The type of the parameter.
     type Parameter: Scalar;
     /// Declares an array to the launch that follows.
@@ -289,14 +300,14 @@ impl<P: Scalar> KernelArgument for HostArray<P> {
 }
 
 /// The arguments of a launch: a tuple of [`KernelArgument`]s.
-pub trait KernelArguments {
+pub trait KernelArguments: Sealed {
     /// The parameters of the kernel, as a tuple.
     type Parameters: KernelParameters;
     #[doc(hidden)]
     fn values(self) -> Vec<sys::NautilusValue>;
 }
 /// The types of the parameters of a kernel.
-pub trait KernelParameters {
+pub trait KernelParameters: Sealed {
     #[doc(hidden)]
     type Staged: Copy;
     #[doc(hidden)]
@@ -341,6 +352,7 @@ fn launch_raw(
 
 macro_rules! kernels {
     ($($name:ident $x:ident $argument:ident),*) => {
+        impl<$($name),*> Sealed for ($($name,)*) {}
         impl<$($name: KernelArgument),*> KernelArguments for ($($name,)*) {
             type Parameters = ($($name::Parameter,)*);
             #[track_caller]

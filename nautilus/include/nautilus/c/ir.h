@@ -288,6 +288,10 @@ NAUTILUS_C_API NautilusIrBlock nautilus_ir_append_block(NautilusIrBuilderRef bui
 NAUTILUS_C_API NautilusIrBlock nautilus_ir_append_landing_pad(NautilusIrBuilderRef builder);
 NAUTILUS_C_API NautilusIrValue nautilus_ir_block_param(NautilusIrBuilderRef builder, NautilusIrBlock block,
                                                        uint32_t index);
+/* Says `attributes` (nautilus/c/common.h) about the loop that `block` is the header of: the block that the back edges
+ * of the loop enter. They mean nothing for a block that no back edge enters, and a landing pad has none. */
+NAUTILUS_C_API NautilusStatus nautilus_ir_set_loop_attributes(NautilusIrBuilderRef builder, NautilusIrBlock block,
+                                                              NautilusLoopAttributes attributes);
 /* The following instructions are added to the end of `block`, which must not have a terminator yet. */
 NAUTILUS_C_API NautilusStatus nautilus_ir_position_at_end(NautilusIrBuilderRef builder, NautilusIrBlock block);
 
@@ -374,6 +378,9 @@ NAUTILUS_C_API size_t nautilus_ir_function_params(NautilusIrModuleRef module, Na
 NAUTILUS_C_API size_t nautilus_ir_blocks(NautilusIrModuleRef module, NautilusIrFunction function, NautilusIrBlock* out,
                                          size_t capacity);
 NAUTILUS_C_API bool nautilus_ir_block_is_landing_pad(NautilusIrModuleRef module, NautilusIrBlock block);
+/* What the author of the loop that the block is the header of said about it, or NAUTILUS_LOOP_NONE. */
+NAUTILUS_C_API NautilusLoopAttributes nautilus_ir_block_loop_attributes(NautilusIrModuleRef module,
+                                                                        NautilusIrBlock block);
 /* The parameters of the block, its instructions, and its terminator. */
 NAUTILUS_C_API size_t nautilus_ir_instructions(NautilusIrModuleRef module, NautilusIrBlock block, NautilusIrValue* out,
                                                size_t capacity);

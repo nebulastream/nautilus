@@ -1,0 +1,31 @@
+nir 1.0
+
+func export @sum : (ptr, i64) -> i64 {
+^b0(%0: ptr, %1: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%3: i64, %4: i64) loop(vectorize, nooverlap, unroll 4):
+  %5 = cmp.lt.s %3, %1
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = mul %3, 8:i64
+  %8 = add %0, %7
+  %9 = load %8 : i64
+  %10 = add %4, %9
+  %11 = add %3, 1:i64
+  br ^b1(%11, %10)
+^b3:
+  ret %4
+}
+
+func export @count : (i64) -> i64 {
+^b0(%0: i64):
+  br ^b1(0:i64)
+^b1(%2: i64) loop(novectorize, unroll 1):
+  %3 = cmp.lt.s %2, %0
+  condbr %3, ^b2, ^b3
+^b2:
+  %5 = add %2, 1:i64
+  br ^b1(%5)
+^b3:
+  ret %2
+}

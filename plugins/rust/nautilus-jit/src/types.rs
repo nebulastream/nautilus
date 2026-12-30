@@ -196,8 +196,13 @@ pub trait SafeParam: Param {}
 pub trait Staged: Copy + Sealed {
     /// The type in the signature.
     type Param: Param<Staged = Self>;
+    /// The next parameter of the function that is being built.
+    ///
+    /// # Safety
+    /// The signature of the function has `Self::Param` at `index`. Machine types alone do not tell a slice of bytes from
+    /// one of larger elements, whose length would be wrong.
     #[doc(hidden)]
-    fn parameter(index: &mut u32) -> Self;
+    unsafe fn parameter(index: &mut u32) -> Self;
 }
 
 impl<T: Scalar> Param for T {
@@ -226,7 +231,7 @@ pub(crate) fn next_parameter<T: Scalar>(index: &mut u32) -> Val<T> {
 impl<T: Scalar> Sealed for Val<T> {}
 impl<T: Scalar> Staged for Val<T> {
     type Param = T;
-    fn parameter(index: &mut u32) -> Self {
+    unsafe fn parameter(index: &mut u32) -> Self {
         next_parameter(index)
     }
 }

@@ -24,6 +24,8 @@
   `engine.tiered.promotion=eager` or `promote()` promote the module as before.
 - An installed Nautilus with the `mlir` backend looks for MLIR and warns if it is missing.
 - `engine.compilation=false` works in the documented spelling, not only as `engine.Compilation`.
+- Compiled code touches every page of a large stack frame, so that one that does not fit ends at the guard page of the
+  stack and not in other memory. Stack objects of more than 1 GiB in one function are refused (`asmjit` on AArch64: 16 MiB).
 
 - A `val<T>` is smaller, 8 bytes for a `val<int32_t>` and 16 for a pointer (24 before), and has no virtual functions:
   `val_base` is gone. `nautilus/any_val.hpp` has `val_view` and `any_val` for vals of several types behind one, with `isa`,
@@ -41,6 +43,10 @@
   that code after it checked the arguments (`engine.tiered.specialize`, `engine.tiered.maxVariants`,
   `CompiledModule::functionStatus`, `promote(name)`). With the specialization plugin, also for the sign of an argument.
 - Explicit control flow: `If`, `While`, `For` (`nautilus/control_flow.hpp`).
+- Loop attributes: `For` and `While` take a `LoopAttributes` (`nautilus_set_loop_attributes` in C), with which one loop
+  asks for vector code or refuses it, promises that its accesses do not overlap, and says how often LLVM should unroll
+  it ([control-flow.md](docs/control-flow.md#explicit-control-flow)). A native `for` or `while` says the same with
+  `annotateLoop` in its body.
 - Named modules that import functions of other modules, and inlining across modules.
 - Saving, inspecting and loading compiled modules (`nautilus/ModuleImage.hpp`), portable pointers and runtime bindings.
 - Artifacts with native code (`saveArtifact`), on Linux x86-64 and AArch64.

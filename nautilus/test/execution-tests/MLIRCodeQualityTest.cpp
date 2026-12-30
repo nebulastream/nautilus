@@ -3,6 +3,7 @@
 #if defined(ENABLE_TRACING) && defined(ENABLE_MLIR_BACKEND)
 
 #include "nautilus/Engine.hpp"
+#include "nautilus/control_flow.hpp"
 #include "nautilus/function.hpp"
 #include "nautilus/nautilus_function.hpp"
 #include "nautilus/static.hpp"
@@ -18,6 +19,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <limits>
+#include <numeric>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -654,6 +656,80 @@ val<long> callsExportedFunction(val<long> x) {
 } // namespace
 
 // Looking up the names of native functions is slow, so only a module that somebody inspects has them.
+namespace {
+
+/// The sum of a column, in a loop of which its author says @p attributes.
+template <LoopAttributes::Vectorize VECTORIZE, uint16_t UNROLL>
+val<int64_t> sumOfColumn(val<int64_t*> data, val<int64_t> n) {
+	val<int64_t> sum = 0;
+	For(
+	    val<int64_t>(0), n, [&](val<int64_t> i) { sum = sum + *(data + i); },
+	    LoopAttributes {.vectorize = VECTORIZE, .unroll = UNROLL});
+	return sum;
+}
+
+} // namespace
+
+TEST_CASE("MLIR code: LLVM is told what the author of a loop wished for it") {
+	using Vectorize = LoopAttributes::Vectorize;
+	const NautilusEngine engine(mlirOptions());
+	std::vector<int64_t> data(1003);
+	for (size_t i = 0; i < data.size(); ++i) {
+		data[i] = static_cast<int64_t>(i * 7) - 500;
+	}
+	const int64_t expected = std::accumulate(data.begin(), data.end(), int64_t {0});
+	const auto sums = [&](auto& function) {
+		for (const size_t n : {size_t {0}, size_t {1}, size_t {7}, data.size()}) {
+			if (function(data.data(), static_cast<int64_t>(n)) !=
+			    std::accumulate(data.begin(), data.begin() + static_cast<std::ptrdiff_t>(n), int64_t {0})) {
+				return false;
+			}
+		}
+		return function(data.data(), static_cast<int64_t>(data.size())) == expected;
+	};
+	const auto vectors = [](const std::string& ir) {
+		return linesWith(ir, {" x i64>"});
+	};
+
+	SECTION("nothing said: no annotation, and LLVM decides") {
+		auto plain = engine.registerFunction(sumOfColumn<Vectorize::Default, 0>);
+		CHECK(sums(plain));
+		CHECK(linesWith(llvmIR(plain, "before_llvm_optimization"), {"!llvm.loop"}) == 0);
+		CHECK(vectors(llvmIR(plain)) != 0);
+	}
+	SECTION("a loop that is to stay as it is") {
+		auto scalar = engine.registerFunction(sumOfColumn<Vectorize::Disable, 1>);
+		CHECK(sums(scalar));
+		const auto before = llvmIR(scalar, "before_llvm_optimization");
+		CHECK(linesWith(before, {"br ", "!llvm.loop"}) == 1);
+		CHECK(linesWith(before, {"llvm.loop.vectorize.enable", "i1 false"}) == 1);
+		CHECK(linesWith(before, {"llvm.loop.unroll.disable"}) == 1);
+		// one load and one add are all there is
+		const auto after = llvmIR(scalar);
+		CHECK(vectors(after) == 0);
+		CHECK(linesWith(after, {" = load i64"}) == 1);
+	}
+	SECTION("a loop with four copies of its body and no vectors") {
+		auto unrolled = engine.registerFunction(sumOfColumn<Vectorize::Disable, 4>);
+		CHECK(sums(unrolled));
+		const auto before = llvmIR(unrolled, "before_llvm_optimization");
+		CHECK(linesWith(before, {"llvm.loop.unroll.count", "i32 4"}) == 1);
+		CHECK(linesWith(before, {"llvm.loop.unroll.disable"}) == 0);
+		const auto after = llvmIR(unrolled);
+		CHECK(vectors(after) == 0);
+		// four in the loop, and those of the loop for the rows that are left
+		CHECK(linesWith(after, {" = load i64"}) >= 4);
+	}
+	SECTION("a loop that asks for vectors") {
+		auto asked = engine.registerFunction(sumOfColumn<Vectorize::Enable, 0>);
+		CHECK(sums(asked));
+		const auto before = llvmIR(asked, "before_llvm_optimization");
+		CHECK(linesWith(before, {"llvm.loop.vectorize.enable", "i1 true"}) == 1);
+		CHECK(linesWith(before, {"llvm.loop.unroll"}) == 0);
+		CHECK(vectors(llvmIR(asked)) != 0);
+	}
+}
+
 TEST_CASE("MLIR names native callees only when the module is inspected") {
 	struct Case {
 		const char* description;

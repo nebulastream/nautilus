@@ -49,34 +49,6 @@ int64_t statistic(const compiler::CompilationStatistics& stats, const std::strin
 	return std::get<int64_t>(*value);
 }
 
-/// A new directory that is the process's temporary directory while this object lives.
-class ProcessTemporaryDirectory {
-public:
-	ProcessTemporaryDirectory() {
-		if (const char* value = std::getenv("TMPDIR")) {
-			previous_ = value;
-		}
-		::setenv("TMPDIR", directory_.path().c_str(), 1);
-	}
-	~ProcessTemporaryDirectory() {
-		if (previous_) {
-			::setenv("TMPDIR", previous_->c_str(), 1);
-		} else {
-			::unsetenv("TMPDIR");
-		}
-	}
-	ProcessTemporaryDirectory(const ProcessTemporaryDirectory&) = delete;
-	ProcessTemporaryDirectory& operator=(const ProcessTemporaryDirectory&) = delete;
-
-	[[nodiscard]] std::filesystem::path path() const {
-		return directory_.path();
-	}
-
-private:
-	testing::TemporaryDirectory directory_;
-	std::optional<std::string> previous_;
-};
-
 } // namespace
 
 TEST_CASE("no pass runs on a default compile: irPasses.pipelineIterations is 0", "[passes][statistics]") {
@@ -98,7 +70,7 @@ TEST_CASE("no pass runs on a default compile: irPasses.pipelineIterations is 0",
 TEST_CASE("dump.after_each_nir_pass writes the NIR of every pass that changed the module", "[passes][dump]") {
 	// A temporary directory of its own: the backend part of a compile dumps under another unit id than the one in the
 	// statistics, so the test looks at everything that is written.
-	const ProcessTemporaryDirectory temporary;
+	const testing::ProcessTemporaryDirectory temporary;
 	const auto filesOf = [&](const engine::Options& options) {
 		NautilusEngine engine(options);
 		auto caller = engine.registerFunction(optionalCaller);
@@ -147,7 +119,7 @@ TEST_CASE("dump.graph draws a function with a stack slot", "[passes][dump]") {
 	const bool full = GENERATE(false, true);
 	for (const auto& backend : backends()) {
 		INFO(backend << " " << type << (full ? " full" : ""));
-		const ProcessTemporaryDirectory temporary;
+		const testing::ProcessTemporaryDirectory temporary;
 		Options options;
 		options.setOption("engine.backend", backend);
 		options.setOption("dump.graph", true);

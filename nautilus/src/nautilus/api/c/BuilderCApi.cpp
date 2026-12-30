@@ -2,6 +2,7 @@
 #include "nautilus/api/c/CallAdapters.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Printer.hpp"
+#include "nautilus/nir/Records.hpp"
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -966,6 +967,14 @@ NautilusStatus nautilus_end_loop(NautilusFunctionRef function) {
 		f.scopes.pop_back();
 		f.scopes.pop_back();
 		f.recorder->endLoop();
+	});
+}
+
+NautilusStatus nautilus_set_loop_attributes(NautilusFunctionRef function, NautilusLoopAttributes attributes) {
+	return buildStatus(function, [&](Function& f) {
+		require(nautilus::nir::validLoopAttributes(attributes),
+		        "unknown loop attributes, or NAUTILUS_LOOP_VECTORIZE with NAUTILUS_LOOP_NO_VECTORIZE");
+		check(f.recorder->setLoopAttributes(attributes), NAUTILUS_ERROR_INVALID_STATE, "no loop is open");
 	});
 }
 

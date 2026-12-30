@@ -52,4 +52,38 @@ PROGRAM_TEST_WITH("stack-object-tests/alignment", ({.interpreter = false}), alig
 	CHECK(f(uint64_t {10}) == 6 * 10 + 15);
 }
 
+// Objects that are larger than a page, for which the prologue touches the frame page by page: all the arguments, also
+// those on the stack, are still what the caller passed.
+
+template <size_t Size>
+struct Sized {
+	uint64_t values[Size / sizeof(uint64_t)];
+};
+
+template <class T>
+val<uint64_t> largeObject(val<uint64_t> a, val<uint64_t> b, val<uint64_t> c, val<uint64_t> d, val<uint64_t> e,
+                          val<uint64_t> f, val<uint64_t> g, val<uint64_t> h, val<uint64_t> i, val<uint64_t> j) {
+	auto object = nautilus::details::nautilus_alloca<T>();
+	auto aligned = nautilus::details::nautilus_alloca<Aligned<64>>();
+	val<uint64_t> wrong = invoke(fillAndCheck<Aligned<64>>, aligned, a) + invoke(fillAndCheck<T>, object, b);
+	return wrong * 1000000 + invoke(valueOf<Aligned<64>>, aligned) + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g +
+	       8 * h + 9 * i + 10 * j;
+}
+
+template <class F>
+void checkLargeObject(F&& f) {
+	const uint64_t one = 1;
+	CHECK(f(one, one * 2, one * 3, one * 4, one * 5, one * 6, one * 7, one * 8, one * 9, one * 10) == 385);
+}
+
+PROGRAM_TEST_WITH("stack-object-tests/almostAPage", ({.interpreter = false}), largeObject<Sized<3968>>) {
+	checkLargeObject(f);
+}
+PROGRAM_TEST_WITH("stack-object-tests/aPage", ({.interpreter = false}), largeObject<Sized<4096>>) {
+	checkLargeObject(f);
+}
+PROGRAM_TEST_WITH("stack-object-tests/manyPages", ({.interpreter = false}), largeObject<Sized<100000>>) {
+	checkLargeObject(f);
+}
+
 }} // namespace nautilus::engine

@@ -125,6 +125,18 @@ HostEnvironment hostEnvironmentFor(const link::ImportLink* importLink, const eng
 	return host;
 }
 
+void checkStackSlots(std::span<const nir::AllocaRecord> allocas, const char* backend, uint64_t limit) {
+	uint64_t total = 0;
+	for (const auto& alloca : allocas) {
+		total += uint64_t {alloca.size} + alloca.align;
+	}
+	if (total > limit) {
+		throw NotImplementedException(std::string(backend) + ": the stack slots of a function take " +
+		                              std::to_string(total) + " bytes, more than the limit of " +
+		                              std::to_string(limit));
+	}
+}
+
 void* resolvePointer(const nir::Module& module, uint32_t pointerIndex, const HostEnvironment& host) {
 	const auto& record = module.pointers.at(pointerIndex);
 	switch (static_cast<nir::PointerMode>(record.mode)) {

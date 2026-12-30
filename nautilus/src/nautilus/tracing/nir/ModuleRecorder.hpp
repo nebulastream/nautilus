@@ -52,6 +52,9 @@ public:
 
 	/// Opens the condition part of a loop, which runs before every iteration.
 	void beginLoop();
+	/// Records @p attributes (13 §4.3.1) with the header of the innermost open loop, in any of its parts. Returns false
+	/// if no loop is open.
+	bool setLoopAttributes(uint32_t attributes);
 	/// Ends the condition part and opens the body.
 	void loopWhile(const TypedValueRef& condition, double probability = -1.0);
 	/// Ends the body and opens the step, which runs after the body and on `continueLoop`.

@@ -334,6 +334,12 @@ NAUTILUS_C_API NautilusValue nautilus_begin_for(NautilusFunctionRef function, Na
                                                 NautilusValue step);
 NAUTILUS_C_API NautilusStatus nautilus_end_for(NautilusFunctionRef function);
 
+/* Says `attributes` (nautilus/c/common.h) about the innermost open loop, a nautilus_begin_loop() or a
+ * nautilus_begin_for(): anywhere between its begin and its end, and the last call counts. Fails with
+ * NAUTILUS_ERROR_INVALID_STATE if no loop is open. */
+NAUTILUS_C_API NautilusStatus nautilus_set_loop_attributes(NautilusFunctionRef function,
+                                                           NautilusLoopAttributes attributes);
+
 /* Leaves the innermost loop, or starts its next iteration; valid in the body of a loop. As after `return`, the
  * operations that follow in the same arm or body are unreachable: they are checked but not recorded. */
 NAUTILUS_C_API NautilusStatus nautilus_build_break(NautilusFunctionRef function);

@@ -65,6 +65,7 @@ void prepare(Fn& f, uint32_t function) {
 	f.soleUser.assign(n, nir::NONE);
 	f.foldRoot.assign(n, nir::NONE);
 	const auto& record = m_.functions[function];
+	nirbackend::checkStackSlots(m_.functionAllocas(function), "asmjit", maxStackSlotBytes<x86::Compiler>());
 	f.allocas.assign(record.allocaCount, std::nullopt);
 	for (uint32_t b = 0; b < f.blocks.size(); ++b) {
 		for (uint32_t i = 0; i < f.blocks[b].count; ++i) {
