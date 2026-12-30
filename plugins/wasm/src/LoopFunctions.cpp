@@ -237,6 +237,7 @@ private:
 		std::vector<uint32_t> body;                         ///< block indices in layout order
 		std::vector<Value> parameters;                      ///< of the header
 		std::vector<Value> inputs;                          ///< values from ahead of the loop
+		std::vector<MInst> constants;                       ///< vectors of constants from there, made again
 		std::vector<std::pair<uint32_t, uint32_t>> allocas; ///< the `alloca`s in the loop: the uid and the slot
 		std::vector<Value> outputs;                         ///< values of the loop that are used behind it
 		std::vector<Exit> exits;
@@ -296,7 +297,13 @@ private:
 				passes::forEachValue(mi, [&](const Ref& ref) {
 					if (nir::isValueRef(ref) && !inside(blockOf[ref]) && !seen[ref]) {
 						seen[ref] = 1;
-						task.inputs.push_back({ref, types[ref]});
+						const auto* made = definitionIn(fn_.blocks[blockOf[ref]], ref);
+						if (made != nullptr && VectorWriter::isVector(types[ref]) && nir::isConstRef(made->inst.a) &&
+						    made->inst.op == VectorWriter::splatOperation()) {
+							task.constants.push_back(*made); // code is shorter, and faster, with a known operand
+						} else {
+							task.inputs.push_back({ref, types[ref]});
+						}
 					}
 				});
 			}
@@ -559,6 +566,10 @@ private:
 		for (const auto& parameter : task.parameters) {
 			state.push_back(entry.parameter(parameter.type));
 			signature.push_back(typeWord(parameter.type));
+		}
+
+		for (const auto& mi : task.constants) {
+			entry.add(mi.inst.op, static_cast<TypeId>(mi.inst.type), mi.inst.a, 0, 0, 0, {}, mi.uid);
 		}
 
 		const Slots parameterSlots(task.parameters), outputSlots(task.outputs);

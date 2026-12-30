@@ -118,14 +118,15 @@ struct MaskParts {
 struct Memory {
 	Table<CodeKey, Ref> known; ///< the instructions made so far
 	Table<Ref, Val> values;
-	Table<Ref, MaskParts> maskParts;         ///< the masks that maskAnd and maskOr have made
-	Table<std::pair<Ref, Ref>, bool> within; ///< the answers of within()
-	Table<Ref, double> chance;               ///< how likely a row is in a mask, where the branch says it
-	Table<Ref, Ref> oneIf;                   ///< an integer vector that is 1 where the mask is set, else 0
-	Table<Ref, std::pair<Ref, Ref>> valueIf; ///< a float vector that is a value where the mask is set, else +0
-	Table<Ref, AddressKey> gathered;         ///< a gathered vector and where it comes from
-	Table<Ref, std::pair<Ref, Ref>> sums;    ///< a vector and the two it is the sum of
-	std::vector<uint32_t> used;              ///< by uid: the round in which it was found to be used
+	Table<Ref, MaskParts> maskParts;              ///< the masks that maskAnd and maskOr have made
+	Table<std::pair<Ref, Ref>, bool> within;      ///< the answers of within()
+	Table<Ref, double> chance;                    ///< how likely a row is in a mask, where the branch says it
+	Table<Ref, Ref> oneIf;                        ///< an integer vector that is 1 where the mask is set, else 0
+	Table<Ref, std::pair<Ref, Ref>> valueIf;      ///< a float vector that is a value where the mask is set, else +0
+	Table<Ref, std::pair<Ref, uint8_t>> extended; ///< an integer vector, what it is the extension of, and how
+	Table<Ref, AddressKey> gathered;              ///< a gathered vector and where it comes from
+	Table<Ref, std::pair<Ref, Ref>> sums;         ///< a vector and the two it is the sum of
+	std::vector<uint32_t> used;                   ///< by uid: the round in which it was found to be used
 	uint32_t round = 0;
 
 	void clear() {
@@ -136,6 +137,7 @@ struct Memory {
 		chance.clear();
 		oneIf.clear();
 		valueIf.clear();
+		extended.clear();
 		gathered.clear();
 		sums.clear();
 	}
@@ -971,6 +973,20 @@ private:
 		return vector(VOp::Select, vectorOf(type), mask, yes, no);
 	}
 
+	/// `mask ? value : 0`.
+	Ref valueOrZero(Ref mask, Ref value, TypeId type) {
+		// Where a mask is a vector of lanes it has to be extended with the value. It is less work to clear the lanes
+		// ahead of the extension.
+		if (const auto* narrow = memory_.extended.find(value);
+		    narrow != nullptr && config_.target.isa == VectorTarget::Isa::Wasm) {
+			const auto [from, kind] = *narrow;
+			const auto elem = simd::shapeOf(e_.typeOf(from))->elem;
+			const Ref cleared = vector(VOp::Select, vectorOf(elem), mask, from, splat(elem, 0));
+			return vector(VOp::Cast, vectorOf(type), cleared, 0, 0, kind);
+		}
+		return vector(VOp::Select, vectorOf(type), mask, value, splat(type, 0));
+	}
+
 	/// `condition ? yes : no` where the condition compares a value with a state: a minimum or maximum, or nothing.
 	Val choose(const Val& condition, const Val& yes, const Val& no, Ref mask) {
 		const auto isState = [&](const Val& v) {
@@ -1244,6 +1260,9 @@ private:
 			const auto r = lane(vector(VOp::Cast, vectorOf(type), v[0], 0, 0, static_cast<uint8_t>(kind)), type);
 			if (const auto* mask = memory_.oneIf.find(v[0]); nir::isIntegerExtension(kind) && mask != nullptr) {
 				memory_.oneIf.set(r.ref, Ref(*mask));
+			}
+			if (nir::isIntegerExtension(kind)) {
+				memory_.extended.set(r.ref, {v[0], static_cast<uint8_t>(kind)});
 			}
 			return r;
 		}
@@ -1772,8 +1791,7 @@ private:
 					const Ref from = keep.next;
 					keep.next = body([&] { return e_.add(from, by); });
 				} else {
-					const Ref zero = splat(type, 0);
-					const Ref v = u.mask == NONE ? u.value : vector(VOp::Select, vectorOf(type), u.mask, u.value, zero);
+					const Ref v = u.mask == NONE ? u.value : valueOrZero(u.mask, u.value, type);
 					keep.sum = keep.sum == NONE ? v : vector(VOp::Add, vectorOf(type), keep.sum, v);
 				}
 			}

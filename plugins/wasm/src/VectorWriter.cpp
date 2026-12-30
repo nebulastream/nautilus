@@ -149,6 +149,9 @@ uint16_t VectorWriter::loadOperation() {
 uint16_t VectorWriter::storeOperation() {
 	return simd::opcodeOf(VOp::Store);
 }
+uint16_t VectorWriter::splatOperation() {
+	return simd::opcodeOf(VOp::Splat);
+}
 void VectorWriter::forEachScalar(const nir::Inst& inst, const std::function<void(nir::Ref, bool, bool)>& f) const {
 	if (!simd::isVectorOp(inst.op)) {
 		return;
@@ -367,6 +370,11 @@ void VectorWriter::bits(Ref ref) {
 	const uint32_t bytes = maskWidth(shapeOf(ref).lanes);
 	mask(ref, bytes, 0);
 	simdOp(v::INTEGERS[logOf(bytes)] + v::BITMASK);
+}
+bool VectorWriter::isZero(Ref ref) const {
+	const auto* inst = definition(ref);
+	return inst != nullptr && simd::vopOf(inst->op) == VOp::Splat && nir::isConstRef(inst->a) &&
+	       m_.consts.record(inst->a).bits == 0;
 }
 bool VectorWriter::isAllOn(Ref ref) const {
 	const auto* inst = definition(ref);
@@ -1127,6 +1135,11 @@ void VectorWriter::write(uint32_t id, uint32_t result) {
 	case VOp::Select:
 		each([&](uint32_t p) {
 			part(inst.b, p);
+			if (isZero(inst.c)) {
+				mask(inst.a, nir::sizeOf(shape.elem), p);
+				simdOp(v::AND);
+				return;
+			}
 			part(inst.c, p);
 			mask(inst.a, nir::sizeOf(shape.elem), p);
 			simdOp(v::BITSELECT);
@@ -1234,6 +1247,9 @@ uint16_t VectorWriter::loadOperation() {
 	return 0;
 }
 uint16_t VectorWriter::storeOperation() {
+	return 0;
+}
+uint16_t VectorWriter::splatOperation() {
 	return 0;
 }
 void VectorWriter::write(uint32_t, uint32_t) {

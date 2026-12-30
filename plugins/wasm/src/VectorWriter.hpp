@@ -53,6 +53,7 @@ public:
 	static uint32_t memoryBytes(nir::TypeId type);
 	static uint16_t loadOperation();
 	static uint16_t storeOperation();
+	static uint16_t splatOperation();
 	/// Calls `f(ref, isAddress, severalTimes)` for the operands that are scalars; the last one says that the code
 	/// for the operation reads the operand more than once, so that it has to be in a local.
 	void forEachScalar(const nir::Inst& inst, const std::function<void(nir::Ref, bool, bool)>& f) const;
@@ -108,6 +109,8 @@ private:
 	void addressOp(op::IntOp operation);
 
 	void part(Ref ref, uint32_t p);
+	/// Whether all bytes of a vector are 0.
+	bool isZero(Ref ref) const;
 	void repeated(TypeId elem, uint64_t bits);
 	static uint32_t maskWidth(uint32_t lanes) {
 		return 16 / lanes;
