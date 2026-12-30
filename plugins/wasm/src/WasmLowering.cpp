@@ -4,8 +4,13 @@
 #include "nautilus/nir/Inst.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <functional>
 #include <map>
+#include <numeric>
+#include <queue>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -1004,7 +1009,7 @@ private:
 		return low_[id] ? ValType::I32 : valueType(static_cast<TypeId>(insts_[id].type));
 	}
 
-	/// Use counts, the values that stay on the operand stack, and the locals of the others.
+	/// Use counts, the values that stay on the operand stack, and the locals of the parameters.
 	void analyze() {
 		const auto n = static_cast<uint32_t>(insts_.size());
 		useCount_.assign(n, 0);
@@ -1082,17 +1087,146 @@ private:
 				local_[blocks_[0].first + p] = p;
 			}
 		}
-		// locals of one type are neighbours, so that their declaration is four entries
-		for (const ValType type : {ValType::I32, ValType::I64, ValType::F32, ValType::F64}) {
-			for (uint32_t i = 0; i < n; ++i) {
+	}
+
+	/// The locals of the values that are not kept on the stack. Values that are never needed at the same time share
+	/// one: engines keep the state of every local for every branch, which one local per value makes quadratic.
+	///
+	/// A value lives from its definition to its last use, with the blocks in reverse postorder. If a branch
+	/// back leads to a block in between, it also lives up to that branch: the code from there on may need it again. As
+	/// a definition dominates its uses and forward branches lead forward in the order, that covers every point at which
+	/// the value is needed, whatever the structure of the loops is.
+	void assignLocals() {
+		const auto n = static_cast<uint32_t>(insts_.size());
+		// an instruction reads at the even position and writes at the odd one after it
+		std::vector<uint32_t> position(n, NONE);
+		uint32_t next = 0;
+		for (const uint32_t b : order_.blocks) {
+			for (uint32_t k = 0; k < blocks_[b].count; ++k) {
+				position[blocks_[b].first + k] = next;
+				next += 2;
+			}
+		}
+		// the start of each block that is branched back to, and the end of the last block that does it
+		std::vector<std::pair<uint32_t, uint32_t>> backward;
+		for (const uint32_t b : order_.blocks) {
+			uint32_t end = 0;
+			for (const uint32_t from : predecessors_[b]) {
+				if (order_.index[from] != NONE && order_.index[from] >= order_.index[b]) {
+					end = std::max(end, position[blocks_[from].first + blocks_[from].count - 1] + 1);
+				}
+			}
+			if (end != 0) {
+				backward.emplace_back(position[blocks_[b].first], end);
+			}
+		}
+
+		std::vector<uint32_t> lastUse(n, 0);
+		// a value and the block parameter that it is passed to: in the same local, nothing has to be copied
+		std::vector<uint32_t> partner(n, NONE);
+		auto passed = [&](uint32_t target, std::span<const uint32_t> arguments) {
+			for (uint32_t i = 0; i < arguments.size(); ++i) {
+				if (const uint32_t parameter = blocks_[target].first + i; nir::isValueRef(arguments[i])) {
+					partner[parameter] = arguments[i];
+					partner[arguments[i]] = parameter;
+				}
+			}
+		};
+		for (const uint32_t b : order_.blocks) {
+			for (uint32_t i = blocks_[b].first + blocks_[b].argCount; i < blocks_[b].first + blocks_[b].count; ++i) {
 				const auto& inst = insts_[i];
-				if (local_[i] != NONE || inline_[i] || !producesValue(inst)) {
+				// what is kept on the stack is computed where it is used
+				const uint32_t use = position[inline_[i] ? evalPosition_[i] : i];
+				nir::forEachRef(inst, m_.extra.data(), nir::Level::SSA, [&](const nir::Ref& ref) {
+					if (nir::isValueRef(ref)) {
+						lastUse[ref] = std::max(lastUse[ref], use);
+					}
+				});
+				if (static_cast<N>(inst.op) == N::Br) {
+					const uint32_t* list = m_.extra.data() + inst.c;
+					passed(inst.a, {list + 1, list[0]});
+				} else if (static_cast<N>(inst.op) == N::CondBr) {
+					const auto list = nir::condBrList(m_.extra.data() + inst.c);
+					passed(inst.b, {list.trueArgs().data(), list.trueArgc()});
+					passed(list.falseBlock(), {list.falseArgs().data(), list.falseArgc()});
+				}
+			}
+		}
+		auto endOf = [&](uint32_t id, uint32_t start) {
+			uint32_t end = std::max(lastUse[id], start);
+			for (auto branch = std::upper_bound(backward.begin(), backward.end(), std::pair {start, NONE});
+			     branch != backward.end() && branch->first <= end; ++branch) {
+				end = std::max(end, branch->second);
+			}
+			return end;
+		};
+
+		struct Local {
+			ValType type;
+			bool free;
+		};
+		std::vector<Local> locals;                       // the parameters, then the others
+		std::array<std::vector<uint32_t>, 4> freeLocals; // by type; may contain some that are in use again
+		auto freeOf = [&](ValType type) -> std::vector<uint32_t>& {
+			return freeLocals[type == ValType::I32 ? 0 : type == ValType::I64 ? 1 : type == ValType::F32 ? 2 : 3];
+		};
+		using Use = std::pair<uint32_t, uint32_t>; // the end, and the local
+		std::priority_queue<Use, std::vector<Use>, std::greater<>> used;
+		for (uint32_t p = 0; p < paramCount_; ++p) {
+			const uint32_t id = blocks_[0].first + p;
+			locals.push_back({heldType(id), false});
+			if (local_[id] == p) {
+				used.emplace(endOf(id, 0), p);
+			} // else its value is moved to another local at the entry
+		}
+		for (const uint32_t b : order_.blocks) {
+			const auto& block = blocks_[b];
+			for (uint32_t i = block.first; i < block.first + block.count; ++i) {
+				const bool parameter = i - block.first < block.argCount;
+				if (local_[i] != NONE || inline_[i] || !producesValue(insts_[i]) || (useCount_[i] == 0 && !parameter)) {
 					continue;
 				}
-				const bool blockArgument = static_cast<N>(inst.op) == N::BlockArg;
-				if ((useCount_[i] != 0 || blockArgument) && heldType(i) == type) {
-					local_[i] = newLocal(type);
+				// the parameters of a block are written together, before anything in it
+				const uint32_t start = parameter ? position[block.first] : position[i] + 1;
+				for (; !used.empty() && used.top().first < start; used.pop()) {
+					const uint32_t local = used.top().second;
+					locals[local].free = true;
+					freeOf(locals[local].type).push_back(local);
 				}
+				const ValType type = heldType(i);
+				auto& candidates = freeOf(type);
+				uint32_t local = partner[i] == NONE ? NONE : local_[partner[i]];
+				if (local != NONE && !(locals[local].free && locals[local].type == type)) {
+					local = NONE;
+				}
+				for (; local == NONE && !candidates.empty(); candidates.pop_back()) {
+					if (locals[candidates.back()].free) {
+						local = candidates.back();
+					}
+				}
+				if (local == NONE) {
+					local = static_cast<uint32_t>(locals.size());
+					locals.push_back({type, true});
+				}
+				locals[local].free = false;
+				local_[i] = local;
+				used.emplace(endOf(i, start), local);
+			}
+		}
+
+		// locals of one type are neighbours, so that their declaration is four entries
+		std::vector<uint32_t> index(locals.size());
+		std::iota(index.begin(), index.begin() + paramCount_, 0);
+		for (const ValType type : {ValType::I32, ValType::I64, ValType::F32, ValType::F64}) {
+			for (uint32_t local = paramCount_; local < locals.size(); ++local) {
+				if (locals[local].type == type) {
+					index[local] = newLocal(type);
+				}
+			}
+		}
+		for (auto& local : local_) {
+			if (local != NONE) {
+				local = index[local];
 			}
 		}
 	}
@@ -1951,9 +2085,13 @@ private:
 		actions_.push_back(action);
 	}
 
+	/// Whether an argument of an edge is somewhere else than in the local of the parameter.
+	bool isCopied(uint32_t target, uint32_t i, nir::Ref arg) const {
+		return !nir::isValueRef(arg) || inline_[arg] || local_[arg] != local_[blocks_[target].first + i];
+	}
 	bool copies(uint32_t target, const uint32_t* args, uint32_t argc) const {
 		for (uint32_t i = 0; i < argc; ++i) {
-			if (args[i] != blocks_[target].first + i) {
+			if (isCopied(target, i, args[i])) {
 				return true;
 			}
 		}
@@ -1964,12 +2102,12 @@ private:
 	/// before any is written.
 	void emitCopies(uint32_t target, const uint32_t* args, uint32_t argc) {
 		for (uint32_t i = 0; i < argc; ++i) {
-			if (args[i] != blocks_[target].first + i) {
+			if (isCopied(target, i, args[i])) {
 				emitValue(args[i], low_[blocks_[target].first + i]);
 			}
 		}
 		for (uint32_t i = argc; i-- > 0;) {
-			if (args[i] != blocks_[target].first + i) {
+			if (isCopied(target, i, args[i])) {
 				localSet(local_[blocks_[target].first + i]);
 			}
 		}
@@ -2210,6 +2348,7 @@ private:
 
 		analyze();
 		analyzeControlFlow();
+		assignLocals();
 		hasAllocas_ = record.allocaCount != 0;
 		hasPads_ = std::any_of(blocks_.begin(), blocks_.end(),
 		                       [](const auto& block) { return (block.flags & nir::BLOCK_LANDING_PAD) != 0; });
