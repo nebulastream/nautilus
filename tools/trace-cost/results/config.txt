@@ -1,0 +1,3 @@
+trace-cost f648a11d, built -O2 with clang++-22 against Nautilus claude/merge-divergence-0.4 1dfb7836 (Release, inst-div),
+backend tbc, tracing.exploreSeed=0, 41 repetitions per function and configuration (median of tracing.ms), two runs,
+pinned with taskset -c 4. checks=false: tracing.checkOperands=false, tracing.checkDivergence=false; checks=true: both on.
