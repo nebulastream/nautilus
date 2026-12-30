@@ -75,7 +75,9 @@ if [ ${#files[@]} -eq 0 ]; then
 fi
 printf 'clang-tidy on the changed lines of %s\n' "${files[*]}"
 
-git diff -U0 --no-color "$merge_base" -- "${files[@]}" \
+# With the old names of the files that moved: without them git takes each for a new file, all of whose lines changed.
+mapfile -t moved < <(git diff -M --name-status --diff-filter=R "$merge_base" -- '*.cpp' | cut -f2)
+git diff -M -U0 --no-color "$merge_base" -- "${files[@]}" "${moved[@]}" \
 	| "$diff_tool" -p1 -path "$build" -clang-tidy-binary "$(command -v "$tidy")" -j "$(getconf _NPROCESSORS_ONLN)" -quiet \
 	|| status=1
 exit $status
