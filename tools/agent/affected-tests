@@ -90,8 +90,7 @@ RULES = [
     (r"^plugins/rust/", [], [RUST_TEST]),
     (r"^(nautilus|plugins/[^/]+)/include/nautilus/c/|^plugins/rust/bindgen/", [], [RUST_BINDINGS, RUST_TEST]),
     # the build for WebAssembly, which needs Emscripten
-    (r"^plugins/wasm/engine/", [], [WASM_TEST]),
-    (r"^plugins/wasm/(src|include)/", [], [WASM_TEST]),
+    (r"^plugins/wasm/(engine|src|include)/", [], [WASM_TEST]),
     # the library, by subsystem
     (r"^nautilus/src/nautilus/nir/", [NIR, EXECUTION, PROGRAM], []),
     (r"^nautilus/src/nautilus/(api/c/|tracing/nir/)", [C_API], []),

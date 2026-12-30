@@ -1,6 +1,7 @@
 // The step before the lowering that makes functions of loops, so that an engine can replace their code while they run.
 #include "Backends.hpp"
 #include "LoopFunctions.hpp"
+#include "NirPrograms.hpp"
 #include "TemporaryDirectory.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include "nautilus/nir/Printer.hpp"
@@ -13,6 +14,7 @@
 #include <sstream>
 
 using namespace nautilus;
+using nautilus::wasm::test::nirPrograms;
 using wasm::detail::outlineLoops;
 
 namespace {
@@ -96,11 +98,11 @@ TEST_CASE("Wasm: the .nir programs with functions for their loops", "[wasm]") {
 	const std::string command =
 	    std::string("'") + NAUTILUS_NIR_RUN + "' --backend=" + testing::availableBackends().front() + " ";
 	size_t outlined = 0;
-	for (const auto& file : std::filesystem::directory_iterator(NAUTILUS_NIR_RUN_DIRECTORY)) {
-		std::ifstream in(file.path());
+	for (const auto& path : nirPrograms()) {
+		std::ifstream in(path);
 		std::stringstream text;
 		text << in.rdbuf();
-		INFO(file.path());
+		INFO(path);
 		for (const uint64_t first : {1, 3}) {
 			const auto module = outlineLoops(parse(text.str()), first);
 			if (!module) {
@@ -108,16 +110,16 @@ TEST_CASE("Wasm: the .nir programs with functions for their loops", "[wasm]") {
 			}
 			++outlined;
 			requireValid(*module);
-			const auto path = std::filesystem::path(directory.path()) /
-			                  (file.path().stem().string() + std::to_string(first) + ".nir");
-			std::ofstream out(path);
+			const auto changed =
+			    std::filesystem::path(directory.path()) / (path.stem().string() + std::to_string(first) + ".nir");
+			std::ofstream out(changed);
 			std::istringstream lines(text.str());
 			out << nir::print(*module);
 			for (std::string line; std::getline(lines, line);) {
 				out << (line.starts_with("; run") || line.starts_with("; log") ? line + "\n" : "");
 			}
 			out.close();
-			REQUIRE(std::system((command + "'" + path.string() + "'").c_str()) == 0);
+			REQUIRE(std::system((command + "'" + changed.string() + "'").c_str()) == 0);
 		}
 	}
 	REQUIRE(outlined > 10);

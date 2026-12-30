@@ -70,25 +70,23 @@ function(nautilus_add_test target)
 endfunction()
 
 if (EMSCRIPTEN)
-    # The other tests trace C++ functions, which is not possible in WebAssembly (docs/wasm-engine.md). The .nir programs
-    # below cover the backend.
-    add_subdirectory(c-api-tests)
-else ()
-    add_subdirectory(benchmark)
-    add_subdirectory(common)
-    add_subdirectory(program-tests)
-    add_subdirectory(execution-tests)
-    if (ENABLE_TRACING)
-        add_subdirectory(c-api-tests)
-        add_subdirectory(tracing-tests)
-    endif ()
-    add_subdirectory(val-tests)
-    add_subdirectory(api-compat)
-    add_subdirectory(nir-tests)
-    add_subdirectory(extension-tests)
-    add_subdirectory(pass-tests)
-    add_subdirectory(compile-fail)
+    return() # plugins/wasm/engine/test has the tests that can run there
 endif ()
+
+add_subdirectory(benchmark)
+add_subdirectory(common)
+add_subdirectory(program-tests)
+add_subdirectory(execution-tests)
+if (ENABLE_TRACING)
+    add_subdirectory(c-api-tests)
+    add_subdirectory(tracing-tests)
+endif ()
+add_subdirectory(val-tests)
+add_subdirectory(api-compat)
+add_subdirectory(nir-tests)
+add_subdirectory(extension-tests)
+add_subdirectory(pass-tests)
+add_subdirectory(compile-fail)
 
 # .nir run tests (docs/plans/nautilus-0.4/16-implementation-plan.md, M4.0, M4.1): modules with `; run` directives that
 # nautilus-nir-run compiles with a NIR backend and calls. The tbc backend runs each file as an interpreter in its default
@@ -102,29 +100,19 @@ function(nautilus_nir_run_tests directory)
     file(GLOB NIR_RUN_TESTS CONFIGURE_DEPENDS ${directory}/*.nir)
     foreach (file ${NIR_RUN_TESTS})
         get_filename_component(name ${file} NAME_WE)
-        if (ENABLE_TBC_BACKEND)
-            add_test(NAME nir-run-tbc-${name}
-                    COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp ${file})
-            add_test(NAME nir-run-tbc-switch-${name}
-                    COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=tbc.dispatch=switch ${file})
-            # the same files with every optional pass of the NIR pipeline on (M3.8): the directives must still hold
-            add_test(NAME nir-run-tbc-optional-${name}
-                    COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=ir.inline=true
-                    --option=ir.enableLICM=true
-                    --option=ir.enableStrengthReduction=true ${NIR_RUN_VECTORIZE} --option=simd.isa=scalar ${file})
-            add_test(NAME nir-run-tbc-calls-${name}
-                    COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=ir.inline=true
-                    --option=ir.enableLICM=true
-                    ${NIR_RUN_VECTORIZE} --option=simd.isa=calls ${file})
-        endif ()
-        if (EMSCRIPTEN)
-            # the backend of plugins/wasm/engine
-            add_test(NAME nir-run-wasm-${name}
-                    COMMAND nautilus-nir-run --backend=wasm ${file})
-            add_test(NAME nir-run-wasm-optional-${name}
-                    COMMAND nautilus-nir-run --backend=wasm --option=ir.inline=true --option=ir.enableLICM=true
-                    --option=ir.enableStrengthReduction=true ${NIR_RUN_VECTORIZE} ${file})
-        endif ()
+        add_test(NAME nir-run-tbc-${name}
+                COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp ${file})
+        add_test(NAME nir-run-tbc-switch-${name}
+                COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=tbc.dispatch=switch ${file})
+        # the same files with every optional pass of the NIR pipeline on (M3.8): the directives must still hold
+        add_test(NAME nir-run-tbc-optional-${name}
+                COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=ir.inline=true
+                --option=ir.enableLICM=true
+                --option=ir.enableStrengthReduction=true ${NIR_RUN_VECTORIZE} --option=simd.isa=scalar ${file})
+        add_test(NAME nir-run-tbc-calls-${name}
+                COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=ir.inline=true
+                --option=ir.enableLICM=true
+                ${NIR_RUN_VECTORIZE} --option=simd.isa=calls ${file})
         if (ENABLE_C_BACKEND AND TARGET dyncall_s)
             add_test(NAME nir-run-cpp-${name}
                     COMMAND nautilus-nir-run --backend=cpp ${file})
@@ -164,7 +152,7 @@ function(nautilus_nir_run_tests directory)
         endif ()
     endforeach ()
 endfunction()
-if (ENABLE_TBC_BACKEND OR EMSCRIPTEN)
+if (ENABLE_TBC_BACKEND)
     nautilus_nir_run_tests(${CMAKE_CURRENT_SOURCE_DIR}/data/nir-run)
 endif ()
 
@@ -205,7 +193,7 @@ endif ()
 
 # An installed Nautilus can be found, linked and run by another project. Not with a sanitizer, whose flags the project
 # would need too, and not in an interpreter-only build, where a division by zero is that of the host.
-if (ENABLE_COMPILER AND ENABLE_TRACING AND CMAKE_BUILD_TYPE AND NOT (EMSCRIPTEN OR ENABLE_ADDRESS_SANITIZER OR
+if (ENABLE_COMPILER AND ENABLE_TRACING AND CMAKE_BUILD_TYPE AND NOT (ENABLE_ADDRESS_SANITIZER OR
         ENABLE_THREAD_SANITIZER OR ENABLE_UB_SANITIZER OR ENABLE_LEAK_SANITIZER))
     add_test(NAME package-consumer
             COMMAND ${CMAKE_COMMAND} -DBUILD=${CMAKE_BINARY_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/package-test

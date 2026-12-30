@@ -21,32 +21,12 @@
 #include <random>
 #include <utility>
 #ifdef __EMSCRIPTEN__
-#include <emscripten.h>
 #include <unistd.h>
 #define NAUTILUS_TEST_GUARDED_ARRAY
 #elif defined(__unix__) || defined(__APPLE__)
 #include <sys/mman.h>
 #include <unistd.h>
 #define NAUTILUS_TEST_GUARDED_ARRAY
-#endif
-
-#ifdef __EMSCRIPTEN__
-// Calls element `index` of the function table with the words at `args`. `types` has a letter for the result and for
-// each parameter: v, i (i32), l (i64), f, d. WebAssembly checks the signature of an indirect call.
-// clang-format off
-EM_JS_DEPS(nautilus_vectorize_test, "$getWasmTableEntry,$UTF8ToString")
-EM_JS(void, nautilus_test_call, (double index, double types, double args, double result), {
-	const view = new DataView(HEAPU8.buffer);
-	const [returned, ...parameters] = UTF8ToString(types);
-	const get = { i: "getInt32", l: "getBigInt64", f: "getFloat32", d: "getFloat64" };
-	const value = getWasmTableEntry(index)(...parameters.map((type, i) => view[get[type]](args + 8 * i, true)));
-	const after = new DataView(HEAPU8.buffer);
-	after.setBigInt64(result, 0n, true);
-	if (returned !== "v") {
-		after[get[returned].replace("get", "set")](result, value, true);
-	}
-})
-// clang-format on
 #endif
 
 namespace nautilus::compiler {
@@ -100,44 +80,17 @@ uint64_t callCounted(Executable& code, const std::vector<uint64_t>& args) {
 	}
 }
 
-uint64_t call(Executable& code, const nir::Module& module, const VectorKernel& kernel,
-              const std::vector<uint64_t>& args) {
-	const auto& signature = module.signatures[module.functions[0].signature];
+uint64_t call(Executable& code, const VectorKernel& kernel, bool returnsDouble, const std::vector<uint64_t>& args) {
 #ifdef __EMSCRIPTEN__
-	const auto letter = [](nir::TypeWord word) {
-		switch (nir::typeOf(word)) {
-		case nir::TypeId::Void:
-			return 'v';
-		case nir::TypeId::I64:
-		case nir::TypeId::Ptr:
-			return 'l';
-		case nir::TypeId::F32:
-			return 'f';
-		case nir::TypeId::F64:
-			return 'd';
-		default:
-			return 'i';
-		}
-	};
-	std::string types(1, letter(signature.result));
-	for (uint32_t i = 0; i < signature.paramCount; ++i) {
-		types += letter(module.paramType(signature, i));
-	}
-	const auto address = [](const void* p) {
-		return static_cast<double>(reinterpret_cast<uintptr_t>(p));
-	};
+	// a function pointer needs the exact types of the kernel there
 	uint64_t result = 0;
-	nautilus_test_call(address(code.getInvocableFunctionPtr("kernel")), address(types.c_str()), address(args.data()),
-	                   address(&result));
-	static_cast<void>(kernel);
+	REQUIRE(code.getGenericInvocable("kernel")->invokeRaw(args.data(), args.size(), &result));
 	return result;
-#else
-	const bool returnsDouble = nir::typeOf(signature.result) == nir::TypeId::F64;
+#endif
 	if (kernel.args.back() == Arg::F64Bound) {
 		return returnsDouble ? callCounted<double, double>(code, args) : callCounted<uint64_t, double>(code, args);
 	}
 	return returnsDouble ? callCounted<double, void>(code, args) : callCounted<uint64_t, void>(code, args);
-#endif
 }
 
 /// The names of the backends of this build.
@@ -229,7 +182,7 @@ std::string check(const VectorKernel& kernel, const std::string& backendName, co
 	for (size_t run = 0; run < runs.size(); ++run) {
 		auto& [input, before, after, want] = runs[run];
 		std::copy(before.begin(), before.end(), input.memory.begin());
-		const uint64_t got = call(*code, original, kernel, input.args);
+		const uint64_t got = call(*code, kernel, returnsDouble, input.args);
 		const bool right = (want == got || (returnsDouble && testing::sameWord(want, got))) &&
 		                   std::equal(after.begin(), after.end(), input.memory.begin(), testing::sameWord);
 		INFO(kernel.name << " run " << run << "\n" << (right ? "" : nir::print(*module)));
@@ -483,7 +436,7 @@ func export @kernel : (ptr, ptr, ptr, ptr, ptr, i64) -> i64 {
 							std::fill_n(ps, end * size, std::byte {7});
 							std::fill_n(po, kept * size, std::byte {7});
 							const uint64_t got =
-							    call(*compiled.code, compiled.original, {"", {Arg::Rows}, "", true, true, ""}, args);
+							    call(*compiled.code, {"", {Arg::Rows}, "", true, true, ""}, false, args);
 							INFO("run " << run << ", " << rows << " rows, " << kept << " kept");
 							REQUIRE(want == kept);
 							REQUIRE(got == kept);

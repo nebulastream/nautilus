@@ -258,7 +258,6 @@ TEST_CASE("C API: a module compiles again, on other engines and on several threa
 		CHECK(callI64(executable, "add", {4}) == 7);
 	}
 
-#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
 	// one engine, a module per thread; the executables are called from all of them
 	const Engine engine(nautilus_engine_create(nullptr));
 	std::atomic<int> failures {0};
@@ -288,7 +287,6 @@ TEST_CASE("C API: a module compiles again, on other engines and on several threa
 		thread.join();
 	}
 	CHECK(failures == 0);
-#endif
 }
 
 TEST_CASE("C API: a function can have the name of one of the C library", "[c-api]") {

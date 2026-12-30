@@ -1,6 +1,7 @@
 // The step before the lowering that replaces small `if`s. What the result computes is tested by the .nir programs,
 // ifconversion.nir above all; here is which branches it replaces, and that the result is valid.
 #include "IfConversion.hpp"
+#include "NirPrograms.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
@@ -11,6 +12,7 @@
 #include <sstream>
 
 using namespace nautilus;
+using nautilus::wasm::test::nirPrograms;
 using wasm::detail::convertIfs;
 using wasm::detail::SpareMemory;
 
@@ -128,11 +130,11 @@ TEST_CASE("Wasm: an if that has to stay a branch", "[wasm]") {
 
 TEST_CASE("Wasm: the ifs of the .nir programs", "[wasm]") {
 	size_t converted = 0;
-	for (const auto& file : std::filesystem::directory_iterator(NAUTILUS_NIR_RUN_DIRECTORY)) {
-		std::ifstream in(file.path());
+	for (const auto& path : nirPrograms()) {
+		std::ifstream in(path);
 		std::stringstream text;
 		text << in.rdbuf();
-		INFO(file.path());
+		INFO(path);
 		if (const auto module = convertIfs(parse(text.str()), ALL)) {
 			++converted;
 			requireValid(*module);
