@@ -40,7 +40,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
   image. Constants and payloads must otherwise hold no addresses (use a runtime binding or a named pointer).
 - D10/D11 apply to plugins: an integer division in a handler or fallback throws `ArithmeticException` (register it
   without `AttrNoUnwind`, so it gets a capture thunk), and shift amounts are masked to the width. Ask the operation for
-  the sign with `ext::isUnsignedOp`; the `plugins-no-signed-types` ctest rejects `Type::ui*`.
+  the sign with `ext::isUnsignedOp`; the `plugins-no-signed-types` ctest rejects `Type::ui*` (except in `c-api`, a front end).
 - The inliner (`plugins/inlining/src/LLVMInliningUtils.cpp`) keeps one library module per process: every function that a
   module called so far, with the marked functions it calls already inlined. A compile links the bodies that it calls
   from there. Spliced functions are internal, so nothing of them is left in the object but their inlined copies.
