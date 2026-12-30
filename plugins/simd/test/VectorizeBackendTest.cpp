@@ -20,9 +20,33 @@
 #include <functional>
 #include <random>
 #include <utility>
-#if defined(__unix__) || defined(__APPLE__)
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include <unistd.h>
+#define NAUTILUS_TEST_GUARDED_ARRAY
+#elif defined(__unix__) || defined(__APPLE__)
 #include <sys/mman.h>
 #include <unistd.h>
+#define NAUTILUS_TEST_GUARDED_ARRAY
+#endif
+
+#ifdef __EMSCRIPTEN__
+// Calls element `index` of the function table with the words at `args`. `types` has a letter for the result and for
+// each parameter: v, i (i32), l (i64), f, d. WebAssembly checks the signature of an indirect call.
+// clang-format off
+EM_JS_DEPS(nautilus_vectorize_test, "$getWasmTableEntry,$UTF8ToString")
+EM_JS(void, nautilus_test_call, (double index, double types, double args, double result), {
+	const view = new DataView(HEAPU8.buffer);
+	const [returned, ...parameters] = UTF8ToString(types);
+	const get = { i: "getInt32", l: "getBigInt64", f: "getFloat32", d: "getFloat64" };
+	const value = getWasmTableEntry(index)(...parameters.map((type, i) => view[get[type]](args + 8 * i, true)));
+	const after = new DataView(HEAPU8.buffer);
+	after.setBigInt64(result, 0n, true);
+	if (returned !== "v") {
+		after[get[returned].replace("get", "set")](result, value, true);
+	}
+})
+// clang-format on
 #endif
 
 namespace nautilus::compiler {
@@ -76,20 +100,56 @@ uint64_t callCounted(Executable& code, const std::vector<uint64_t>& args) {
 	}
 }
 
-uint64_t call(Executable& code, const VectorKernel& kernel, bool returnsDouble, const std::vector<uint64_t>& args) {
+uint64_t call(Executable& code, const nir::Module& module, const VectorKernel& kernel,
+              const std::vector<uint64_t>& args) {
+	const auto& signature = module.signatures[module.functions[0].signature];
+#ifdef __EMSCRIPTEN__
+	const auto letter = [](nir::TypeWord word) {
+		switch (nir::typeOf(word)) {
+		case nir::TypeId::Void:
+			return 'v';
+		case nir::TypeId::I64:
+		case nir::TypeId::Ptr:
+			return 'l';
+		case nir::TypeId::F32:
+			return 'f';
+		case nir::TypeId::F64:
+			return 'd';
+		default:
+			return 'i';
+		}
+	};
+	std::string types(1, letter(signature.result));
+	for (uint32_t i = 0; i < signature.paramCount; ++i) {
+		types += letter(module.paramType(signature, i));
+	}
+	const auto address = [](const void* p) {
+		return static_cast<double>(reinterpret_cast<uintptr_t>(p));
+	};
+	uint64_t result = 0;
+	nautilus_test_call(address(code.getInvocableFunctionPtr("kernel")), address(types.c_str()), address(args.data()),
+	                   address(&result));
+	static_cast<void>(kernel);
+	return result;
+#else
+	const bool returnsDouble = nir::typeOf(signature.result) == nir::TypeId::F64;
 	if (kernel.args.back() == Arg::F64Bound) {
 		return returnsDouble ? callCounted<double, double>(code, args) : callCounted<uint64_t, double>(code, args);
 	}
 	return returnsDouble ? callCounted<double, void>(code, args) : callCounted<uint64_t, void>(code, args);
+#endif
 }
 
 /// The names of the backends of this build.
 std::vector<std::string> backends() {
-	return testing::availableBackends({"tbc", "asmjit", "mlir", "cpp"});
+	return testing::availableBackends({"tbc", "asmjit", "mlir", "cpp", "wasm"});
 }
 
 /// The values of `simd.isa` that make a difference on a backend.
 std::vector<std::string> instructionSets(const std::string& backend) {
+	if (backend == "wasm") {
+		return {"auto", "scalar"};
+	}
 #if defined(__aarch64__) || defined(_M_ARM64)
 	const char* other = "neon";
 #else
@@ -169,7 +229,7 @@ std::string check(const VectorKernel& kernel, const std::string& backendName, co
 	for (size_t run = 0; run < runs.size(); ++run) {
 		auto& [input, before, after, want] = runs[run];
 		std::copy(before.begin(), before.end(), input.memory.begin());
-		const uint64_t got = call(*code, kernel, returnsDouble, input.args);
+		const uint64_t got = call(*code, original, kernel, input.args);
 		const bool right = (want == got || (returnsDouble && testing::sameWord(want, got))) &&
 		                   std::equal(after.begin(), after.end(), input.memory.begin(), testing::sameWord);
 		INFO(kernel.name << " run " << run << "\n" << (right ? "" : nir::print(*module)));
@@ -178,7 +238,57 @@ std::string check(const VectorKernel& kernel, const std::string& backendName, co
 	return note;
 }
 
-#if defined(__unix__) || defined(__APPLE__)
+#ifdef __EMSCRIPTEN__
+
+/// An array with bytes behind it that nobody may change. WebAssembly has no pages that cannot be touched, only an end
+/// of the memory: one of the arrays is there, another one in each run.
+class GuardedArray {
+public:
+	GuardedArray() : number_(count_++ % ARRAYS), bytes_(SIZE + GUARD, std::byte {0x5A}) {
+	}
+	GuardedArray(const GuardedArray&) = delete;
+	GuardedArray& operator=(const GuardedArray&) = delete;
+
+	static constexpr size_t ARRAYS = 6;
+	/// Chooses the array that ends with the memory.
+	static void atTheEnd(size_t number) {
+		chosen_ = number;
+	}
+	[[nodiscard]] std::byte* last(size_t bytes) const {
+		return (number_ == chosen_ ? endOfMemory() : const_cast<std::byte*>(bytes_.data()) + SIZE) - bytes;
+	}
+	[[nodiscard]] std::byte* forbidden() const {
+		return endOfMemory() + 64;
+	}
+	[[nodiscard]] bool isIntact() const {
+		return std::all_of(bytes_.begin() + SIZE, bytes_.end(), [](std::byte b) { return b == std::byte {0x5A}; });
+	}
+
+private:
+	static constexpr size_t SIZE = 4096, GUARD = 256;
+
+	/// The end of the memory, with SIZE bytes in front of it that belong to this class.
+	static std::byte* endOfMemory() {
+		static std::byte* end = nullptr;
+		const auto size = [] {
+			return reinterpret_cast<std::byte*>(__builtin_wasm_memory_size(0) * 65536);
+		};
+		while (end != size()) {
+			auto* const first = static_cast<std::byte*>(sbrk(0));
+			REQUIRE(sbrk(std::max<intptr_t>(size() - first, SIZE)) == first);
+			if (sbrk(0) == size() && size() - first >= static_cast<ptrdiff_t>(SIZE)) {
+				end = size();
+			}
+		}
+		return end;
+	}
+
+	inline static size_t count_ = 0, chosen_ = 0;
+	size_t number_;
+	std::vector<std::byte> bytes_;
+};
+
+#elif defined(NAUTILUS_TEST_GUARDED_ARRAY)
 
 /// An array that ends where memory that cannot be touched begins, and with `size` a whole page starts there too.
 class GuardedArray {
@@ -202,6 +312,12 @@ public:
 	/// An address that faults.
 	[[nodiscard]] std::byte* forbidden() const {
 		return base_ + 2 * page_ + 64;
+	}
+	static constexpr size_t ARRAYS = 1;
+	static void atTheEnd(size_t) {
+	}
+	[[nodiscard]] static bool isIntact() {
+		return true; // a page that cannot be written
 	}
 
 private:
@@ -264,7 +380,7 @@ TEST_CASE("random vectorized loops on every backend") {
 	}
 }
 
-#if defined(__unix__) || defined(__APPLE__)
+#ifdef NAUTILUS_TEST_GUARDED_ARRAY
 
 // Any access that the original loop does not make faults: every array ends at a page that is not mapped, the arrays
 // that only kept rows use end with the last kept row, and the pointers of the other rows lead nowhere.
@@ -327,6 +443,7 @@ func export @kernel : (ptr, ptr, ptr, ptr, ptr, i64) -> i64 {
 						const GuardedArray column, values, addresses, targets, stores, out;
 						std::mt19937_64 random(5);
 						for (int run = 0; run < 150; ++run) {
+							GuardedArray::atTheEnd(static_cast<size_t>(run) / 2 % GuardedArray::ARRAYS);
 							const size_t rows = random() % 150, dense = random() % 101;
 							std::vector<int32_t> a(rows);
 							size_t kept = 0, end = 0; // the number of kept rows, and the row behind the last of them
@@ -366,12 +483,15 @@ func export @kernel : (ptr, ptr, ptr, ptr, ptr, i64) -> i64 {
 							std::fill_n(ps, end * size, std::byte {7});
 							std::fill_n(po, kept * size, std::byte {7});
 							const uint64_t got =
-							    call(*compiled.code, {"", {Arg::Rows}, "", true, true, ""}, false, args);
+							    call(*compiled.code, compiled.original, {"", {Arg::Rows}, "", true, true, ""}, args);
 							INFO("run " << run << ", " << rows << " rows, " << kept << " kept");
 							REQUIRE(want == kept);
 							REQUIRE(got == kept);
 							REQUIRE(std::equal(wantStores.begin(), wantStores.end(), ps));
 							REQUIRE(std::equal(wantOut.begin(), wantOut.end(), po));
+							for (const auto* array : {&column, &values, &addresses, &targets, &stores, &out}) {
+								REQUIRE(array->isIntact());
+							}
 						}
 					}
 				}

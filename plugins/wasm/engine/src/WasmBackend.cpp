@@ -16,6 +16,9 @@
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/ExtensionIds.hpp"
+#ifdef NAUTILUS_WASM_VECTORS
+#include "vector/VectorOps.hpp"
+#endif
 #include <chrono>
 #include <emscripten.h>
 #include <memory>
@@ -175,6 +178,7 @@ HostProcess processFor(const nir::Module& module, const nirbackend::HostEnvironm
 	};
 	process.throwArith = reinterpret_cast<const void*>(&nirbackend::nautilus_rt_throw_arith);
 	process.fmod = reinterpret_cast<const void*>(&nirbackend::nautilus_rt_fmod_f64);
+	process.packTable = nautilus::wasm::detail::PACK_TABLE.data();
 	return process;
 }
 
@@ -183,7 +187,7 @@ public:
 	std::unique_ptr<Executable> compile(std::shared_ptr<const nir::Module> module,
 	                                    const nirbackend::CompileContext& context) const override {
 		const auto start = std::chrono::steady_clock::now();
-		module = nirbackend::legalizeExtensions(std::move(module), context);
+		module = nirbackend::legalizeExtensions(std::move(module), context, &nautilus::wasm::detail::extensionTarget);
 		if (context.cancellation != nullptr && context.cancellation->cancelled()) {
 			return nullptr;
 		}
@@ -239,6 +243,9 @@ public:
 [[maybe_unused]] const bool registered = [] {
 	CompilationBackendRegistry::getInstance()->registerBackend("wasm", std::make_unique<WasmBackend>());
 	nirbackend::NirBackendRegistry::instance().registerBackend("wasm", std::make_unique<WasmNirBackend>());
+#ifdef NAUTILUS_WASM_VECTORS
+	simd::registerVectorExtensions();
+#endif
 	return true;
 }();
 

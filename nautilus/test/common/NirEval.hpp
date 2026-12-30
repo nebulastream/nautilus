@@ -184,6 +184,25 @@ inline uint64_t Evaluator::callNative(const void* fn, const std::vector<uint64_t
 	}
 	std::memcpy(&n[used], stack, sizeof(stack));
 #endif
+#ifdef __EMSCRIPTEN__
+	// WebAssembly checks the type of a function that is called through its address: the tests that run there call
+	// functions of two 64-bit integers.
+	const auto is64Bits = [](TypeId t) {
+		return t == TypeId::I64 || t == TypeId::Ptr;
+	};
+	if (args.size() != 2 || !is64Bits(nir::typeOf(m_.paramType(signature, 0))) ||
+	    !is64Bits(nir::typeOf(m_.paramType(signature, 1)))) {
+		throw std::runtime_error("the evaluator cannot call a native of this type in WebAssembly");
+	}
+	if (nir::typeOf(signature.result) == TypeId::Void) {
+		reinterpret_cast<void (*)(uint64_t, uint64_t)>(const_cast<void*>(fn))(n[0], n[1]);
+		return 0;
+	}
+	if (!is64Bits(nir::typeOf(signature.result))) {
+		throw std::runtime_error("the evaluator cannot call a native of this type in WebAssembly");
+	}
+	return reinterpret_cast<uint64_t (*)(uint64_t, uint64_t)>(const_cast<void*>(fn))(n[0], n[1]);
+#else
 	const auto call = [&]<typename R>(std::type_identity<R>) {
 		using I = uint64_t;
 		using F = R (*)(I, I, I, I, I, I, double, double, double, double, double, double, double, double, I, I, I, I, I,
@@ -198,6 +217,7 @@ inline uint64_t Evaluator::callNative(const void* fn, const std::vector<uint64_t
 	}
 	const uint64_t r = call(std::type_identity<uint64_t> {});
 	return result == TypeId::Void ? 0 : canon(r, result);
+#endif
 }
 
 inline uint64_t Evaluator::cast(uint8_t kind, uint64_t v, TypeId from, TypeId to) const {

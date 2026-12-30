@@ -5,6 +5,7 @@ add_library(nautilus-wasm)
 target_sources(nautilus-wasm PRIVATE
         src/IfConversion.cpp
         src/LoopFunctions.cpp
+        src/VectorWriter.cpp
         src/WasmLowering.cpp
         src/wasm.cpp)
 
@@ -17,6 +18,12 @@ target_include_directories(nautilus-wasm PRIVATE
         $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/nautilus/src>)
 
 target_link_libraries(nautilus-wasm PUBLIC nautilus)
+
+if (ENABLE_SIMD_PLUGIN)
+    # the vector operations are instructions on `v128`
+    target_link_libraries(nautilus-wasm PRIVATE nautilus-simd-nir)
+    target_compile_definitions(nautilus-wasm PRIVATE NAUTILUS_WASM_VECTORS)
+endif ()
 
 add_library(${PROJECT_NAME}::nautilus-wasm ALIAS nautilus-wasm)
 

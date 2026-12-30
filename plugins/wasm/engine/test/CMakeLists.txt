@@ -18,6 +18,27 @@ foreach (file ${NAUTILUS_NIR_RUN_FILES})
     add_test(NAME nir-run-wasm-memory32-${name} COMMAND nautilus-nir-run-memory32 --backend=wasm ${file})
 endforeach ()
 
+if (ENABLE_SIMD_PLUGIN)
+    file(GLOB NAUTILUS_VECTOR_FILES CONFIGURE_DEPENDS ${nautilus_SOURCE_DIR}/plugins/simd/test/data/nir-run/*.nir)
+    foreach (file ${NAUTILUS_VECTOR_FILES})
+        get_filename_component(name ${file} NAME_WE)
+        add_test(NAME nir-run-wasm-memory32-simd-${name} COMMAND nautilus-nir-run-memory32 --backend=wasm ${file})
+        add_test(NAME nir-run-wasm-simd-${name} COMMAND nautilus-nir-run --backend=wasm ${file})
+    endforeach ()
+
+    # every vector operation, and what the vectorizer makes of loops, against the evaluator
+    foreach (memory 32 64)
+        set(target nautilus-simd-wasm-tests-memory${memory})
+        nautilus_add_test(${target} LIBRARIES nautilus-simd nautilus-wasm-backend
+                TEST_PREFIX "memory${memory}: "
+                INCLUDES ${nautilus_SOURCE_DIR}/plugins/simd/test ${nautilus_SOURCE_DIR}/plugins/simd/src
+                SOURCES ${nautilus_SOURCE_DIR}/plugins/simd/test/VectorOpsBackendTest.cpp
+                ${nautilus_SOURCE_DIR}/plugins/simd/test/VectorizeBackendTest.cpp)
+        target_link_options(${target} PRIVATE -sNODERAWFS=1 -sEXIT_RUNTIME=1)
+    endforeach ()
+    target_link_options(nautilus-simd-wasm-tests-memory32 PRIVATE ${NAUTILUS_MEMORY32})
+endif ()
+
 add_executable(nautilus-engine-tests TracingTest.cpp WasmBackendTest.cpp)
 target_include_directories(nautilus-engine-tests PRIVATE ${nautilus_SOURCE_DIR}/nautilus/src)
 target_link_libraries(nautilus-engine-tests PRIVATE nautilus nautilus-wasm-backend Catch2::Catch2WithMain)

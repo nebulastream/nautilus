@@ -101,6 +101,7 @@ The scalar loop is slow when the CPU cannot predict which rows a filter keeps, a
 |---|---|
 | `mlir` | whatever the CPU has, through LLVM |
 | `asmjit` | AVX-512 (F, BW, DQ, VL) or AVX2 on x86-64, NEON on AArch64 |
+| `wasm` ([Nautilus as WebAssembly](wasm-engine.md)) | 128-bit SIMD, two or more vectors at a time |
 | `tbc`, `cpp` | none: loops stay as they are (`simd.isa=calls` vectorizes them on `tbc`, see [options](options.md)) |
 
 The pass runs where the other optional passes do. With `engine.backend=<x>` that is the compile you wait for, which

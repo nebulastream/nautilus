@@ -1,7 +1,10 @@
 #pragma once
 
 #include "nautilus/nir/Module.hpp"
+#include "nautilus/passes/Legalization.hpp"
 #include "nautilus/wasm/wasm.hpp"
+#include <array>
+#include <cstdint>
 #include <functional>
 
 namespace nautilus::wasm::detail {
@@ -31,11 +34,31 @@ struct HostProcess {
 	/// `nautilus_rt_throw_arith` and `fmod`.
 	const void* throwArith = nullptr;
 	const void* fmod = nullptr;
+	/// `PACK_TABLE`, or null.
+	const void* packTable = nullptr;
 };
 
+/// For each set of lanes of 4 bytes, the operand of `i8x16.swizzle` that moves them to the front. Bit k of the index
+/// stands for lane k.
+constexpr auto PACK_TABLE = [] {
+	std::array<std::array<uint8_t, 16>, 16> table {};
+	for (uint32_t mask = 0; mask < 16; ++mask) {
+		uint32_t to = 0;
+		for (uint32_t from = 0; from < 16; ++from) {
+			if ((mask >> (from / 4) & 1) != 0) {
+				table[mask][to++] = static_cast<uint8_t>(from);
+			}
+		}
+		while (to < 16) {
+			table[mask][to++] = 0x80; // a zero
+		}
+	}
+	return table;
+}();
+
 /// The WebAssembly module of `module`, which must be a valid SSA-level module without extension types and operations
-/// (`passes::legalizeExtensions` removes them). Nothing of the process is read: a `pointers` entry is used by its
-/// name, and one without a name is a `WasmError`.
+/// but those of `extensionTarget` (`passes::legalizeExtensions` removes the others). Nothing of the process is read: a
+/// `pointers` entry is used by its name, and one without a name is a `WasmError`.
 ///
 /// What the lowering does with NIR:
 ///
@@ -60,8 +83,12 @@ struct HostProcess {
 /// its index. `module` must outlive the instance.
 Module lower(const nir::Module& module, const Options& options, const HostProcess* process = nullptr);
 
-/// Runs the required passes of the plugins on `module`, removes its extension types and operations (each becomes its
-/// expansion, or a call of its fallback, which the binary imports as `name@version`) and lowers it.
+/// The extension types and operations that `lower` takes: those of the SIMD plugin, if Nautilus is built with it.
+passes::ExtensionTarget extensionTarget();
+
+/// Runs the required passes of the plugins on `module`, removes the extension types and operations that `lower` does
+/// not take (each becomes its expansion, or a call of its fallback, which the binary imports as `name@version`) and
+/// lowers it.
 Module prepareAndLower(const nir::Module& module, const Options& options);
 
 } // namespace nautilus::wasm::detail

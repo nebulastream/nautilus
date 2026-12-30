@@ -1,4 +1,5 @@
 #include "LoopFunctions.hpp"
+#include "VectorWriter.hpp"
 #include "nautilus/passes/Cfg.hpp"
 #include "nautilus/passes/MutableFunction.hpp"
 #include <algorithm>
@@ -20,7 +21,27 @@ using passes::MInst;
 using passes::MutableFunction;
 using passes::WordList;
 
-constexpr uint32_t SLOT_SIZE = 8;
+/// Where a list of values is in the memory that the loop and its caller share.
+class Slots {
+public:
+	template <class Values>
+	explicit Slots(const Values& values) {
+		for (const auto& value : values) {
+			offsets_.push_back(size_);
+			size_ += std::max(8u, VectorWriter::memoryBytes(value.type));
+		}
+	}
+	uint32_t operator[](size_t i) const {
+		return offsets_[i];
+	}
+	uint32_t size() const {
+		return size_;
+	}
+
+private:
+	std::vector<uint32_t> offsets_;
+	uint32_t size_ = 0;
+};
 
 /// The locations and names of an instruction that is made for another one.
 struct Origin {
@@ -58,8 +79,11 @@ public:
 		return add(op, type, a, b, c, flags, std::move(list), fn_.freshUid());
 	}
 	Ref add(N op, TypeId type, uint32_t a, uint32_t b, uint32_t c, uint8_t flags, WordList list, uint32_t uid) {
+		return add(static_cast<uint16_t>(op), type, a, b, c, flags, std::move(list), uid);
+	}
+	Ref add(uint16_t op, TypeId type, uint32_t a, uint32_t b, uint32_t c, uint8_t flags, WordList list, uint32_t uid) {
 		MInst mi;
-		mi.inst.op = static_cast<uint16_t>(op);
+		mi.inst.op = op;
 		mi.inst.type = static_cast<uint8_t>(type);
 		mi.inst.flags = flags;
 		mi.inst.a = a;
@@ -75,16 +99,20 @@ public:
 	Ref constant(TypeId type, uint64_t bits) {
 		return out_.consts.intern(type, nir::Provenance::AuditedInvariant, bits);
 	}
-	Ref address(Ref slots, uint32_t slot) {
-		return slot == 0 ? slots : add(N::Add, TypeId::Ptr, slots, constant(TypeId::I64, uint64_t {slot} * SLOT_SIZE));
+	Ref address(Ref slots, uint32_t offset) {
+		return offset == 0 ? slots : add(N::Add, TypeId::Ptr, slots, constant(TypeId::I64, offset));
 	}
-	void store(Ref slots, uint32_t slot, Ref value) {
-		const Ref to = address(slots, slot);
-		add(N::Store, TypeId::Void, to, value);
+	void store(Ref slots, uint32_t offset, TypeId type, Ref value) {
+		const Ref to = address(slots, offset);
+		const bool vector = VectorWriter::isVector(type);
+		add(vector ? VectorWriter::storeOperation() : static_cast<uint16_t>(N::Store), TypeId::Void, to, value, 0, 0,
+		    {}, fn_.freshUid());
 	}
-	Ref load(TypeId type, Ref slots, uint32_t slot, uint32_t uid) {
-		const Ref from = address(slots, slot);
-		return add(N::Load, type, from, 0, 0, 0, {}, uid);
+	Ref load(TypeId type, Ref slots, uint32_t offset, uint32_t uid) {
+		const Ref from = address(slots, offset);
+		const bool vector = VectorWriter::isVector(type);
+		return add(vector ? VectorWriter::loadOperation() : static_cast<uint16_t>(N::Load), type, from, 0, 0, 0, {},
+		           uid);
 	}
 	void ret(Ref value) {
 		add(N::Ret, TypeId::Void, value);
@@ -132,7 +160,8 @@ bool repeatable(const MInst& mi) {
 	case N::Rem:
 		return false;
 	default:
-		return nir::isCoreOp(mi.inst.op);
+		return nir::isCoreOp(mi.inst.op) ||
+		       (VectorWriter::writes(mi.inst.op) && !VectorWriter::writesMemory(mi.inst.op));
 	}
 }
 
@@ -199,20 +228,22 @@ private:
 	};
 	/// An edge that leaves the loop.
 	struct Exit {
-		uint32_t source; ///< the index of its block
-		bool onTrue;     ///< whether it is the true edge of the `condbr`
+		uint32_t source;          ///< the index of its block
+		bool onTrue;              ///< whether it is the true edge of the `condbr`
 		std::vector<uint8_t> has; ///< of `Task::outputs`: whether the value exists at the edge
 	};
 	struct Task {
 		uint32_t header = 0, headerUid = 0;
-		std::vector<uint32_t> body; ///< block indices in layout order
-		std::vector<Value> parameters; ///< of the header
-		std::vector<Value> inputs;     ///< values from ahead of the loop
+		std::vector<uint32_t> body;                         ///< block indices in layout order
+		std::vector<Value> parameters;                      ///< of the header
+		std::vector<Value> inputs;                          ///< values from ahead of the loop
 		std::vector<std::pair<uint32_t, uint32_t>> allocas; ///< the `alloca`s in the loop: the uid and the slot
-		std::vector<Value> outputs;    ///< values of the loop that are used behind it
+		std::vector<Value> outputs;                         ///< values of the loop that are used behind it
 		std::vector<Exit> exits;
 		bool nested = false;  ///< there are loops in it
 		bool counted = false; ///< the header ends in `condbr (i < end), <the loop>, <behind it>`
+		uint64_t step = 0;    ///< the condition is `i != end`, and i grows by this much each time
+		bool throws = false;  ///< something in the loop may
 	};
 
 	MutableFunction& fn_;
@@ -252,9 +283,11 @@ private:
 					passes::forEachBlock(mi, [&](const uint32_t&) { allowed = false; });
 				}
 				const auto op = static_cast<N>(mi.inst.op);
-				if (!allowed || op == N::Ret || nir::isExtension(static_cast<TypeId>(mi.inst.type))) {
+				const auto type = static_cast<TypeId>(mi.inst.type);
+				if (!allowed || op == N::Ret || (nir::isExtension(type) && !VectorWriter::isVector(type))) {
 					return std::nullopt;
 				}
+				task.throws |= mayThrow(mi);
 				if (op == N::Alloca) { // a slot of the function: its address is made ahead of the loop
 					seen[mi.uid] = 1;
 					task.inputs.push_back({mi.uid, TypeId::Ptr});
@@ -308,6 +341,15 @@ private:
 				exit.has.push_back(cfg.dominates(blockOf[value.uid], exit.source));
 			}
 		}
+		// a mask has no form in memory
+		const auto fits = [](const Value& value) {
+			return !nir::isExtension(value.type) || VectorWriter::memoryBytes(value.type) != 0;
+		};
+		if (!std::all_of(task.parameters.begin(), task.parameters.end(), fits) ||
+		    !std::all_of(task.outputs.begin(), task.outputs.end(), fits)) {
+			return std::nullopt;
+		}
+		task.step = stepOf(task, loop, index);
 		task.counted = isCounted(task, index, types, blockOf, inside);
 		if (task.counted && hasFewIterations(task, loop, index)) {
 			return std::nullopt;
@@ -315,8 +357,70 @@ private:
 		return task;
 	}
 
-	/// Whether the condition of the loop is `i < end` or `i <= end`, with a parameter i of the header and an end that
-	/// does not change, and nothing ahead of it in the header may not be done twice.
+	static bool mayThrow(const MInst& mi) {
+		switch (static_cast<N>(mi.inst.op)) {
+		case N::Call:
+		case N::CallIndirect:
+			return nir::callList(mi.list.data()).unwind() != nir::NO_UNWIND;
+		case N::Div:
+		case N::Rem:
+			return nir::isInteger(static_cast<TypeId>(mi.inst.type)) && nir::isChecked(mi.inst.flags);
+		default:
+			return false;
+		}
+	}
+
+	/// The constant that every way back to the header adds to the value that its condition compares, 0 if there is
+	/// none.
+	uint64_t stepOf(const Task& task, const passes::Loop& loop, const std::vector<uint32_t>& index) const {
+		const auto& header = fn_.blocks[task.header];
+		const auto& last = header.terminator();
+		const auto* compare = static_cast<N>(last.inst.op) == N::CondBr ? definitionIn(header, last.inst.a) : nullptr;
+		if (compare == nullptr) {
+			return 0;
+		}
+		const auto position = std::find_if(task.parameters.begin(), task.parameters.end(),
+		                                   [&](const Value& p) { return p.uid == compare->inst.a; }) -
+		                      task.parameters.begin();
+		if (static_cast<size_t>(position) == task.parameters.size()) {
+			return 0;
+		}
+		uint64_t step = 0;
+		for (const uint32_t b : loop.body) {
+			const auto& branch = fn_.blocks[b].terminator();
+			std::vector<Ref> next;
+			if (static_cast<N>(branch.inst.op) == N::Br && index[branch.inst.a] == task.header) {
+				next.push_back(branch.list[1 + position]);
+			} else if (static_cast<N>(branch.inst.op) == N::CondBr) {
+				const auto list = nir::condBrList(branch.list);
+				if (index[branch.inst.b] == task.header) {
+					next.push_back(list.trueArgs()[position]);
+				}
+				if (index[list.falseBlock()] == task.header) {
+					next.push_back(list.falseArgs()[position]);
+				}
+			}
+			for (const Ref ref : next) {
+				const MInst* add = nullptr;
+				for (const uint32_t in : loop.body) {
+					add = add != nullptr ? add : definitionIn(fn_.blocks[in], ref);
+				}
+				if (add == nullptr || static_cast<N>(add->inst.op) != N::Add || add->inst.a != compare->inst.a ||
+				    !nir::isConstRef(add->inst.b)) {
+					return 0;
+				}
+				const uint64_t by = out_.consts.record(add->inst.b).bits;
+				if (by == 0 || by > 1024 || (step != 0 && step != by)) {
+					return 0;
+				}
+				step = by;
+			}
+		}
+		return step;
+	}
+
+	/// Whether the condition of the loop is `i < end` or `i <= end`, or `i != end` with a known step, with a parameter
+	/// i of the header and an end that does not change, and nothing ahead of it in the header may not be done twice.
 	template <class Inside>
 	bool isCounted(const Task& task, const std::vector<uint32_t>& index, const std::vector<TypeId>& types,
 	               const std::vector<uint32_t>& blockOf, const Inside& inside) const {
@@ -333,12 +437,14 @@ private:
 		}
 		const auto predicate = nir::cmpPredicate(compare->inst.flags);
 		const Ref i = compare->inst.a, end = compare->inst.b;
-		if ((predicate != nir::CMP_LT && predicate != nir::CMP_LE) || !nir::isValueRef(i)) {
+		if ((predicate != nir::CMP_LT && predicate != nir::CMP_LE && !(predicate == nir::CMP_NE && task.step != 0)) ||
+		    !nir::isValueRef(i)) {
 			return false;
 		}
 		const TypeId type = types[i];
 		return (type == TypeId::I32 || type == TypeId::I64) &&
-		       std::any_of(task.parameters.begin(), task.parameters.end(), [&](const Value& p) { return p.uid == i; }) &&
+		       std::any_of(task.parameters.begin(), task.parameters.end(),
+		                   [&](const Value& p) { return p.uid == i; }) &&
 		       (nir::isConstRef(end) || !inside(blockOf[end]));
 	}
 
@@ -365,8 +471,8 @@ private:
 	}
 
 	static const MInst* definitionIn(const MBlock& block, Ref ref) {
-		const auto found = std::find_if(block.insts.begin(), block.insts.end(),
-		                                [&](const MInst& mi) { return mi.uid == ref; });
+		const auto found =
+		    std::find_if(block.insts.begin(), block.insts.end(), [&](const MInst& mi) { return mi.uid == ref; });
 		return nir::isValueRef(ref) && found != block.insts.end() ? &*found : nullptr;
 	}
 
@@ -428,7 +534,8 @@ private:
 		}
 	}
 
-	/// Moves the loop into a function and returns the blocks that call it, the first of which has the uid of the header.
+	/// Moves the loop into a function and returns the blocks that call it, the first of which has the uid of the
+	/// header.
 	std::vector<MBlock> outline(const Task& task) {
 		const auto& headerInst = fn_.blocks[task.header].insts.front();
 		const Origin origin {headerInst.location, headerInst.region};
@@ -454,11 +561,12 @@ private:
 			signature.push_back(typeWord(parameter.type));
 		}
 
+		const Slots parameterSlots(task.parameters), outputSlots(task.outputs);
 		std::vector<MBlock> behind; // the blocks that write the results
 		const auto returnAgain = [&](const std::vector<Ref>& values) {
 			BlockWriter block(loop, out_, origin);
 			for (uint32_t i = 0; i < values.size(); ++i) {
-				block.store(slots, i, values[i]);
+				block.store(slots, parameterSlots[i], task.parameters[i].type, values[i]);
 			}
 			block.ret(block.constant(TypeId::I32, 0));
 			behind.push_back(block.take());
@@ -480,7 +588,7 @@ private:
 			BlockWriter block(loop, out_, origin);
 			for (uint32_t i = 0; i < task.outputs.size(); ++i) {
 				if (exit.has[i] != 0) {
-					block.store(slots, i, task.outputs[i].uid);
+					block.store(slots, outputSlots[i], task.outputs[i].type, task.outputs[i].uid);
 				}
 			}
 			block.ret(block.constant(TypeId::I32, e + 1));
@@ -531,8 +639,8 @@ private:
 		return driver(task, origin, out_.internCallee(callee), targets);
 	}
 
-	/// `limit = i < end ? i + min(end - i, budget) : end` for the header, and behind it the question whether the end was
-	/// that one.
+	/// `limit = i < end ? i + min(end - i, budget) : end` for the header, with `budget` steps, and behind it the
+	/// question whether the end was that one.
 	template <class ReturnAgain>
 	void nearerEnd(BlockWriter& entry, MBlock& header, const Task& task, Ref budget, const std::vector<Ref>& state,
 	               MutableFunction& loop, Origin origin, std::vector<MBlock>& behind, const ReturnAgain& returnAgain) {
@@ -546,6 +654,11 @@ private:
 		Ref distance = entry.add(N::Sub, type, end, i);
 		if (type != TypeId::I64) {
 			distance = entry.add(N::Cast, TypeId::I64, distance, 0, 0, static_cast<uint8_t>(CastKind::Zext));
+		}
+		// a loop until `i == end` has to meet the nearer end, too
+		const bool untilEqual = nir::cmpPredicate(compare.inst.flags) == nir::CMP_NE;
+		if (untilEqual && task.step != 1) {
+			budget = entry.add(N::Mul, TypeId::I64, budget, entry.constant(TypeId::I64, task.step));
 		}
 		const Ref near = entry.add(N::Cmp, TypeId::Bool, distance, budget, 0, nir::CMP_LT | nir::CMP_UNSIGNED);
 		Ref step = entry.add(N::Select, TypeId::I64, near, distance, budget);
@@ -578,9 +691,10 @@ private:
 	/// The blocks of the function that call the loop until it is over.
 	std::vector<MBlock> driver(const Task& task, Origin origin, uint32_t callee,
 	                           const std::vector<std::pair<uint32_t, std::vector<Ref>>>& targets) {
-		const auto slotCount = std::max<size_t>({task.parameters.size(), task.outputs.size(), 1});
+		const Slots parameterSlots(task.parameters), outputSlots(task.outputs);
+		const uint32_t slotBytes = std::max({parameterSlots.size(), outputSlots.size(), 8u});
 		const auto slotsIndex = static_cast<uint32_t>(fn_.allocas.size());
-		fn_.allocas.push_back({static_cast<uint32_t>(slotCount * SLOT_SIZE), SLOT_SIZE});
+		fn_.allocas.push_back({slotBytes, 8});
 
 		std::vector<MBlock> blocks;
 		BlockWriter start(fn_, out_, origin, task.headerUid);
@@ -593,7 +707,8 @@ private:
 		}
 		const Ref slots = start.add(N::Alloca, TypeId::Ptr, slotsIndex);
 		BlockWriter call(fn_, out_, origin);
-		state.push_back(start.constant(TypeId::I64, task.nested ? std::min<uint64_t>(firstIterations_, 8) : firstIterations_));
+		state.push_back(
+		    start.constant(TypeId::I64, task.nested ? std::min<uint64_t>(firstIterations_, 8) : firstIterations_));
 		start.br(call.uid(), state);
 		blocks.push_back(start.take());
 
@@ -607,7 +722,7 @@ private:
 			list.push_back(input.uid);
 		}
 		list.insert(list.end(), arguments.begin(), arguments.end());
-		list.push_back(nir::NO_CLEANUP);
+		list.push_back(task.throws ? nir::NO_CLEANUP : nir::NO_UNWIND);
 		list.push_back(NONE);
 		const Ref result = call.add(N::Call, TypeId::I32, callee, 0, 0, 0, std::move(list));
 		const Ref goesOn = call.add(N::Cmp, TypeId::Bool, result, call.constant(TypeId::I32, 0), 0, nir::CMP_EQ);
@@ -617,7 +732,7 @@ private:
 
 		state.clear();
 		for (uint32_t i = 0; i < task.parameters.size(); ++i) {
-			state.push_back(again.load(task.parameters[i].type, slots, i, fn_.freshUid()));
+			state.push_back(again.load(task.parameters[i].type, slots, parameterSlots[i], fn_.freshUid()));
 		}
 		state.push_back(again.add(N::Shl, TypeId::I64, budget, again.constant(TypeId::I64, 1)));
 		again.br(call.uid(), state);
@@ -625,7 +740,7 @@ private:
 
 		// where the loop went: the first block reads its results, for all of them
 		for (uint32_t i = 0; i < task.outputs.size(); ++i) {
-			over.load(task.outputs[i].type, slots, i, task.outputs[i].uid);
+			over.load(task.outputs[i].type, slots, outputSlots[i], task.outputs[i].uid);
 		}
 		for (uint32_t e = 0; e + 1 < targets.size(); ++e) {
 			const Ref code = over.constant(TypeId::I32, e + 1);
@@ -675,8 +790,8 @@ std::optional<nir::Module> outlineLoops(const nir::Module& module, uint64_t firs
 	const auto count = static_cast<uint32_t>(module.functions.size());
 	std::vector<uint8_t> candidates(count, 0);
 	for (uint32_t f = 0; f < count; ++f) {
-		candidates[f] = module.functions[f].level == static_cast<uint8_t>(nir::Level::SSA) &&
-		                passes::hasBackEdge(module, f);
+		candidates[f] =
+		    module.functions[f].level == static_cast<uint8_t>(nir::Level::SSA) && passes::hasBackEdge(module, f);
 	}
 	if (std::find(candidates.begin(), candidates.end(), 1) == candidates.end()) {
 		return std::nullopt;

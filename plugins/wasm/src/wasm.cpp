@@ -1,6 +1,7 @@
 #include "nautilus/wasm/wasm.hpp"
 #include "IfConversion.hpp"
 #include "LoopFunctions.hpp"
+#include "VectorWriter.hpp"
 #include "WasmLowering.hpp"
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
@@ -26,6 +27,8 @@ const char* typeName(ValueType type) {
 		return "i64";
 	case ValueType::F32:
 		return "f32";
+	case ValueType::V128:
+		return "v128";
 	default:
 		return "f64";
 	}
@@ -93,6 +96,17 @@ Module compileImpl(const engine::CompiledModule& compiled, const SymbolNamer& na
 /// The stack of a module for which loops may use some of it.
 static constexpr uint32_t MINIMUM_STACK = 4096;
 
+passes::ExtensionTarget detail::extensionTarget() {
+	passes::ExtensionTarget target;
+	target.keepsType = [](nir::TypeId type) {
+		return VectorWriter::isVector(type);
+	};
+	target.lowersOp = [](uint16_t op) {
+		return VectorWriter::writes(op);
+	};
+	return target;
+}
+
 Module detail::prepareAndLower(const nir::Module& module, const Options& options) {
 	// as every backend does it: what the plugins require of a module before it is lowered (the hints of the
 	// specialization plugin go away, the vectors of the SIMD plugin become scalars), then the extensions that are left
@@ -117,7 +131,7 @@ Module detail::prepareAndLower(const nir::Module& module, const Options& options
 		return finish(ready);
 	}
 	try {
-		return finish(passes::legalizeExtensions(ready, passes::ExtensionTarget {}));
+		return finish(passes::legalizeExtensions(ready, extensionTarget()));
 	} catch (const passes::UnsupportedExtension& e) {
 		throw WasmError("extension", e.what());
 	}

@@ -1,6 +1,6 @@
 // The step before the lowering that makes functions of loops, so that an engine can replace their code while they run.
-#include "LoopFunctions.hpp"
 #include "Backends.hpp"
+#include "LoopFunctions.hpp"
 #include "TemporaryDirectory.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include "nautilus/nir/Printer.hpp"
@@ -73,7 +73,8 @@ TEST_CASE("Wasm: which loops become functions", "[wasm]") {
 	REQUIRE(added(R"(nir 1.0
 callee #c0 = internal @f : (i64) -> i64
 func @f : (i64) -> i64 {
-)" + loopTo("%0") + R"(func export @g : (i64) -> i64 {
+)" + loopTo("%0") +
+	              R"(func export @g : (i64) -> i64 {
 ^b0(%0: i64):
   br ^b1(0:i64, 0:i64)
 ^b1(%2: i64, %3: i64):
@@ -92,7 +93,8 @@ func @f : (i64) -> i64 {
 TEST_CASE("Wasm: the .nir programs with functions for their loops", "[wasm]") {
 	// every call of a loop but the first ones ends early: `nautilus-nir-run` checks the results
 	const testing::TemporaryDirectory directory;
-	const std::string command = std::string("'") + NAUTILUS_NIR_RUN + "' --backend=" + testing::availableBackends().front() + " ";
+	const std::string command =
+	    std::string("'") + NAUTILUS_NIR_RUN + "' --backend=" + testing::availableBackends().front() + " ";
 	size_t outlined = 0;
 	for (const auto& file : std::filesystem::directory_iterator(NAUTILUS_NIR_RUN_DIRECTORY)) {
 		std::ifstream in(file.path());
@@ -106,7 +108,8 @@ TEST_CASE("Wasm: the .nir programs with functions for their loops", "[wasm]") {
 			}
 			++outlined;
 			requireValid(*module);
-			const auto path = std::filesystem::path(directory.path()) / (file.path().stem().string() + std::to_string(first) + ".nir");
+			const auto path = std::filesystem::path(directory.path()) /
+			                  (file.path().stem().string() + std::to_string(first) + ".nir");
 			std::ofstream out(path);
 			std::istringstream lines(text.str());
 			out << nir::print(*module);

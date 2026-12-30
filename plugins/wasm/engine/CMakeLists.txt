@@ -11,6 +11,11 @@ add_library(nautilus-wasm-backend OBJECT src/WasmBackend.cpp)
 target_include_directories(nautilus-wasm-backend PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../src ${nautilus_SOURCE_DIR}/nautilus/src)
 target_link_libraries(nautilus-wasm-backend PUBLIC nautilus-wasm)
+if (ENABLE_SIMD_PLUGIN)
+    # the backend registers the vector operations, for the vectorizer
+    target_link_libraries(nautilus-wasm-backend PUBLIC nautilus-simd-nir)
+    target_compile_definitions(nautilus-wasm-backend PRIVATE NAUTILUS_WASM_VECTORS)
+endif ()
 # the compiled functions share the stack, and go into the function table
 target_link_options(nautilus-wasm-backend INTERFACE -Wl,--export=__stack_pointer -sALLOW_TABLE_GROWTH=1)
 
@@ -23,7 +28,7 @@ list(JOIN NAUTILUS_ENGINE_EXPORTS "," NAUTILUS_ENGINE_EXPORTS)
 
 set(NAUTILUS_ENGINE_PACKAGE ${CMAKE_CURRENT_BINARY_DIR}/package)
 add_executable(nautilus-engine $<TARGET_OBJECTS:nautilus-wasm-backend>)
-target_link_libraries(nautilus-engine PRIVATE nautilus-wasm)
+target_link_libraries(nautilus-engine PRIVATE nautilus-wasm $<$<BOOL:${ENABLE_SIMD_PLUGIN}>:nautilus-simd-nir>)
 target_link_options(nautilus-engine PRIVATE $<TARGET_PROPERTY:nautilus-wasm-backend,INTERFACE_LINK_OPTIONS>)
 set_target_properties(nautilus-engine PROPERTIES
         SUFFIX ".mjs"

@@ -144,6 +144,8 @@ the runtime.
 
 Not a backend: it reads the SSA NIR that a compiled module keeps (as `saveModule` does) and writes a binary for another
 engine. `plugins/wasm/src/WasmLowering.hpp` describes the lowering, `WasmWriter.hpp` has the opcodes and encodings.
+Two passes run right before it, `IfConversion.*` (small ifs become `select`) and `LoopFunctions.*` (long loops become
+functions, because an engine cannot replace the code of a running call); `VectorWriter.*` writes the operations `simd.*`.
 
 - **Every operation is written by hand** in `WasmLowering.cpp`: a new operation of NIR needs a case in `emitExpression`, and
   in `movable` if it reads no memory and cannot throw. A value that `movable` allows is computed where its user is.

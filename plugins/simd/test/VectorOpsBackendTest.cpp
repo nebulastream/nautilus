@@ -528,10 +528,11 @@ void check(Shape s, const std::string& name, const std::string& isa) {
 
 TEST_CASE("every vector operation on every backend") {
 	for (const auto elem : ELEMS) {
-		for (const std::string backend : {"tbc", "tbc-jit", "asmjit", "mlir", "cpp"}) {
+		for (const std::string backend : {"tbc", "tbc-jit", "asmjit", "mlir", "cpp", "wasm"}) {
 			for (const std::string isa : {"auto", "avx2", "scalar", "calls"}) {
 				const bool tbc = backend.starts_with("tbc");
-				if ((backend == "cpp" && isa != "auto") || (tbc && isa == "avx2") || (!tbc && isa == "calls")) {
+				if ((backend == "cpp" && isa != "auto") || (backend == "wasm" && isa == "avx2") ||
+				    (tbc && isa == "avx2") || (!tbc && isa == "calls")) {
 					continue; // the same as "auto"
 				}
 				DYNAMIC_SECTION(backend << " " << isa << " of type " << static_cast<int>(elem)) {

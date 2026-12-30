@@ -16,6 +16,7 @@ struct VectorTarget {
 		Avx2,   ///< AsmJit, 32-byte registers, masks are vectors
 		Avx512, ///< AsmJit, registers of up to 64 bytes and mask registers (F, BW, DQ and VL)
 		Llvm,   ///< LLVM lowers every operation itself, for the CPU it finds
+		Wasm,   ///< `v128` of WebAssembly, several for a wider vector, masks are vectors
 	};
 	Isa isa = Isa::None;
 	/// The bytes of the vectors the vectorizer uses; 0 if vectors do not pay on this target.
@@ -38,7 +39,7 @@ struct VectorTarget {
 	[[nodiscard]] bool legal(simd::VOp op, nir::TypeId elem, uint8_t flags, nir::TypeId from = nir::TypeId::Void) const;
 };
 
-/// The target of `backend` ("mlir", "asmjit", "tbc", "cpp") on this machine. `simd.isa` lowers it, for tests
+/// The target of `backend` ("mlir", "asmjit", "tbc", "cpp", "wasm") on this machine. `simd.isa` lowers it, for tests
 /// and measurements: it never names more than the CPU has.
 VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& options);
 

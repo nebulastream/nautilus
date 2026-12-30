@@ -9,7 +9,15 @@
 namespace nautilus::wasm::detail {
 
 /// A value type. `ExnRef` is the reference to a caught exception of the exception-handling proposal.
-enum class ValType : uint8_t { I32 = 0x7F, I64 = 0x7E, F32 = 0x7D, F64 = 0x7C, FuncRef = 0x70, ExnRef = 0x69 };
+enum class ValType : uint8_t {
+	I32 = 0x7F,
+	I64 = 0x7E,
+	F32 = 0x7D,
+	F64 = 0x7C,
+	V128 = 0x7B,
+	FuncRef = 0x70,
+	ExnRef = 0x69
+};
 
 /// The block type of a construct without parameters and results.
 constexpr uint8_t BLOCK_VOID = 0x40;
