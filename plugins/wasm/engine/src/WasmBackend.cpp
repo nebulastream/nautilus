@@ -4,6 +4,7 @@
 // through JavaScript, and exceptions pass through them. JavaScript is needed to compile and instantiate the binary
 // only.
 
+#include "IfConversion.hpp"
 #include "WasmLowering.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/compiler/CompilationUnit.hpp"
@@ -68,6 +69,9 @@ EM_JS(int, nautilus_wasm_instantiate, (double code, double size, double function
 namespace nautilus::compiler::wasm { namespace {
 
 using nautilus::wasm::detail::HostProcess;
+
+/// What a store that is computed although its condition does not hold writes to.
+uint64_t scratch = 0;
 
 double toJs(const void* pointer) {
 	return static_cast<double>(reinterpret_cast<uintptr_t>(pointer));
@@ -181,6 +185,9 @@ public:
 		module = nirbackend::legalizeExtensions(std::move(module), context);
 		if (context.cancellation != nullptr && context.cancellation->cancelled()) {
 			return nullptr;
+		}
+		if (auto converted = nautilus::wasm::detail::convertIfs(*module, {.readableNull = true, .scratch = &scratch})) {
+			module = std::make_shared<const nir::Module>(std::move(*converted));
 		}
 		for (uint32_t f = 0; f < module->functions.size(); ++f) {
 			nirbackend::checkStackSlots(module->functionAllocas(f), "wasm");

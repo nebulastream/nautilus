@@ -3,6 +3,7 @@ include(GNUInstallDirs)
 
 add_library(nautilus-wasm)
 target_sources(nautilus-wasm PRIVATE
+        src/IfConversion.cpp
         src/WasmLowering.cpp
         src/wasm.cpp)
 

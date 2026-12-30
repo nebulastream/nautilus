@@ -147,6 +147,8 @@ engine. `plugins/wasm/src/WasmLowering.hpp` describes the lowering, `WasmWriter.
 
 - **Every operation is written by hand** in `WasmLowering.cpp`: a new operation of NIR needs a case in `emitExpression`, and
   in `movable` if it reads no memory and cannot throw. A value that `movable` allows is computed where its user is.
+- **Small `if`s are replaced before the lowering** (`IfConversion.cpp`): the engines keep every branch of the binary. What a side
+  may do is in `costOf`; an operation that can trap, call or be noticed does not belong there.
 - **Narrow integers are kept zero-extended.** What can set an upper bit is masked (`mask`), and what needs the sign extends
   first (`emitSigned`).
 - **A `ptr` is an `i64` inside a function in both modes**, unless only the lower 32 bits of it are read. `analyzeWidths` finds

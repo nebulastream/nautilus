@@ -1,4 +1,5 @@
 #include "nautilus/wasm/wasm.hpp"
+#include "IfConversion.hpp"
 #include "WasmLowering.hpp"
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
@@ -99,11 +100,16 @@ Module detail::prepareAndLower(const nir::Module& module, const Options& options
 	passes::PipelineReport report;
 	const auto prepared = manager.run(module, context, report);
 	const auto& ready = prepared ? *prepared : module;
+	const auto finish = [&](const nir::Module& legal) {
+		// a memory that the host supplies may be empty, one that the module defines has a page
+		const auto converted = convertIfs(legal, {.readableNull = !options.importMemory});
+		return lower(converted ? *converted : legal, options);
+	};
 	if (!passes::usesExtensions(ready)) {
-		return lower(ready, options);
+		return finish(ready);
 	}
 	try {
-		return lower(passes::legalizeExtensions(ready, passes::ExtensionTarget {}), options);
+		return finish(passes::legalizeExtensions(ready, passes::ExtensionTarget {}));
 	} catch (const passes::UnsupportedExtension& e) {
 		throw WasmError("extension", e.what());
 	}

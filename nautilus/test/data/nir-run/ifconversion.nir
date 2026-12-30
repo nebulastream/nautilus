@@ -1,0 +1,231 @@
+; Branches whose sides compute, load or store a little: a backend may compute both sides and choose. What a side does must
+; not be noticed if its condition does not hold.
+nir 1.0
+data #d0 align 8 = x"0100000000000000020000000000000003000000000000000400000000000000"
+data #d1 align 8 = x"000000000000f03f000000000000004000000000000008400000000000001040"
+
+; a sum of what a side loads: 1 + 2 + 3 + 4 of the rows below the limit
+func export @sumLoaded : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = data.addr #d0
+  br ^b1(0:i64, 0:i64)
+^b1(%4: i64, %5: i64):
+  %6 = cmp.lt.s %4, %0
+  condbr %6, ^b2, ^b5
+^b2:
+  %8 = cmp.lt.s %4, %1
+  condbr %8, ^b3, ^b4(%5)
+^b3:
+  %10 = mul %4, 8:i64
+  %11 = add %2, %10
+  %12 = load %11 : i64
+  %13 = add %5, %12
+  br ^b4(%13)
+^b4(%15: i64):
+  %16 = add %4, 1:i64
+  br ^b1(%16, %15)
+^b5:
+  ret %5
+}
+; run @sumLoaded(4, 4) = 10
+; run @sumLoaded(4, 2) = 3
+; run @sumLoaded(4, 0) = 0
+; run @sumLoaded(4000000, 3) = 6
+
+; a load that must not happen: the address is none
+func export @guarded : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = cast.inttoptr %0 : ptr
+  %3 = cmp.ne %0, 0:i64
+  condbr %3, ^b1, ^b2(%1)
+^b1:
+  %5 = load %2 : i64
+  %6 = add %5, %1
+  br ^b2(%6)
+^b2(%8: i64):
+  ret %8
+}
+; run @guarded(0, 42) = 42
+
+func export @guardedElse : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = cmp.ne %1, 0:i64
+  condbr %2, ^b2(%1), ^b1
+^b1:
+  %4 = data.addr #d0
+  %5 = mul %0, 8:i64
+  %6 = add %4, %5
+  %7 = load %6 : i64
+  %8 = add %1, %7
+  br ^b2(%8)
+^b2(%10: i64):
+  ret %10
+}
+; run @guardedElse(1152921504606846975, 7) = 7
+; run @guardedElse(2, 0) = 3
+
+; floats: adding nothing keeps -0.0 and the sign of a NaN
+func export @sumFloats : (f64, f64, bool zext) -> f64 {
+^b0(%0: f64, %1: f64, %2: bool):
+  condbr %2, ^b1, ^b2(%0)
+^b1:
+  %4 = add %1, %0
+  br ^b2(%4)
+^b2(%6: f64):
+  %7 = div 1:f64, %6
+  ret %7
+}
+; run @sumFloats(-0.0, 5.0, false) = -inf
+; run @sumFloats(0.0, 5.0, false) = inf
+; run @sumFloats(-1.0, 5.0, true) = 0.25
+
+func export @subtractFloats : (f32, f32, bool zext) -> f32 {
+^b0(%0: f32, %1: f32, %2: bool):
+  condbr %2, ^b1, ^b2(%0)
+^b1:
+  %4 = sub %0, %1
+  br ^b2(%4)
+^b2(%6: f32):
+  %7 = div 1:f32, %6
+  ret %7
+}
+; run @subtractFloats(-0.0, 5.0, false) = -inf
+; run @subtractFloats(0.0, 5.0, false) = inf
+; run @subtractFloats(5.0, 1.0, true) = 0.25
+
+; x - s and x >> s are no updates of s
+func export @reversed : (i64, i64, bool zext) -> i64 {
+^b0(%0: i64, %1: i64, %2: bool):
+  condbr %2, ^b1, ^b2(%0, %0)
+^b1:
+  %4 = sub %1, %0
+  %5 = shr.s %1, %0
+  br ^b2(%4, %5)
+^b2(%7: i64, %8: i64):
+  %9 = mul %7, 1000:i64
+  %10 = add %9, %8
+  ret %10
+}
+; run @reversed(3, 40, true) = 37005
+; run @reversed(3, 40, false) = 3003
+
+; the rows that are kept are written one behind the other, and nothing else is
+func export @append : (i64, i64) -> i64 {
+  alloca 64 align 8
+^b0(%0: i64, %1: i64):
+  %2 = alloca 0
+  %3 = add %2, 32:i64
+  store %3, 77:i64
+  br ^b1(0:i64, 0:i64)
+^b1(%6: i64, %7: i64):
+  %8 = cmp.lt.s %6, %0
+  condbr %8, ^b2, ^b5
+^b2:
+  %10 = band %6, 1:i64
+  %11 = cmp.eq %10, %1
+  condbr %11, ^b3, ^b4(%7)
+^b3:
+  %13 = mul %7, 8:i64
+  %14 = add %2, %13
+  store %14, %6
+  %16 = add %7, 1:i64
+  br ^b4(%16)
+^b4(%18: i64):
+  %19 = add %6, 1:i64
+  br ^b1(%19, %18)
+^b5:
+  %21 = load %3 : i64
+  %22 = load %2 : i64
+  %23 = add %2, 24:i64
+  %24 = load %23 : i64
+  %25 = mul %7, 100000:i64
+  %26 = mul %21, 100:i64
+  %27 = mul %24, 10:i64
+  %28 = add %25, %26
+  %29 = add %27, %22
+  %30 = add %28, %29
+  ret %30
+}
+; run @append(8, 0) = 407760
+; run @append(8, 1) = 407771
+
+; one `if` in another one, one after the other, and a value of the inner one that both use
+func export @nested : (i64, i64, i64) -> i64 {
+^b0(%0: i64, %1: i64, %2: i64):
+  %3 = cmp.gt.s %0, 10:i64
+  condbr %3, ^b1, ^b4(%2)
+^b1:
+  %5 = cmp.gt.s %1, 10:i64
+  condbr %5, ^b2, ^b3(%2)
+^b2:
+  %7 = add %2, %0
+  br ^b3(%7)
+^b3(%9: i64):
+  br ^b4(%9)
+^b4(%11: i64):
+  %12 = cmp.lt.s %11, 100:i64
+  condbr %12, ^b5, ^b6
+^b5:
+  %14 = add %11, 1:i64
+  br ^b7(%14, %11)
+^b6:
+  %16 = sub %11, 1:i64
+  br ^b7(%16, %1)
+^b7(%18: i64, %19: i64):
+  %20 = mul %18, 1000:i64
+  %21 = add %20, %19
+  ret %21
+}
+; run @nested(11, 11, 5) = 17016
+; run @nested(11, 9, 5) = 6005
+; run @nested(9, 11, 5) = 6005
+; run @nested(200, 11, 5) = 204011
+
+; both sides are entered by the same branch and go back to the header of the loop
+func export @search : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  br ^b1(0:i64, %0)
+^b1(%3: i64, %4: i64):
+  %5 = cmp.lt.s %3, %4
+  condbr %5, ^b2, ^b5
+^b2:
+  %7 = add %3, %4
+  %8 = shr.s %7, 1:i64
+  %9 = mul %8, %8
+  %10 = cmp.lt.s %9, %1
+  condbr %10, ^b3, ^b4
+^b3:
+  %12 = add %8, 1:i64
+  br ^b1(%12, %4)
+^b4:
+  br ^b1(%3, %8)
+^b5:
+  ret %3
+}
+; run @search(1000, 49) = 7
+; run @search(1000, 50) = 8
+; run @search(1000, 0) = 0
+; run @search(10, 1000) = 10
+
+; narrow integers and a bool
+func export @narrow : (i8 sext, i16 zext, bool zext) -> i64 {
+^b0(%0: i8, %1: i16, %2: bool):
+  condbr %2, ^b1, ^b2(%0, %1, %2)
+^b1:
+  %4 = add %0, 1:i8
+  %5 = shl %1, 1:i16
+  %6 = cmp.lt.s %0, 0:i8
+  br ^b2(%4, %5, %6)
+^b2(%8: i8, %9: i16, %10: bool):
+  %11 = cast.sext %8 : i64
+  %12 = cast.zext %9 : i64
+  %13 = cast.zext %10 : i64
+  %14 = mul %11, 1000000:i64
+  %15 = mul %12, 10:i64
+  %16 = add %14, %15
+  %17 = add %16, %13
+  ret %17
+}
+; run @narrow(127, 32769, true) = -127999980
+; run @narrow(-5, 7, true) = -3999859
+; run @narrow(-5, 7, false) = -4999930

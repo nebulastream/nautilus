@@ -4,7 +4,9 @@ find_program(NAUTILUS_WASM_NODE_EXECUTABLE NAMES node nodejs DOC "Node.js, which
 
 nautilus_add_test(nautilus-wasm-tests LIBRARIES nautilus-wasm
         INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../src ${nautilus_SOURCE_DIR}/nautilus/src
-        SOURCES WasmTest.cpp)
+        SOURCES WasmTest.cpp IfConversionTest.cpp)
+target_compile_definitions(nautilus-wasm-tests PRIVATE
+        NAUTILUS_NIR_RUN_DIRECTORY="${nautilus_SOURCE_DIR}/nautilus/test/data/nir-run")
 set(WASM_TEST_TARGETS nautilus-wasm-tests)
 
 # static initializers register the operations of a plugin: only this binary links others, so that the tests above show
