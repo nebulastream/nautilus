@@ -22,8 +22,9 @@ public:
 	uint32_t beginFunction(uint32_t nameId, uint32_t signature, Visibility visibility, Level level, uint32_t attrs = 0);
 	/// Adds a static stack slot to the open function and returns its function-local index.
 	uint32_t addAlloca(uint32_t size, uint32_t align);
-	/// Opens a block and returns its function-local id. Closes the previous one.
-	uint32_t beginBlock(uint16_t argCount = 0, uint16_t flags = 0);
+	/// Opens a block and returns its function-local id. Closes the previous one. `loop` are the attributes of the loop
+	/// that the block is the header of (13 §4.3.1).
+	uint32_t beginBlock(uint16_t argCount = 0, uint16_t flags = 0, uint32_t loop = 0);
 	/// Appends an instruction to the current block and returns its function-local id, which is also its value
 	/// reference. Instructions without a result have ids too.
 	Ref emit(Op op, TypeId type, uint8_t flags, uint32_t a = 0, uint32_t b = 0, uint32_t c = 0);
@@ -43,7 +44,7 @@ public:
 	/// Appends a whole pre-SSA block: the instructions in order and the block's id list (the ids are consecutive).
 	/// Equivalent to `beginBlock` and one `emit` each, without the per-instruction bookkeeping. Returns the id of the
 	/// first instruction. No block may be open, and use counts are not kept.
-	Ref appendPreSSABlock(std::span<const Inst> insts);
+	Ref appendPreSSABlock(std::span<const Inst> insts, uint32_t loop = 0);
 	/// The same for all blocks of the open function, for a producer that knows how large they are at most: the
 	/// instructions, the lists in `extra` and the block records are written in place. The room is made once, so
 	/// nothing else may be added to the module's `insts` and `extra` until `finish`, which gives back what was not
@@ -69,8 +70,8 @@ public:
 			}
 			return index;
 		}
-		/// The instructions since the last block are one.
-		void endBlock();
+		/// The instructions since the last block are one, with these loop attributes (13 §4.3.1).
+		void endBlock(uint32_t loop = 0);
 		void finish();
 
 	private:

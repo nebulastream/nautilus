@@ -559,6 +559,7 @@ private:
 		case N::BlockArg:
 		case N::Assign:
 		case N::Var:
+		case N::LoopAttributes:
 			throw NotImplementedException("cpp: the operation " + std::string(nir::coreOpInfo(inst.op)->name) +
 			                              " is not lowered as an instruction");
 		}

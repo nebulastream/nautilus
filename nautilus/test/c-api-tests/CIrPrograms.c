@@ -65,6 +65,7 @@ static void build_gcd(NautilusIrModuleRef module) {
 	nautilus_ir_position_at_end(b, unused);
 	nautilus_ir_build_br(b, done, NULL, 0);
 	nautilus_ir_position_at_end(b, header);
+	nautilus_ir_set_loop_attributes(b, header, NAUTILUS_LOOP_NO_VECTORIZE | NAUTILUS_LOOP_UNROLL(2));
 	nautilus_ir_build_cond_br(b, nautilus_ir_build_compare(b, NAUTILUS_IR_CMP_EQ, y, i64(b, 0)), done, NULL, 0, body,
 	                          NULL, 0);
 	nautilus_ir_position_at_end(b, body);

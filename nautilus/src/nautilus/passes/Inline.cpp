@@ -596,6 +596,7 @@ private:
 					auto& started = result.emplace_back();
 					started.uid = block.uid;
 					started.flags = block.flags;
+					started.loop = block.loop;
 					started.insts.reserve(block.insts.size());
 				}
 			}
@@ -729,6 +730,7 @@ private:
 			MBlock dst;
 			dst.uid = blockBase + src.uid;
 			dst.flags = src.flags;
+			dst.loop = src.loop;
 			dst.insts.reserve(src.insts.size());
 			for (size_t i = k == 0 && merge ? params : 0; i < src.insts.size(); ++i) {
 				dst.insts.push_back(copyInst(src.insts[i], inPad));

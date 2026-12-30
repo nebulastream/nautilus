@@ -1,0 +1,10 @@
+; expect: NIR-V060
+nir 1.0
+
+func export @f : (i64) -> i64 {
+^b0(%0: i64):
+  br ^b1(%0)
+^b1(%2: i64):
+  loop.attributes(vectorize)
+  br ^b1(%2)
+}

@@ -28,6 +28,9 @@ struct MBlock {
 	uint16_t flags = 0;
 	/// The block arguments first (`blockarg`), the terminator last.
 	std::vector<MInst> insts;
+	/// The attributes of the loop that the block is the header of (13 §4.3.1). They stay with the block: a pass that
+	/// makes another loop of one, or takes the back edges of one away, sets them as that needs.
+	uint32_t loop = 0;
 
 	[[nodiscard]] bool isPad() const {
 		return (flags & nir::BLOCK_LANDING_PAD) != 0;

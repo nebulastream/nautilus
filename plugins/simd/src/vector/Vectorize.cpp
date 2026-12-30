@@ -2559,12 +2559,26 @@ private:
 		auto cfg = std::make_unique<Cfg>(fn);
 		auto nest = std::make_unique<LoopNest>(*cfg);
 		auto inner = innermost(*nest);
+		// What the author of a loop said about it decides first (13 §4.3.1). A loop that is no candidate is not
+		// touched: it gets no place ahead of it either.
+		const auto said = [&](uint32_t l) {
+			return fn.blocks[nest->loops[l].header].loop;
+		};
+		const auto refused = [&](uint32_t l) {
+			return (said(l) & nir::LOOP_VECTORIZE_MASK) == nir::LOOP_NO_VECTORIZE;
+		};
+		const auto candidate = [&](uint32_t l) {
+			return !refused(l) && (config_.everyLoop || (said(l) & nir::LOOP_VECTORIZE_MASK) == nir::LOOP_VECTORIZE);
+		};
+		if (std::none_of(inner.begin(), inner.end(), [&](uint32_t l) { return candidate(l) || refused(l); })) {
+			return 0; // nothing to do and nothing to report
+		}
 		// a place ahead of every loop first, because a new block changes the graph
 		std::map<uint32_t, uint32_t> preheaders; // by the uid of the header
 		const size_t before = fn.blocks.size();
 		Preheaders places(fn, *nest);
 		for (const uint32_t l : inner) {
-			if (places.possible(l)) {
+			if (candidate(l) && places.possible(l)) {
 				const uint32_t place = places.of(l);
 				preheaders[fn.blocks[nest->loops[l].header].uid] = fn.blocks[place].uid;
 			}
@@ -2587,13 +2601,23 @@ private:
 			std::set<std::string> reasons;
 			std::string summary;
 			std::vector<MBlock> made;
-			if (preheader == preheaders.end()) {
+			if (!candidate(l)) {
+				if (!refused(l)) {
+					continue; // nobody asked: no decision to report
+				}
+				reasons.insert("its author keeps it scalar");
+			} else if (preheader == preheaders.end()) {
 				reasons.insert("no place ahead of the loop");
 			} else {
-				LoopVectorizer vectorizer(fn, in, emitter, config_, *cfg, *nest, l, preheader->second, blockIndex,
+				auto config = config_;
+				config.noOverlap |= (said(l) & nir::LOOP_NO_OVERLAP) != 0;
+				LoopVectorizer vectorizer(fn, in, emitter, config, *cfg, *nest, l, preheader->second, blockIndex,
 				                          memory);
 				if (vectorizer.run(made)) {
 					summary = vectorizer.summary();
+					// The loop that is left does the last rows. What was promised about it still holds; what was
+					// wished for it was wished for the loop that the vector loop now is.
+					fn.blocks[nest->loops[l].header].loop &= nir::LOOP_NO_OVERLAP;
 				}
 				reasons = vectorizer.reasons();
 			}

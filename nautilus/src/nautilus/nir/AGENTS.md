@@ -34,6 +34,13 @@ The engine traces to NIR and converts it to SSA (`tracing/nir/`, `conversion/`, 
   before you read through it, and gate analyses that follow lists (dominance, definite assignment) on a function that
   has no structural diagnostics (`clean()`). The garbage-record test in `ImageTest.cpp` and the fuzzer
   (`nautilus/test/fuzz/NirFuzzTarget.hpp`) have each already found a crash of this kind.
+- **Loop attributes stay with the header** (`BlockRecord.loop`, §4.3.1; `MBlock::loop` in the passes). What the author
+  of a loop said about it is in the record of the block its back edges enter: two hints (`vectorize`/`novectorize`,
+  `unroll N`) and one promise (`nooverlap`). Code that copies a block copies the word, code that makes a block for
+  another purpose (a preheader, a split edge) leaves it 0, and code that takes the back edges of a loop away or makes
+  two loops of one says what becomes of it. Nothing derives it, so nothing can restore it. At the pre-SSA level a
+  body can say it too (`loop.attributes`), and the conversion moves that to the header; SSA code never has the
+  instruction, so no pass and no backend handles it.
 - **Printing is a fixed function of the module**; `print(parse(t)) == t` for text the printer wrote. Change the printer
   and the corpus files in `nautilus/test/data/nir-conformance/text` change with it: regenerate them with
   `nautilus-nir-opt file.nir > file.nir`, in a commit of their own.

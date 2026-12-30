@@ -133,6 +133,90 @@ TEST_CASE("vectorized loops compute what the original loops do", "[nir][vectoriz
 	}
 }
 
+TEST_CASE("what the author of a loop said about it decides for that loop", "[nir][vectorize]") {
+	const auto& kernels = testing::vectorKernels();
+	const auto named = [&](std::string_view name) {
+		const auto it = std::find_if(kernels.begin(), kernels.end(), [&](const auto& k) { return k.name == name; });
+		REQUIRE(it != kernels.end());
+		return *it;
+	};
+	// a loop over the rows in a loop that runs twice
+	const auto nested = named("nested");
+	const std::string outer = "^b1(%j: i64, %k: i64)", inner = "^b2(%i: i64, %l: i64, %p: ptr)";
+	const auto saying = [&](const std::string& label, const std::string& attributes) {
+		auto text = nested.body;
+		const auto at = text.find(label + ":");
+		REQUIRE(at != std::string::npos);
+		return parseOk(text.insert(at + label.size(), attributes));
+	};
+	const auto plain = parseOk(nested.body);
+	simd::VectorizeConfig config;
+	config.target = target(VectorTarget::Isa::Avx2);
+	const auto run = [&](const Module& m, std::string& notes) {
+		notes.clear();
+		return apply(simd::makeVectorizePass(config), m, &notes);
+	};
+	std::string notes;
+
+	SECTION("a loop that is to stay scalar stays scalar") {
+		REQUIRE(run(plain, notes).has_value());
+		CHECK_FALSE(run(saying(inner, " loop(novectorize)"), notes).has_value());
+		CHECK(notes == "vectorize: @kernel loop ^b2: not vectorized: its author keeps it scalar\n");
+		config.everyLoop = false;
+		CHECK_FALSE(run(saying(inner, " loop(novectorize)"), notes).has_value());
+		CHECK(notes.find("its author keeps it scalar") != std::string::npos);
+		config.everyLoop = true;
+		// said about the loop around it, it is not said about this one
+		CHECK(run(saying(outer, " loop(novectorize)"), notes).has_value());
+	}
+	SECTION("without simd.vectorize only a loop that asks is a candidate") {
+		config.everyLoop = false;
+		CHECK_FALSE(run(plain, notes).has_value());
+		CHECK(notes.empty());
+		CHECK_FALSE(run(saying(inner, " loop(nooverlap, unroll 2)"), notes).has_value());
+		CHECK_FALSE(run(saying(outer, " loop(vectorize)"), notes).has_value());
+		CHECK(notes.empty());
+		const auto asked = saying(inner, " loop(vectorize, unroll 4)");
+		const auto vectorized = run(asked, notes);
+		REQUIRE(vectorized.has_value());
+		CHECK(notes.find(": vectorized, ") != std::string::npos);
+		CHECK(notes.find("overlap checks") != std::string::npos);
+		compare(nested, asked, *vectorized, 60);
+		// the loop that does the last rows has no wishes: they were about the loop that is the vector loop now
+		CHECK(print(*vectorized).find(" loop(") == std::string::npos);
+	}
+	SECTION("a promise about one loop is simd.vectorize.noOverlap for it") {
+		const auto promised = saying(inner, " loop(vectorize, nooverlap)");
+		const auto vectorized = run(promised, notes);
+		REQUIRE(vectorized.has_value());
+		CHECK(notes.find(": vectorized, ") != std::string::npos);
+		CHECK(notes.find("overlap checks") == std::string::npos);
+		auto kept = nested;
+		kept.noOverlap = true; // inputs that keep the promise
+		compare(kept, promised, *vectorized, 60);
+		// the promise still holds for the loop that is left
+		const auto text = print(*vectorized);
+		const auto at = text.find(" loop(");
+		REQUIRE(at != std::string::npos);
+		CHECK(text.compare(at, 17, " loop(nooverlap):") == 0);
+		CHECK(text.find(" loop(", at + 1) == std::string::npos);
+	}
+	SECTION("the promise is enough for the updates of groups") {
+		const auto groups = named("groupUpdates");
+		auto m = parseOk(groups.body);
+		config.groupUpdates = true;
+		CHECK_FALSE(run(m, notes).has_value());
+		// (on every block: on one that is no header the word means nothing)
+		for (auto& block : m.blocks) {
+			block.loop = nir::LOOP_NO_OVERLAP;
+		}
+		const auto vectorized = run(m, notes);
+		REQUIRE(vectorized.has_value());
+		CHECK(notes.find("group update") != std::string::npos);
+		compare(groups, m, *vectorized, 60);
+	}
+}
+
 TEST_CASE("random loops compute what they did before", "[nir][vectorize]") {
 	const char* wanted = std::getenv("NAUTILUS_VECTORIZE_LOOPS"); // more of them for a long run
 	const uint64_t loops = wanted != nullptr ? std::strtoull(wanted, nullptr, 10) : 400;

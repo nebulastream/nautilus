@@ -124,6 +124,18 @@ void FunctionRecorder::endLoop() {
 	close();
 }
 
+bool FunctionRecorder::setLoopAttributes(uint32_t attributes) {
+	for (auto it = open_.rbegin(); it != open_.rend(); ++it) {
+		if (it->part != Construct::Part::Then && it->part != Construct::Part::Else) {
+			if (it->live) {
+				trace().blocks[it->headerBlock].loop = attributes;
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
 FunctionRecorder::Construct& FunctionRecorder::innermostLoop() {
 	for (auto it = open_.rbegin(); it != open_.rend(); ++it) {
 		if (it->part != Construct::Part::Then && it->part != Construct::Part::Else) {
