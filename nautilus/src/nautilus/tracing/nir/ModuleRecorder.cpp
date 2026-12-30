@@ -9,14 +9,14 @@
 
 namespace nautilus::tracing::nirtrace {
 
-FunctionRecorder::FunctionRecorder(NirTracer& session, nir::Module& module, const engine::Options& options,
-                                   std::span<const Type> parameters)
-    : trace_(module) {
+FunctionRecorder::FunctionRecorder(NirTracer& session, nir::Module& module, common::Arena& arena,
+                                   const engine::Options& options, std::span<const Type> parameters)
+    : trace_(module), tagRecorder_(arena) {
 	trace_.reset(module);
 	tracer_.session_ = &session;
 	// Without snapshots no operation is ever taken for another one, so the scope runs in one pass by construction.
 	tracer_.optimistic_ = true;
-	tracer_.state.emplace(NirTracer::TraceScope {nullptr, trace_, explorer_, options});
+	tracer_.state.emplace(NirTracer::TraceScope {tagRecorder_, trace_, explorer_, options});
 	parameters_.reserve(parameters.size());
 	for (uint32_t i = 0; i < parameters.size(); ++i) {
 		parameters_.push_back(tracer_.registerFunctionArgument(parameters[i], i));
@@ -173,7 +173,7 @@ ModuleRecorder::~ModuleRecorder() = default;
 FunctionRecorder& ModuleRecorder::addFunction(const std::string& name, std::span<const Type> parameters,
                                               bool exported) {
 	auto& session = *session_.sessionState_;
-	auto& entry = functions_.emplace_back(name, exported, session_, session.module, options_, parameters);
+	auto& entry = functions_.emplace_back(name, exported, session_, session.module, arena_, options_, parameters);
 	const auto index = session.indexOf(name);
 	if (index != functions_.size() - 1) {
 		functions_.pop_back();

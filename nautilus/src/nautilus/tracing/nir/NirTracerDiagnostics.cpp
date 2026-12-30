@@ -4,18 +4,6 @@
 
 namespace nautilus::tracing::nirtrace {
 
-std::string NirTracer::describeCurrentFunction() const {
-	const auto& session = *session_->sessionState_;
-	if (session.currentFunctionName.empty()) {
-		return {};
-	}
-	std::string description = " in function '" + session.currentFunctionName + "'";
-	if (session.currentFunctionLocation.isKnown()) {
-		description += " (registered at " + session.currentFunctionLocation.toString() + ")";
-	}
-	return description;
-}
-
 TracingDiagnostic NirTracer::makeDiagnostic(const char* code, std::string title, std::string message, std::string hint,
                                             const SourceLocation* at, const Tag* tag) const {
 	TracingDiagnostic diagnostic {code, title, std::move(message), std::move(hint), {}, 0, {}};

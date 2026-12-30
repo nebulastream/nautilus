@@ -60,11 +60,9 @@ bool CompilationBackendRegistry::hasBackend(const std::string& name) const {
 }
 
 std::string CompilationBackendRegistry::getDefaultBackendName() const {
-	// Prefer mlir if available, and wasm in a WebAssembly program, otherwise return the first registered backend.
-	for (const char* name : {"mlir", "wasm"}) {
-		if (items.contains(name)) {
-			return name;
-		}
+	// Prefer mlir if available, otherwise return the first registered backend.
+	if (items.contains("mlir")) {
+		return "mlir";
 	}
 	if (!items.empty()) {
 		return items.begin()->first;

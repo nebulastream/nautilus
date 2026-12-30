@@ -11,8 +11,8 @@ foreach (option ENABLE_MLIR_BACKEND ENABLE_C_BACKEND ENABLE_ASMJIT_BACKEND ENABL
     set(${option} OFF CACHE BOOL "Not available in WebAssembly" FORCE)
 endforeach ()
 
-# the tracer records what the C API says, and cannot trace C++ functions (nautilus/tracing/nir/NirTracer.hpp)
-set(NAUTILUS_RECORD_ONLY ON)
+# headers that Emscripten lacks, for the core
+include_directories(SYSTEM ${CMAKE_CURRENT_LIST_DIR}/../compat)
 
 # its lowering makes the code of the backend `wasm`
 set(ENABLE_WASM_PLUGIN ON CACHE BOOL "Needed in WebAssembly" FORCE)
@@ -20,3 +20,10 @@ set(ENABLE_WASM_PLUGIN ON CACHE BOOL "Needed in WebAssembly" FORCE)
 # all code of a program has to agree on how exceptions are implemented
 add_compile_options(-fwasm-exceptions)
 add_link_options(-fwasm-exceptions)
+
+# The linker leaves out more if it sees the whole program. (Not with -fvirtual-function-elimination: it removes functions
+# that are called.)
+if (NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_compile_options(-flto)
+    add_link_options(-flto)
+endif ()

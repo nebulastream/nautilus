@@ -31,7 +31,7 @@ class ModuleRecorder;
  */
 class FunctionRecorder {
 public:
-	FunctionRecorder(NirTracer& session, nir::Module& module, const engine::Options& options,
+	FunctionRecorder(NirTracer& session, nir::Module& module, common::Arena& arena, const engine::Options& options,
 	                 std::span<const Type> parameters);
 
 	/// The straight-line operations. A reference that one of them returns is valid until the next call.
@@ -92,6 +92,7 @@ private:
 	void close();
 
 	FlatTrace trace_;
+	TagRecorder tagRecorder_;
 	PathExplorer explorer_;
 	NirTracer tracer_;
 	std::vector<TypedValueRef> parameters_;
@@ -165,9 +166,9 @@ private:
 		std::string name;
 		bool exported;
 		FunctionRecorder recorder;
-		Entry(std::string name, bool exported, NirTracer& session, nir::Module& module, const engine::Options& options,
-		      std::span<const Type> parameters)
-		    : name(std::move(name)), exported(exported), recorder(session, module, options, parameters) {
+		Entry(std::string name, bool exported, NirTracer& session, nir::Module& module, common::Arena& arena,
+		      const engine::Options& options, std::span<const Type> parameters)
+		    : name(std::move(name)), exported(exported), recorder(session, module, arena, options, parameters) {
 		}
 	};
 	/// Records a call of @p callee. One that @p mayThrow names @p captureThunk, or NONE if it needs none.

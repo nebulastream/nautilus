@@ -19,6 +19,8 @@
 #ifdef NAUTILUS_WASM_VECTORS
 #include "vector/VectorOps.hpp"
 #endif
+#include <algorithm>
+#include <any>
 #include <chrono>
 #include <emscripten.h>
 #include <memory>
@@ -30,7 +32,7 @@
 // be BigInts.
 
 // clang-format off
-EM_JS_DEPS(nautilus_wasm_backend, "$getWasmTableEntry,$setWasmTableEntry,$getEmptyTableSlot,$freeTableIndexes,$addFunction,$stringToUTF8")
+EM_JS_DEPS(nautilus_wasm_backend, "$getWasmTableEntry,$setWasmTableEntry,$getEmptyTableSlot,$freeTableIndexes,$addFunction,$stringToUTF8,$UTF8ToString")
 
 EM_JS(double, nautilus_wasm_reserve_function, (), {
 	return Number(getEmptyTableSlot());
@@ -68,7 +70,30 @@ EM_JS(int, nautilus_wasm_instantiate, (double code, double size, double function
 		return error instanceof WebAssembly.CompileError ? 1 : 2;
 	}
 })
+
+// Calls element `target` of the table. JavaScript can do that with a signature that is known only at run time, C++ cannot.
+// The values are in slots of eight bytes, and their types are the letters of Emscripten.
+EM_JS(void, nautilus_wasm_call, (double target, double signature, double slots, double result), {
+	const [resultType, ...types] = UTF8ToString(signature);
+	const views = () => ({i: [HEAP32, 4], j: [HEAP64, 8], f: [HEAPF32, 4], d: [HEAPF64, 8]});
+	const args = types.map((type, i) => {
+		const [view, size] = views()[type];
+		return view[(slots + i * 8) / size];
+	});
+	const value = getWasmTableEntry(target)(...args);
+	if (resultType !== "v") {
+		const [view, size] = views()[resultType]; // the call may have grown the memory
+		view[result / size] = value;
+	}
+})
 // clang-format on
+
+/// `__builtin_return_address()`, which the core asks for when it begins to record a function. That of Emscripten makes
+/// a stack trace in JavaScript, a third of the time that a small function takes to compile. Null means that there is
+/// none.
+extern "C" void* emscripten_return_address(int /*level*/) {
+	return nullptr;
+}
 
 namespace nautilus::compiler::wasm { namespace {
 
@@ -121,6 +146,83 @@ private:
 	std::vector<uint64_t> indices_;
 };
 
+char wasmLetter(nir::TypeId type) {
+	switch (type) {
+	case nir::TypeId::Void:
+		return 'v';
+	case nir::TypeId::Bool:
+	case nir::TypeId::I8:
+	case nir::TypeId::I16:
+	case nir::TypeId::I32:
+		return 'i';
+	case nir::TypeId::I64:
+	case nir::TypeId::Ptr:
+		return 'j';
+	case nir::TypeId::F32:
+		return 'f';
+	case nir::TypeId::F64:
+		return 'd';
+	default:
+		throw NotImplementedException("wasm: a call from the host with a value of an extension type");
+	}
+}
+
+/// Calls element @p target of the function table with the raw slots of the arguments, a narrow integer extended the way
+/// its type word says.
+uint64_t callThroughSignature(const void* target, const nir::Module& module, const nir::SignatureRecord& signature,
+                              std::vector<uint64_t> args) {
+	std::string types {wasmLetter(nir::typeOf(signature.result))};
+	for (uint32_t i = 0; i < signature.paramCount; ++i) {
+		const auto word = module.paramType(signature, i);
+		const bool isUnsigned = nir::extKindOf(word) == nir::ExtKind::Zext;
+		types += wasmLetter(nir::typeOf(word));
+		auto& slot = args[i];
+		switch (nir::typeOf(word)) {
+		case nir::TypeId::Bool:
+			slot = slot != 0;
+			break;
+		case nir::TypeId::I8:
+			slot = isUnsigned ? static_cast<uint8_t>(slot) : static_cast<uint64_t>(static_cast<int8_t>(slot));
+			break;
+		case nir::TypeId::I16:
+			slot = isUnsigned ? static_cast<uint16_t>(slot) : static_cast<uint64_t>(static_cast<int16_t>(slot));
+			break;
+		default:
+			break;
+		}
+	}
+	uint64_t result = 0;
+	nautilus_wasm_call(toJs(target), toJs(types.c_str()), toJs(args.data()), toJs(&result));
+	switch (nir::typeOf(signature.result)) {
+	case nir::TypeId::I8:
+		return static_cast<uint8_t>(result);
+	case nir::TypeId::I16:
+		return static_cast<uint16_t>(result);
+	default:
+		return result;
+	}
+}
+
+/// A function for those who know its signature only at run time.
+class WasmInvocable : public Executable::GenericInvocable {
+public:
+	WasmInvocable(const nir::Module& module, const nir::SignatureRecord& signature, const void* target)
+	    : module_(module), signature_(signature), target_(target) {
+	}
+	std::any invokeGeneric(const std::vector<std::any>&) override {
+		throw NotImplementedException("wasm: a call with boxed arguments");
+	}
+	bool invokeRaw(const uint64_t* args, size_t argCount, uint64_t* result) override {
+		*result = callThroughSignature(target_, module_, signature_, {args, args + argCount});
+		return true;
+	}
+
+private:
+	const nir::Module& module_;
+	const nir::SignatureRecord& signature_;
+	const void* target_;
+};
+
 class WasmExecutable : public Executable {
 public:
 	WasmExecutable(std::shared_ptr<const nir::Module> module, std::unique_ptr<TableEntries> entries)
@@ -139,6 +241,12 @@ public:
 	}
 	bool hasInvocableFunctionPtr() override {
 		return true;
+	}
+	std::unique_ptr<GenericInvocable> getGenericInvocable(const std::string& member) override {
+		const auto function = std::ranges::find_if(
+		    module_->functions, [&](const auto& candidate) { return module_->name(candidate.nameId) == member; });
+		return std::make_unique<WasmInvocable>(*module_, module_->signatures[function->signature],
+		                                       getInvocableFunctionPtr(member));
 	}
 
 private:

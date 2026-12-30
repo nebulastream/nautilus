@@ -308,4 +308,85 @@ TypedValueRef& NirTracer::recordIndirectCall(const Snapshot& tag, bool exception
 	return finish(first, tag, id, resultType);
 }
 
+uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* definition,
+                                          const std::function<void()>& fwrapper, FunctionAttributes fnAttrs,
+                                          bool takesAddress) {
+	auto& session = *session_->sessionState_;
+	uint32_t index;
+	if (const auto it = session.registeredFunctions.find(definition); it != session.registeredFunctions.end()) {
+		index = it->second;
+	} else {
+		// registered for tracing on first sight, by its name (two functions of one name get distinct ones)
+		std::string name = definition->name();
+		if (session.usedFunctionNames.contains(name)) {
+			const std::string base = name;
+			uint32_t suffix = 1;
+			do {
+				++suffix;
+				name = base + "_" + std::to_string(suffix);
+			} while (session.usedFunctionNames.contains(name));
+			log::warn("Two distinct NautilusFunctions are named '{}'; tracing the second as '{}'. Give them distinct "
+			          "names to keep generated code readable.",
+			          base, name);
+		}
+		session.usedFunctionNames.insert(name);
+		index = session.indexOf(name);
+		session.registeredFunctions.emplace(definition, index);
+		session.functionsToTrace.push_back(
+		    compiler::CompilableFunction(name, fwrapper, definition->attributes(), definition, definition->location()));
+	}
+	// what every call of the function states is what the function may be assumed to guarantee; taking the address
+	// makes no promise
+	session.noteCallAttributes(index, takesAddress ? 0u : attrBits(fnAttrs));
+	return index;
+}
+
+TypedValueRef& NirTracer::traceNautilusCall(const NautilusFunctionDefinition* definition,
+                                            const std::function<void()>& fwrapper, Type resultType,
+                                            const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	const auto function = nautilusFunctionIndex(definition, fwrapper, fnAttrs, false);
+	return traceOperation([&] { return operandsOf(arguments); },
+	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      const auto first = state->trace.nextId();
+		                      return recordCallRecord(first, tag, internalCallee(function), false, resultType,
+		                                              arguments, fnAttrs, false, nullptr);
+	                      });
+}
+
+TypedValueRef& NirTracer::traceNautilusCallWithExceptionHandling(const NautilusFunctionDefinition* definition,
+                                                                 const std::function<void()>& fwrapper, Type resultType,
+                                                                 const std::vector<TypedValueRef>& arguments,
+                                                                 FunctionAttributes fnAttrs) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	const auto function = nautilusFunctionIndex(definition, fwrapper, fnAttrs, false);
+	return traceOperation([&] { return operandsOf(arguments); },
+	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      const auto first = state->trace.nextId();
+		                      return recordCallRecord(first, tag, internalCallee(function), true, resultType, arguments,
+		                                              fnAttrs, false, nullptr);
+	                      });
+}
+
+TypedValueRef& NirTracer::traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
+                                                   const std::function<void()>& fwrapper) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	const auto function = nautilusFunctionIndex(definition, fwrapper, {}, true);
+	return traceOperation([] { return 0u; },
+	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      const auto first = state->trace.nextId();
+		                      const auto id = emit(NOp::FuncAddr, TypeId::Ptr, 0, internalCallee(function));
+		                      return finish(first, tag, id, Type::ptr);
+	                      });
+}
+
 } // namespace nautilus::tracing::nirtrace

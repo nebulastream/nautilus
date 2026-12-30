@@ -3,9 +3,8 @@
 The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `../conversion/` converts to SSA. Read
 `docs/tracing.md` and `docs/region.md` first.
 
-- **Entry point:** `NirTracer` (`nir/NirTracer.hpp`; `NirTracer.cpp` has the operations,
-  `NirTracerCalls.cpp` callees and calls, `NirTracerSession.cpp` the session and the passes,
-  `NirTracerBranches.cpp` native branches, `NirTracerScopes.cpp` regions and explicit control flow,
+- **Entry point:** `NirTracer` (`nir/NirTracer.hpp`; `NirTracer.cpp` has the session, the passes and the operations,
+  `NirTracerCalls.cpp` callees and calls, `NirTracerScopes.cpp` regions and explicit control flow,
   `NirTracerEmission.cpp` the trace as a function of the module, `NirTracerDiagnostics.cpp` the diagnostics;
   `NirTracerParts.hpp` is what they share and holds, inline, the members that run once per operation), which records into a `FlatTrace` (16-byte records, tag map,
   replay cursor). `runScope` executes a scope body once per pass: a pass *follows* the recording up to the first open
