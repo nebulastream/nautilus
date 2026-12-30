@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A Nautilus query in WebAssembly</title>
+<style>
+	:root { color-scheme: light dark; }
+	body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+	input { width: 100%; }
+	table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+	th, td { padding: .4rem .6rem; border-bottom: 1px solid #8886; text-align: left; }
+	td + td { text-align: right; font-variant-numeric: tabular-nums; }
+	th + th { text-align: right; }
+</style>
+<h1>A Nautilus query in WebAssembly</h1>
+<p>C++ code, traced and compiled by Nautilus, groups two million sales in this page.</p>
+<label>Discount of at most <output id="limit"></output>
+	<input id="discount" type="range" min="0" max="10" value="5" disabled>
+</label>
+<table>
+	<thead><tr><th>Region</th><th>Revenue</th></tr></thead>
+	<tbody id="result"></tbody>
+</table>
+<p id="status" role="status">Loading …</p>
+<script type="module">
+	import { instantiate } from './nautilus-wasm/index.js';
+	import { makeSales, regions, revenueByRegion } from './sales.js';
+
+	const element = (id) => document.getElementById(id);
+	const format = new Intl.NumberFormat('en', { maximumFractionDigits: 0 });
+	const timed = (f) => {
+		const start = performance.now();
+		return [f(), performance.now() - start];
+	};
+
+	const rows = 2_000_000;
+	try {
+		const query = await instantiate(fetch('query.wasm'), { functions: { progress() {} } });
+		const sales = makeSales(rows);
+		// the columns stay in the memory of the module, so moving the slider copies nothing
+		const columns = [sales.region, sales.price, sales.discount].map((column) => query.memory.from(column));
+
+		const run = () => {
+			const maxDiscount = element('discount').valueAsNumber / 100;
+			const revenue = new Float64Array(regions.length);
+			const [matches, wasm] = timed(() => query.functions.revenueByRegion(...columns, rows, maxDiscount, revenue));
+			const [, javascript] = timed(() => revenueByRegion(sales, maxDiscount, new Float64Array(regions.length)));
+			element('limit').value = `${element('discount').value} %`;
+			element('result').replaceChildren(...regions.map((region, i) => {
+				const row = document.createElement('tr');
+				row.insertCell().textContent = region;
+				row.insertCell().textContent = format.format(revenue[i]);
+				return row;
+			}));
+			element('status').textContent = `${format.format(matches)} of ${format.format(rows)} sales in ` +
+				`${wasm.toFixed(1)} ms. The same loop in JavaScript: ${javascript.toFixed(1)} ms.`;
+		};
+		element('discount').addEventListener('input', run);
+		element('discount').disabled = false;
+		run();
+	} catch (error) {
+		element('status').textContent = `${error}`;
+		throw error;
+	}
+</script>
+</html>

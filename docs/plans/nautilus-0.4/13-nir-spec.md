@@ -240,7 +240,7 @@ struct BlockRecord {     // 16 bytes
 	uint32_t count;      // number of instructions, including blockargs and the terminator
 	uint16_t argCount;   // SSA: the first argCount instructions are blockarg; PreSSA: 0
 	uint16_t flags;      // bit 0: landing pad (SSA only); other bits 0
-	uint32_t pad;        // 0
+	uint32_t loop;       // loop attributes (§4.3.1); 0: none
 };
 ```
 
@@ -252,6 +252,46 @@ struct BlockRecord {     // 16 bytes
   tracing split a block without moving instructions or changing ids
   ([01 §6](01-tracing-frontend.md)). Every instruction belongs to exactly
   one block.
+
+#### 4.3.1 Loop attributes
+
+What the author of a loop said about it, in the record of the loop's header:
+the block that the loop's back edges enter. NIR has no loop construct
+([14 §5](14-ir-comparison.md)); the attributes describe the natural loop of
+that block, which is the block and every block that reaches a back edge to it
+without passing it.
+
+| Bits | Text | Meaning |
+|---|---|---|
+| 0–1 | — | 0: nothing said about vector code |
+| | `vectorize` | 1, a hint: make vector code of the loop where that is possible |
+| | `novectorize` | 2, a hint: keep the loop scalar; 3 is reserved |
+| 2 | `nooverlap` | a promise: no byte that the loop writes is read or written by another access of the loop, except by an access of the same iteration at the same address. A consumer may rely on it; if it does not hold, behavior is undefined |
+| 3–15 | — | reserved, 0 |
+| 16–31 | `unroll N` | a hint, N from 1 to 65535: N copies of the body per step, where 1 keeps the loop as it is; 0: nothing said |
+
+- A hint changes no observable behavior (§5.0), and a consumer may ignore
+  it. Which consumers read which attribute is theirs to say
+  ([03 §5](03-conversion-and-passes.md)).
+- The word of a block that no back edge enters means nothing, and that of a
+  landing pad is 0. A producer that removes a loop sets the word of its
+  header to 0; the conversion does so for a loop whose back edges fold away.
+- A transformation that copies a block copies its word, and one that makes a
+  second loop from a loop (a loop over vectors in front of the loop that
+  does the last rows) decides what the attributes mean for each of them.
+- The attributes are part of the canonical form and of the structural hash,
+  as every field of the record is.
+- **Pre-SSA level.** A producer that knows the header of a loop writes the
+  word there, as the explicit loops of the tracer do. A loop that the tracer
+  finds while it records, a native `for` or `while`, has no header until its
+  back edge is recorded; what is said in its body is the instruction
+  `loop.attributes` (§5.9). The conversion gives its attributes to the
+  header of the innermost loop that contains the instruction's block in the
+  graph it emits, and drops them if no loop does. Where a header's word and
+  instructions speak about one loop, they are combined in this order: the
+  word first, then the instructions by block number and by position in the
+  block. A later `vectorize` or `novectorize` replaces an earlier one, as a
+  later `unroll N` does, and `nooverlap` stays once given.
 
 ### 4.4 Modules
 
@@ -1008,6 +1048,7 @@ The shift amount is taken modulo the bit width (D10).
 | `resume` | 51 | — | `void` | terminator; only in landing pads; continues unwinding the current exception | `resume` |
 | `assign` | 56 | a: variable (value id); b: new value | `void` | **Pre-SSA level only** (§6.2) | `assign %v, b` |
 | `var` | 57 | a: *v*, a value or a constant | the type of a | **Pre-SSA level only** (§6.2): defines a new variable initialized to a | `var a` |
+| `loop.attributes` | 58 | a: loop attributes (§4.3.1), not 0 | `void` | **Pre-SSA level only** (§6.2): what the author of the innermost loop around the instruction said about it | `loop.attributes(vectorize, …)` |
 
 - `prob` is the probability that the condition is true, as
   `round(P × 0xFFFFFFFE)`; `0xFFFFFFFF` means unknown. `trueBlk` may equal
@@ -1017,6 +1058,9 @@ The shift amount is taken modulo the bit width (D10).
   tracer records a constant or a copy that may later be assigned as
   `var` ([01 §6](01-tracing-frontend.md)). The conversion forwards `var` to
   its operand and emits nothing for it ([03 §3](03-conversion-and-passes.md)).
+- `loop.attributes` computes nothing and has no effect. It marks a place in
+  the body of a loop that has no header yet, and the conversion moves what
+  it says to the header that the loop gets (§4.3.1).
 - Codes 1–255 not listed here are reserved for core opcodes of later minor
   versions (§8.2). NIR 1.0 has no `unreachable` terminator: tracing always
   ends a block with one of the terminators above.
@@ -1227,6 +1271,8 @@ saturate.
 - **`var`** defines a new variable whose initial value is its operand (a
   value or a constant). It is how a constant or a copy that may later be
   assigned gets an id ([01 §6](01-tracing-frontend.md)).
+- **`loop.attributes`** carries valid loop attributes that say something
+  (§4.3.1): no reserved bit or value, and not 0.
 - **No block arguments** except the function parameters, and branch
   argument lists are empty. Merges are expressed through variables.
 - **No landing pads.** Instructions that may throw carry cleanup lists
@@ -1243,7 +1289,8 @@ saturate.
 
 ### 6.3 SSA level
 
-- No `assign` and no `var`. Every value is defined exactly once.
+- No `assign`, no `var` and no `loop.attributes`. Every value is defined
+  exactly once.
 - **Entry block.** Block 0 is not a landing pad; its `argCount` and the
   types of its `blockarg`s equal the signature's parameters.
 - **Dominance:** every use of a value is dominated by its definition. A use
@@ -1313,7 +1360,7 @@ and the instruction or block id (as printed in the text form, §9).
 | `NIR-V001` | §6.1.1 | a function has at least one block |
 | `NIR-V002` | §6.1.1 | a block ends in exactly one terminator; no terminator elsewhere |
 | `NIR-V003` | §3.1 | the opcode is a core opcode of this version or a registered extension |
-| `NIR-V004` | §3.1, §6.1.3 | reserved flag bits, unused operand fields and padding are 0 |
+| `NIR-V004` | §3.1, §4.3.1, §6.1.3 | reserved flag bits, unused operand fields and padding are 0, as are the reserved bits and values of a block's loop attributes and the loop attributes of a landing pad; `loop.attributes` carries valid attributes that are not 0 |
 | `NIR-V005` | §3.2, §6.1.2 | a value reference is in range, not reserved, and names a non-`void` instruction of the same function or a constant |
 | `NIR-V006` | §5, §6.1.3 | operand and result types match the opcode's table |
 | `NIR-V007` | §6.1.5, §4.7 | a table index is in range, and a `pointers` index names an entry of the kind its field requires (§4.7 "Kinds and their users") |
@@ -1354,7 +1401,7 @@ and the instruction or block id (as printed in the text form, §9).
 | `NIR-V054` | §4.3 | every instruction belongs to exactly one block |
 | `NIR-V055` | §5.10 | every integer `div`/`rem` is checked and has a cleanup list |
 | `NIR-V056` | §3.4 | cleanup-list entries name destructor callees and `ptr` values |
-| `NIR-V060` | §6.3 | no `assign` or `var` |
+| `NIR-V060` | §6.3 | no `assign`, `var` or `loop.attributes` |
 | `NIR-V061` | §6.3 | dominance, including over unwind edges |
 | `NIR-V062` | §6.3 | layout: forward edges, reducible loops contiguous, pads last and in order |
 | `NIR-V063` | §6.3 | every block is reachable |
@@ -1839,13 +1886,15 @@ fitem     = "alloca" uint "align" uint
           | "attr" string "=" string
           | "debug" [ "at" lref ] [ "params" "(" pname { "," pname } ")" ] ;
 pname     = string | "?" ;
-block     = blk [ "(" barg { "," barg } ")" ] [ "pad" ] ":" { inst } ;
+block     = blk [ "(" barg { "," barg } ")" ] [ "pad" | loop ] ":" { inst } ;
 barg      = vid ":" type ;
+loop      = "loop" "(" lattr { "," lattr } ")" ;
+lattr     = "vectorize" | "novectorize" | "nooverlap" | "unroll" uint ;
 inst      = [ vid "=" | "[" decimal "]" ] op [ "loc" lref ] [ "region" rref ] ;
 
 op        = binary | unary | divrem | shr | cmp | select | cast | load | store
           | alloca | call | icall | funcaddr | addr | br | condbr | ret | "resume"
-          | assign | var | extop ;
+          | assign | var | lattrs | extop ;
 binary    = ( "add" | "sub" | "mul" | "and" | "or" | "band" | "bor" | "bxor" | "shl" )
             operand "," operand ;
 unary     = ( "fneg" | "not" | "bnot" ) operand ;
@@ -1874,6 +1923,7 @@ args      = "(" [ operand { "," operand } ] ")" ;
 ret       = "ret" [ operand ] ;
 assign    = "assign" vid "," operand ;
 var       = "var" operand ;
+lattrs    = "loop.attributes" "(" lattr { "," lattr } ")" ;
 unwind    = "unwind" ( "caller" | blk ) | "cleanup" "[" [ cpair { "," cpair } ] "]" ;
 cpair     = "(" cref "," operand ")" ;
 extop     = extname [ "flags" "(" uint ")" ] [ efield { "," efield } ] [ ":" type ] ;
@@ -1905,6 +1955,7 @@ How the constructs map to records:
 | `alloca S align A` | the function's next `AllocaRecord` |
 | `attr "k" = "v"` | a `FunctionAttrRecord` |
 | `^bN(…)`, `pad` | a `BlockRecord`, its `blockarg`s and the landing-pad flag |
+| `loop(…)`, none | `BlockRecord.loop` (§4.3.1), 0. Each attribute at most once, `vectorize` or `novectorize` but not both, and `unroll` from 1 to 65535 |
 | `[N]` | the explicit id of a void instruction (pre-SSA only) |
 | constant suffix `[audited]`, `[raw]` | `ConstRecord.provenance` 1, 2 (none: `Literal`) |
 | `zext`, `sext` | the extension kind of a type word |
@@ -1932,7 +1983,8 @@ parsing and printing again gives identical text:
   the preceding token (`#c0(%1)`, `^b2(%1)`, `%3(%1)`, `attrs(noUnwind)`),
   while the `(` of a signature follows a space; the `:` of a block argument
   directly follows its `%N`, and the `:` that ends a block label directly
-  follows the label, its argument list or `pad`. Every other `:` and `::`
+  follows the label, its argument list, `pad` or the `)` of `loop(…)`, whose
+  `(` directly follows `loop`. Every other `:` and `::`
   has one space on each side (`load %0 : i64`, `"lib.math" :: "hash"`,
   `"a.cpp" : 12 : 3`). Lines end in LF without trailing spaces; the file
   ends with LF. No comments.
@@ -1948,7 +2000,8 @@ parsing and printing again gives identical text:
   unless `NO_UNWIND`; `thunk` unless `NONE`; `prob` unless unknown, as the
   stored `u32` in decimal; `align N` unless *k* = 0; argument lists of
   `br`/`condbr` targets unless empty; `flags(F)` of an extension
-  instruction unless 0; `zext`/`sext` unless kind 0.
+  instruction unless 0; `zext`/`sext` unless kind 0; `loop(…)` unless the
+  word is 0, with its attributes in bit order.
 - **Suffixes:** integer `div`/`rem` always print `.s` or `.u`, float ones
   neither; `.checked` exactly when bit 1 is set; `shr` always `.s` or `.u`;
   `cmp` prints `.s`/`.u` exactly for ordered integer predicates.
@@ -2081,3 +2134,5 @@ These questions were open in the draft and are settled here:
 | 1.0 RC | Review round 3: an intrinsic's capture thunk is registered with it and intrinsic calls have `thunk = NONE` (§4.6.1, §5.7, §6.1.7, `NIR-V014`); `funcaddr` targets need C ABI types (§4.5, §5.7, §6.1.8, `NIR-V035`); an unavailable type instance in a C-ABI signature fails `NIR-V035` (§8.4); freeze points (§6.5); `resolve` hook in the options block (§7.2); L0 sharing of code, data objects and stubs (§4.4.1, §4.10, §5.7, §7.3); pointer entries are named at creation (§4.7) |
 | 1.0 | Extension types and operations as built (M6.5, M6.6): `Signature.operandTypes` (§5.11, `NIR-V071`); the pointer-convention form of an intrinsic signature with extension types, and the intrinsic of an operation's native fallback (§4.6.1). No image layout changes |
 | 1.0 | Vector types and operations of the SIMD plugin (§5.12), and when plain loads and stores may be reordered and combined (§5.0). No change to the format: images name them like other extensions |
+| 1.0 | Loop attributes (§4.3.1, §9.2): `BlockRecord.loop`, the word that was padding, with the hints `vectorize`, `novectorize` and `unroll N` and the promise `nooverlap`. A new flag word in the sense of §8.2: an image that uses it is rejected by a reader from before (non-zero padding, `NIR-V004`), every other image is unchanged |
+| 1.0 | `loop.attributes` (58, §5.9, §4.3.1): the pre-SSA instruction with which the body of a loop without a known header says the attributes of that loop. A new core opcode in the sense of §8.2; no SSA image has it |

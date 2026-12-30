@@ -28,6 +28,8 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # `flags` names the leg and its ccache. `wasm: true` adds the WebAssembly plugin without changing either: a leg
+      # with a new name starts with an empty cache, and GCC with ASan does not build within the time limit then.
       matrix:
         include:
           - os: 'ubuntu-24.04'
@@ -81,10 +83,12 @@ jobs:
             cc: 'clang'
             cxx: 'clang++'
             flags: '-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON'
+            wasm: true
           - os: 'ubuntu-24.04'
             cc: 'gcc-14'
             cxx: 'g++-14'
             flags: '-DENABLE_ADDRESS_SANITIZER=ON'
+            wasm: true
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
@@ -94,6 +98,7 @@ jobs:
             cc: 'clang-21'
             cxx: 'clang++-21'
             flags: '-DENABLE_UB_SANITIZER=ON -DENABLE_CACHE_PLUGIN=ON'
+            wasm: true
           # Concurrent compilation/execution, tiered promotion threads and the
           # profiling sampler all share state across threads; only TSan catches
           # the data races there.
@@ -105,6 +110,7 @@ jobs:
             cc: 'clang-21'
             cxx: 'clang++-21'
             flags: '-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON'
+            wasm: true
           # The lint plugin (clang-tidy checks) needs the clang-tidy development files of the compiler. It does not use the
           # MLIR backend, so the leg skips it.
           - os: 'ubuntu-24.04'
@@ -165,10 +171,16 @@ jobs:
           rustup toolchain install 1.85.0 --profile minimal
           rustup toolchain install 1.97.0 --profile minimal --component clippy,rustfmt,rust-src
           rustup default 1.97.0
+      # runs the modules of the WebAssembly plugin; before cmake, which looks for it
+      - name: Install Node.js
+        if: matrix.wasm
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: cmake
         shell: bash
         run: |
-          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ${{ matrix.flags }}  -G Ninja -S . -B build
+          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ${{ matrix.flags }} ${{ matrix.wasm && '-DENABLE_WASM_PLUGIN=ON' || '' }} -G Ninja -S . -B build
       - name: build
         shell: bash
         run: |
@@ -241,6 +253,13 @@ jobs:
         shell: bash
         run: |
           tools/ci/run-tests.sh build/plugins/cache/test
+      - name: test wasm plugin
+        if: ${{ !matrix.targets && matrix.wasm }}
+        shell: bash
+        env:
+          NAUTILUS_WASM_REQUIRE_NODE: 1
+        run: |
+          tools/ci/run-tests.sh build/plugins/wasm
       - name: test gpu plugin
         if: contains(matrix.flags, 'ENABLE_GPU_PLUGIN=ON')
         shell: bash

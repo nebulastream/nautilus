@@ -14,6 +14,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 | `profiling` | in-process perf counters and sampling (Linux) |
 | `rust` | not a library but a cargo workspace: the Rust API on `libnautilus-c` (`docs/rust-api.md`; `ENABLE_RUST_PLUGIN`, off by default) |
 | `cache` | finds the code of a module again, in memory and on disk (`docs/cache-plugin.md`; `ENABLE_CACHE_PLUGIN`, off by default, on in the presets) |
+| `wasm` | WebAssembly modules from compiled modules (`docs/wasm.md`; `ENABLE_WASM_PLUGIN`, off by default, on in the presets) |
 | `lint` | clang-tidy checks of the C++ code of users, no runtime library (`plugins/lint/README.md`; `ENABLE_LINT_PLUGIN`, off by default, needs `libclang-<version>-dev`) |
 | `wasm` | the build for WebAssembly, with a JavaScript API on the C API (`docs/wasm-engine.md`; `ENABLE_WASM_PLUGIN`, on with Emscripten and only there) |
 
@@ -138,6 +139,31 @@ the runtime.
 - **Reference files** in `plugins/gpu/test/data/gpu-tests/`: update them with `s/update-test-references.sh`, read the diff, and
   commit them on their own.
 - Nothing here can run CUDA. Do not claim more than "compiles with NVRTC, right results on the emulator".
+
+## The WebAssembly plugin
+
+Not a backend: it reads the SSA NIR that a compiled module keeps (as `saveModule` does) and writes a binary for another
+engine. `plugins/wasm/src/WasmLowering.hpp` describes the lowering, `WasmWriter.hpp` has the opcodes and encodings.
+
+- **Every operation is written by hand** in `WasmLowering.cpp`: a new operation of NIR needs a case in `emitExpression`, and
+  in `movable` if it reads no memory and cannot throw. A value that `movable` allows is computed where its user is.
+- **Narrow integers are kept zero-extended.** What can set an upper bit is masked (`mask`), and what needs the sign extends
+  first (`emitSigned`).
+- **A `ptr` is an `i64` inside a function in both modes**, unless only the lower 32 bits of it are read. `analyzeWidths` finds
+  such values, integers as well, and they are computed in `i32`. An operand is read with `emitValue` (all bits) or `emitLow`,
+  and `forEachWideRef` has to say the same of it. `emitAddress`, `emitAbiValue` and `fromAbi` are the only places that know the
+  width of an address.
+- **No recursion over blocks or long chains of values**: the structure is written with a stack of actions, inlined values
+  are cut at `MAX_INLINE_DEPTH`.
+- **An intrinsic with an instruction** goes into `KNOWN_INTRINSICS`, if the instruction gives the bits of the fallback.
+- **The JavaScript library** (`plugins/wasm/js`, no build step, no dependencies) learns the types from the section
+  `nautilus`, which `interfaceJson` writes: change both, `index.d.ts` and, if an old library cannot read it, the version.
+- **An intrinsic that a plugin adds** needs its fallback in `plugins/wasm/js/intrinsics.js` as well; `WasmIntrinsicsTest.cpp` calls all
+  that are registered here and there, and fails for one that is missing or computes something else.
+- **Tests:** ctest runs `run-nir.mjs` in Node.js on the corpus of `nautilus-nir-run` and on `plugins/wasm/test/data`, each with 32-
+  and 64-bit addresses, own and imported memory, all through the JavaScript library; `library.test.mjs` tests what the corpus does not
+  reach of it, and `wasm-example` runs the example. `WasmTest.cpp` compares traced functions with their native results. An
+  engine without a needed feature is a skip, or a failure with `NAUTILUS_WASM_REQUIRE_NODE=1` (CI).
 
 ## The Rust API
 

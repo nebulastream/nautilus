@@ -92,6 +92,7 @@ MutableFunction decode(const nir::Module& m, uint32_t f) {
 		MBlock mb;
 		mb.uid = b;
 		mb.flags = blocks[b].flags;
+		mb.loop = blocks[b].loop;
 		mb.insts.reserve(blocks[b].count);
 		for (uint32_t i = blocks[b].first; i < blocks[b].first + blocks[b].count; ++i) {
 			MInst mi;
@@ -284,8 +285,8 @@ void encode(const MutableFunction& fn, nir::Module& out) {
 	uint32_t first = 0;
 	for (uint32_t pos = 0; pos < order.size(); ++pos) {
 		const auto& block = fn.blocks[order[pos]];
-		out.blocks.push_back(
-		    nir::BlockRecord {first, static_cast<uint32_t>(block.insts.size()), block.argCount(), block.flags, 0});
+		out.blocks.push_back(nir::BlockRecord {first, static_cast<uint32_t>(block.insts.size()), block.argCount(),
+		                                       block.flags, block.loop});
 		first += static_cast<uint32_t>(block.insts.size());
 		for (const auto& mi : block.insts) {
 			// the instruction and its list are written first and then renamed where they are

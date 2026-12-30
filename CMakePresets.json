@@ -10,7 +10,8 @@
 			"cacheVariables": {
 				"CMAKE_BUILD_TYPE": "Release",
 				"CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
-				"ENABLE_CACHE_PLUGIN": "ON"
+				"ENABLE_CACHE_PLUGIN": "ON",
+				"ENABLE_WASM_PLUGIN": "ON"
 			}
 		},
 		{

@@ -116,6 +116,8 @@ static_assert(NAUTILUS_IR_OP_EXTENSION == nir::FIRST_EXTENSION_OP);
 static_assert(NAUTILUS_IR_CAST_SEXT == static_cast<int>(nir::CastKind::Sext));
 static_assert(NAUTILUS_IR_CAST_INTTOPTR == static_cast<int>(nir::CastKind::IntToPtr));
 static_assert(NAUTILUS_IR_ATTR_NO_ARG_READ == static_cast<int>(nir::AttrNoArgRead));
+static_assert(NAUTILUS_LOOP_VECTORIZE == nir::LOOP_VECTORIZE && NAUTILUS_LOOP_NO_VECTORIZE == nir::LOOP_NO_VECTORIZE);
+static_assert(NAUTILUS_LOOP_NO_OVERLAP == nir::LOOP_NO_OVERLAP && nir::loopUnroll(NAUTILUS_LOOP_UNROLL(9)) == 9);
 static_assert(NAUTILUS_IR_ATTR_NO_ARG_WRITE == static_cast<int>(nir::AttrNoArgWrite));
 static_assert(NAUTILUS_IR_ATTR_NO_OTHER_READ == static_cast<int>(nir::AttrNoOtherRead));
 static_assert(NAUTILUS_IR_ATTR_NO_OTHER_WRITE == static_cast<int>(nir::AttrNoOtherWrite));
@@ -814,6 +816,17 @@ NautilusIrValue nautilus_ir_block_param(NautilusIrBuilderRef builder, NautilusIr
 	});
 }
 
+NautilusStatus nautilus_ir_set_loop_attributes(NautilusIrBuilderRef builder, NautilusIrBlock block,
+                                               NautilusLoopAttributes attributes) {
+	return buildStatus(builder, [&](Builder& b) {
+		auto& code = blockOf(b, block);
+		require(nir::validLoopAttributes(attributes),
+		        "unknown loop attributes, or NAUTILUS_LOOP_VECTORIZE with NAUTILUS_LOOP_NO_VECTORIZE");
+		require(attributes == 0 || !code.isPad(), "a landing pad has no loop attributes");
+		code.loop = attributes;
+	});
+}
+
 NautilusStatus nautilus_ir_position_at_end(NautilusIrBuilderRef builder, NautilusIrBlock block) {
 	return buildStatus(builder, [&](Builder& b) {
 		const auto& code = blockOf(b, block);
@@ -1141,6 +1154,11 @@ size_t nautilus_ir_blocks(NautilusIrModuleRef module, NautilusIrFunction functio
 bool nautilus_ir_block_is_landing_pad(NautilusIrModuleRef module, NautilusIrBlock block) {
 	return reading(module, false,
 	               [&](const nir::Module&) { return (blockOf(module, block).flags & nir::BLOCK_LANDING_PAD) != 0; });
+}
+
+NautilusLoopAttributes nautilus_ir_block_loop_attributes(NautilusIrModuleRef module, NautilusIrBlock block) {
+	return reading(module, NautilusLoopAttributes {NAUTILUS_LOOP_NONE},
+	               [&](const nir::Module&) { return NautilusLoopAttributes {blockOf(module, block).loop}; });
 }
 
 size_t nautilus_ir_instructions(NautilusIrModuleRef module, NautilusIrBlock block, NautilusIrValue* out,

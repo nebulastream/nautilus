@@ -1,0 +1,129 @@
+; The functions that library.test.mjs calls through the JavaScript library.
+nir 1.0
+module "library"
+pointer #p0 = callee symbol "visit"
+pointer #p1 = address symbol "table" audited
+pointer #p2 = thunk symbol "visit$thunk"
+pointer #p3 = address symbol "table" audited
+binding #b0 = "counter" : i64 size 8 align 8
+binding #b1 = "aligned" : i64 size 24 align 64
+data #d0 align 8 = x"0700000000000000"
+callee #c0 = external #p0 : (ptr, i64, i32 zext, bool zext) -> i32 zext
+callee #c1 = intrinsic core.memcmp : (ptr, ptr, i64) -> i32 sext
+
+; the sum of `count` integers
+func export @total : (ptr, i64) -> i64 {
+^b0(%0: ptr, %1: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = cmp.lt.s %3, %1
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = shl %3, 3:i64
+  %8 = add %0, %7
+  %9 = load %8 : i64
+  %10 = add %4, %9
+  %11 = add %3, 1:i64
+  br ^b1(%11, %10)
+^b3:
+  ret %4
+}
+
+; to[0] = from[0] + 1
+func export @increment : (ptr, ptr) -> void {
+^b0(%0: ptr, %1: ptr):
+  %2 = load %1 : i64
+  %3 = add %2, 1:i64
+  store %0, %3
+  ret
+}
+
+func export @unsigned : (i32 zext) -> i32 zext {
+^b0(%0: i32):
+  ret %0
+}
+func export @byte : (i8 zext) -> i8 zext {
+^b0(%0: i8):
+  ret %0
+}
+func export @signedByte : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+func export @long : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+func export @not : (bool zext) -> bool zext {
+^b0(%0: bool):
+  %1 = not %0
+  ret %1
+}
+func export @float : (f32) -> f32 {
+^b0(%0: f32):
+  ret %0
+}
+func export @pointer : (ptr) -> ptr {
+^b0(%0: ptr):
+  ret %0
+}
+
+func export @visitor : (ptr, i64) -> i32 zext {
+^b0(%0: ptr, %1: i64):
+  %2 = call #c0(%0, %1, -1:i32, true:bool) unwind caller thunk #p2
+  ret %2
+}
+func export @compare : (ptr, ptr, i64) -> i32 sext {
+^b0(%0: ptr, %1: ptr, %2: i64):
+  %3 = call #c1(%0, %1, %2) unwind caller
+  ret %3
+}
+
+; counts the calls, and gives the address of the other binding
+func export @count : () -> i64 {
+^b0:
+  %0 = bind.addr #b0
+  %1 = load %0 : i64
+  %2 = add %1, 1:i64
+  store %0, %2
+  ret %2
+}
+func export @aligned : () -> ptr {
+^b0:
+  %0 = bind.addr #b1
+  ret %0
+}
+; the second name of the table is the same object, so their difference is 0
+func export @lookup : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = ptr.const #p1
+  %2 = shl %0, 3:i64
+  %3 = add %1, %2
+  %4 = load %3 : i64
+  %5 = data.addr #d0
+  %6 = load %5 : i64
+  %7 = add %4, %6
+  %8 = ptr.const #p3
+  %9 = cast.ptrtoint %8 : i64
+  %10 = cast.ptrtoint %1 : i64
+  %11 = sub %9, %10
+  %12 = add %7, %11
+  ret %12
+}
+
+; reads from the address with a stack slot in use
+func export @readWithSlot : (ptr) -> i64 {
+  alloca 64 align 8
+^b0(%0: ptr):
+  %1 = alloca 0
+  store %1, 1:i64
+  %3 = load %0 : i64
+  %4 = load %1 : i64
+  %5 = add %3, %4
+  ret %5
+}
+func export @divide : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = div.s.checked %0, %1 unwind caller
+  ret %2
+}

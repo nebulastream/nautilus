@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -52,6 +53,34 @@ public:
 private:
 	std::string path_;
 	bool keep_ = false;
+};
+
+/// A new directory that is the process's temporary directory while this object lives.
+class ProcessTemporaryDirectory {
+public:
+	ProcessTemporaryDirectory() {
+		if (const char* value = std::getenv("TMPDIR")) {
+			previous_ = value;
+		}
+		::setenv("TMPDIR", directory_.path().c_str(), 1);
+	}
+	~ProcessTemporaryDirectory() {
+		if (previous_) {
+			::setenv("TMPDIR", previous_->c_str(), 1);
+		} else {
+			::unsetenv("TMPDIR");
+		}
+	}
+	ProcessTemporaryDirectory(const ProcessTemporaryDirectory&) = delete;
+	ProcessTemporaryDirectory& operator=(const ProcessTemporaryDirectory&) = delete;
+
+	[[nodiscard]] std::filesystem::path path() const {
+		return directory_.path();
+	}
+
+private:
+	TemporaryDirectory directory_;
+	std::optional<std::string> previous_;
 };
 
 /// The same, and the working directory while it exists. A profiling compile writes the text form of the module to the

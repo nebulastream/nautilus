@@ -4,6 +4,8 @@ calls.bin 7519a3d9d06a12d667d8a76603251573
 casts.bin 333141952f531ca941e31bbcfdd482bd
 compare_select.bin 929aef1ad10d4bf67e8b602f2389abc5
 control.bin 4cf9a1311b40ae30077a39bd7806e130
+loops.bin cc83fa6c677a427219f82f83f19362d4
+loops_pressa.bin -
 memory.bin 47708f253167e439c47387b9703e69f9
 minimal.bin 40261b8ddf363412a256a46c08f7f676
 names.bin da7dfb2973c83c8897243cf6df408c89

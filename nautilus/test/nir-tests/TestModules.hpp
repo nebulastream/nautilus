@@ -109,7 +109,7 @@ inline uint32_t buildAllSSA(Module& m) {
 	return f;
 }
 
-/// Pre-SSA function `pre`: var, assign and a cleanup list. Returns the function index.
+/// Pre-SSA function `pre`: var, assign, loop.attributes and a cleanup list. Returns the function index.
 inline uint32_t buildPreSSA(Module& m) {
 	Builder b(m);
 	TypeWord params[] = {tw(TypeId::I64)};
@@ -125,6 +125,7 @@ inline uint32_t buildPreSSA(Module& m) {
 	uint32_t brArgs[] = {0};
 	b.emit(Op::Br, TypeId::Void, 0, 1, 0, m.addExtra(brArgs));
 	b.beginBlock();
+	b.emit(Op::LoopAttributes, TypeId::Void, 0, LOOP_NO_OVERLAP);
 	uint32_t brArgs2[] = {0};
 	b.emit(Op::Br, TypeId::Void, 0, 2, 0, m.addExtra(brArgs2));
 	b.beginBlock();

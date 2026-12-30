@@ -1,0 +1,82 @@
+; Control flow that has no structure of blocks and loops: a loop with two entries. The lowering runs such a function
+; as a loop around a `br_table` on the number of the next block; a landing pad is one of the blocks then.
+nir 1.0
+pointer #p0 = callee symbol "rt_throw"
+pointer #p1 = thunk symbol "rt_throw$thunk"
+pointer #p2 = destructor symbol "rt_destroy"
+callee #c0 = external #p0 : (i64) -> void
+callee #c1 = external #p2 : (ptr) -> void attrs(noUnwind)
+
+; entered at ^b1 or at ^b2: each round adds 1 in ^b1 and 10 in ^b2
+func export @twoEntries : (bool zext, i64) -> i64 {
+^b0(%0: bool, %1: i64):
+  condbr %0, ^b1(0:i64, 0:i64), ^b2(0:i64, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = add %4, 1:i64
+  br ^b2(%3, %5)
+^b2(%7: i64, %8: i64):
+  %9 = add %8, 10:i64
+  %10 = add %7, 1:i64
+  %11 = cmp.lt.s %10, %1
+  condbr %11, ^b1(%10, %9), ^b3(%9)
+^b3(%13: i64):
+  ret %13
+}
+; run @twoEntries(true, 3) = 33
+; run @twoEntries(false, 3) = 32
+; run @twoEntries(true, 0) = 11
+; run @twoEntries(false, 0) = 10
+; run @twoEntries(false, 100000) = 1099999
+
+; the same loop with a call that throws in round %2, and an object that the pad and the exit destroy
+func export @twoEntriesGuarded : (bool zext, i64, i64) -> i64 {
+  alloca 8 align 8
+^b0(%0: bool, %1: i64, %2: i64):
+  %3 = alloca 0
+  store %3, 7:i64
+  condbr %0, ^b1(0:i64), ^b2(0:i64)
+^b1(%6: i64):
+  %7 = cmp.eq %6, %2
+  %8 = select %7, 9:i64, 0:i64
+  call #c0(%8) unwind ^b4 thunk #p1
+  br ^b2(%6)
+^b2(%11: i64):
+  %12 = add %11, 1:i64
+  %13 = cmp.lt.s %12, %1
+  condbr %13, ^b1(%12), ^b3
+^b3:
+  call #c1(%3)
+  ret %12
+^b4 pad:
+  call #c1(%3)
+  resume
+}
+; run @twoEntriesGuarded(true, 3, 5) = 3
+; log 7
+; run @twoEntriesGuarded(true, 3, 1) throws runtime_error
+; log -9, 7
+; run @twoEntriesGuarded(false, 3, 0) = 3
+; log 7
+; run @twoEntriesGuarded(false, 3, 2) throws runtime_error
+; log -9, 7
+
+; two loops that share their body, each with its own way in: nothing dominates the body but the entry
+func export @crossed : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = cmp.lt.s %0, %1
+  condbr %2, ^b1(%0, %1, 0:i64), ^b2(%0, %1, 0:i64)
+^b1(%4: i64, %5: i64, %6: i64):
+  %7 = add %4, 1:i64
+  %8 = add %6, 1:i64
+  %9 = cmp.lt.s %7, %5
+  condbr %9, ^b1(%7, %5, %8), ^b2(%7, %5, %8)
+^b2(%11: i64, %12: i64, %13: i64):
+  %14 = add %12, 2:i64
+  %15 = add %13, 100:i64
+  %16 = cmp.lt.s %15, 300:i64
+  condbr %16, ^b1(%11, %14, %15), ^b3(%15)
+^b3(%18: i64):
+  ret %18
+}
+; run @crossed(0, 3) = 307
+; run @crossed(5, 0) = 302

@@ -358,9 +358,28 @@ void FunctionConverter::emit() {
 	// likewise its location; a block parameter has none
 	const bool locations = !pre().debugInstLocations.empty();
 	auto& debugLocations = out().debugInstLocations;
+	// The attributes of a loop stay with its header (13 §4.3.1). A header whose back edges folded away heads no loop
+	// any more: its attributes go, so that they do not describe a loop that a later change of the graph makes of it.
+	const Layout& finalCfg = graphChanged_ ? liveCfg_ : cfg_;
+	if (!loopNotes_.empty()) {
+		// What the body of a loop said about it goes to the header the loop has now. The blocks were converted in
+		// layout order, and the notes of one loop are combined in the order of the blocks.
+		loopSaid_.assign(n_, 0);
+		std::stable_sort(loopNotes_.begin(), loopNotes_.end(),
+		                 [](const LoopNote& a, const LoopNote& b) { return a.block < b.block; });
+		for (const auto& note : loopNotes_) {
+			if (const auto header = finalCfg.innermostLoop(note.block); header != NONE) {
+				loopSaid_[header] = loopAttributesWith(loopSaid_[header], note.attributes);
+			}
+		}
+	}
 	for (uint32_t li = 0; li < emitOrder_.size(); ++li) {
 		const auto b = emitOrder_[li];
-		builder.beginBlock(static_cast<uint16_t>(states_[b].finalPhis), 0);
+		uint32_t loop = 0;
+		if (finalCfg.isHeader(b)) {
+			loop = loopNotes_.empty() ? blocks_[b].loop : loopAttributesWith(blocks_[b].loop, loopSaid_[b]);
+		}
+		builder.beginBlock(static_cast<uint16_t>(states_[b].finalPhis), 0, loop);
 		++stats().blocks;
 		uint32_t position = 0;
 		for (auto phi = states_[b].phiHead; phi != NONE; phi = phiOf(phi).nextInBlock) {

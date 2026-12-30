@@ -49,6 +49,7 @@ public:
 			MBlock block;
 			block.uid = fn_.blocks[b].uid;
 			block.flags = fn_.blocks[b].flags;
+			block.loop = fn_.blocks[b].loop;
 			e_.at = &block.insts;
 			block_ = b;
 			packed_.clear();

@@ -344,6 +344,27 @@ private:
 		os_ << "}\n";
 	}
 
+	/// `(…)`: the attributes of 13 §4.3.1 in bit order, as a block label and `loop.attributes` list them.
+	static std::string loopAttributesText(uint32_t loop) {
+		std::string text = "(";
+		const auto attribute = [&](std::string_view name) {
+			text += text.size() > 1 ? ", " : "";
+			text += name;
+		};
+		if ((loop & LOOP_VECTORIZE_MASK) == LOOP_VECTORIZE) {
+			attribute("vectorize");
+		} else if ((loop & LOOP_VECTORIZE_MASK) == LOOP_NO_VECTORIZE) {
+			attribute("novectorize");
+		}
+		if ((loop & LOOP_NO_OVERLAP) != 0) {
+			attribute("nooverlap");
+		}
+		if (loopUnroll(loop) != 0) {
+			attribute("unroll " + std::to_string(loopUnroll(loop)));
+		}
+		return text + ")";
+	}
+
 	void block(uint32_t f, uint32_t b, std::span<const Inst> insts, const BlockRecord& blk) {
 		// block arguments: the leading blockargs (SSA) or the parameters in block 0 (pre-SSA)
 		std::vector<uint32_t> ids;
@@ -373,6 +394,9 @@ private:
 		}
 		if (blk.flags & BLOCK_LANDING_PAD) {
 			os_ << " pad";
+		}
+		if (blk.loop != 0) {
+			os_ << " loop" << loopAttributesText(blk.loop);
 		}
 		os_ << ":\n";
 		if (lines_ != nullptr) {
@@ -567,6 +591,9 @@ private:
 			break;
 		case Op::Var:
 			text = "var " + A();
+			break;
+		case Op::LoopAttributes:
+			text = "loop.attributes" + loopAttributesText(inst.a);
 			break;
 		}
 		return lhs + text;

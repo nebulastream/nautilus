@@ -186,6 +186,8 @@ private:
 	std::vector<uint32_t> extensionBlocks_;   ///< how many blocks before each have a value of an extension type
 	std::vector<bool> remainderLoop_;         ///< whether a block is the header of a loop behind such values
 	M::LLVM::LoopAnnotationAttr settledLoop_; ///< for LLVM: neither vectorize nor unroll
+	/// For LLVM: what the author of a loop wished for it, by the attributes of the loop (13 §4.3.1).
+	std::map<uint32_t, M::LLVM::LoopAnnotationAttr> wishedLoops_;
 	std::vector<M::Block*> landingPads_;
 	std::vector<M::Value> allocaSlots_;
 	bool personalitySet_ = false;
@@ -967,6 +969,7 @@ private:
 		case N::BlockArg:
 		case N::Assign:
 		case N::Var:
+		case N::LoopAttributes:
 			throw NotImplementedException("mlir: the operation " + std::string(nir::coreOpInfo(inst.op)->name) +
 			                              " is not lowered as an instruction");
 		}
@@ -1340,21 +1343,50 @@ private:
 		}
 	}
 
-	/// Tells LLVM to leave a loop of `findSettledLoops()` as it is, if `branch` in the current block goes back to it.
-	/// (The blocks are in reverse post-order.)
+	/// If `branch` in the current block goes back to a loop: tells LLVM to leave a loop of `findSettledLoops()` as it
+	/// is, and for any other loop what its author wished for it. (The blocks are in reverse post-order.)
 	void annotateBackEdge(M::Operation* branch, uint32_t target) {
-		if (extensionBlocks_.empty() || target > curBlock_ ||
-		    (!remainderLoop_[target] && extensionBlocks_[target] == extensionBlocks_[curBlock_ + 1])) {
+		if (target > curBlock_) {
 			return;
 		}
-		if (!settledLoop_) {
-			const auto yes = builder_.getBoolAttr(true);
-			settledLoop_ = M::LLVM::LoopAnnotationAttr::get(
-			    &ctx_, {}, M::LLVM::LoopVectorizeAttr::get(&ctx_, yes, {}, {}, {}, {}, {}, {}), {},
-			    M::LLVM::LoopUnrollAttr::get(&ctx_, yes, {}, {}, {}, {}, {}, {}), {}, {}, {}, {}, {}, {}, {}, {}, {},
-			    {}, {});
+		if (!extensionBlocks_.empty() &&
+		    (remainderLoop_[target] || extensionBlocks_[target] != extensionBlocks_[curBlock_ + 1])) {
+			if (!settledLoop_) {
+				const auto yes = builder_.getBoolAttr(true);
+				settledLoop_ = M::LLVM::LoopAnnotationAttr::get(
+				    &ctx_, {}, M::LLVM::LoopVectorizeAttr::get(&ctx_, yes, {}, {}, {}, {}, {}, {}), {},
+				    M::LLVM::LoopUnrollAttr::get(&ctx_, yes, {}, {}, {}, {}, {}, {}), {}, {}, {}, {}, {}, {}, {}, {},
+				    {}, {}, {});
+			}
+			branch->setDiscardableAttr("loop_annotation", settledLoop_);
+			return;
 		}
-		branch->setDiscardableAttr("loop_annotation", settledLoop_);
+		// The hints only. LLVM has no word for the promise `nooverlap`: its `parallel_accesses` says that no iteration
+		// depends on another one at all, which is more than was promised.
+		const uint32_t wished = blocks_[target].loop & ~nir::LOOP_NO_OVERLAP;
+		if (wished == 0) {
+			return;
+		}
+		auto& annotation = wishedLoops_[wished];
+		if (!annotation) {
+			M::LLVM::LoopVectorizeAttr vectorize;
+			if (const uint32_t vectors = wished & nir::LOOP_VECTORIZE_MASK; vectors != 0) {
+				// (`disable = false` is `llvm.loop.vectorize.enable`: LLVM then vectorizes where it can, whatever it
+				// thinks of the gain)
+				vectorize = M::LLVM::LoopVectorizeAttr::get(
+				    &ctx_, builder_.getBoolAttr(vectors == nir::LOOP_NO_VECTORIZE), {}, {}, {}, {}, {}, {});
+			}
+			M::LLVM::LoopUnrollAttr unroll;
+			if (const uint32_t copies = nir::loopUnroll(wished); copies == 1) {
+				unroll = M::LLVM::LoopUnrollAttr::get(&ctx_, builder_.getBoolAttr(true), {}, {}, {}, {}, {}, {});
+			} else if (copies != 0) {
+				unroll = M::LLVM::LoopUnrollAttr::get(
+				    &ctx_, {}, builder_.getI32IntegerAttr(static_cast<int32_t>(copies)), {}, {}, {}, {}, {});
+			}
+			annotation = M::LLVM::LoopAnnotationAttr::get(&ctx_, {}, vectorize, {}, unroll, {}, {}, {}, {}, {}, {}, {},
+			                                              {}, {}, {}, {});
+		}
+		branch->setDiscardableAttr("loop_annotation", annotation);
 	}
 
 	/// Expands the call with the handler registered for the native function at `address`, if there is one.

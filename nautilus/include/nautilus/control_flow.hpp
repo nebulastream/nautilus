@@ -1,8 +1,10 @@
 #pragma once
 
 #include "nautilus/common/ExplicitExit.hpp"
+#include "nautilus/common/LoopAttributes.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
 #include "nautilus/val.hpp"
+#include <concepts>
 #include <functional>
 #include <source_location>
 #include <type_traits>
@@ -20,6 +22,7 @@
  *   val<int32_t> m = If(a > b, [&] { return a; }, [&] { return b; });          // value form
  *   For(val<int32_t>(0), n, [&](val<int32_t> i) { sum = sum + i; });
  *   While([&] { return a != b; }, [&] { If(a > b, [&] { Break(); }); ... });
+ *   For(val<int64_t>(0), n, [&](val<int64_t> i) { out[i] = in[i] * 2; }, LoopAttributes {.noOverlap = true});
  * @endcode
  *
  * Each construct emits its blocks directly. The arms, the loop header, the body and the step are scopes of their own,
@@ -36,6 +39,10 @@
  *
  * Values flow out of a construct through `val`s declared outside it and assigned inside, as with `region()`; a value
  * created inside an arm or body must not outlive it.
+ *
+ * A loop takes `LoopAttributes` as its last argument: what its author knows about it or wants for it, which the
+ * compiler cannot see (`nautilus/common/LoopAttributes.hpp`). They are recorded with the loop and change nothing while
+ * it is traced. `annotateLoop` says the same about a native loop from inside its body.
  *
  * Without tracing the lambdas run natively.
  *
@@ -73,7 +80,7 @@ constexpr void requireNoResult() {
 
 /// A loop `for (; cond(); step()) body()` of the three callables.
 template <typename CondFn, typename StepFn, typename BodyFn>
-void loop(CondFn& condFn, StepFn* stepFn, BodyFn& bodyFn) {
+void loop(CondFn& condFn, StepFn* stepFn, BodyFn& bodyFn, [[maybe_unused]] const LoopAttributes& attributes) {
 #ifdef ENABLE_TRACING
 	if (explicitTracing()) {
 		std::function<void()> header = [&]() {
@@ -87,9 +94,9 @@ void loop(CondFn& condFn, StepFn* stepFn, BodyFn& bodyFn) {
 			std::function<void()> step = [&]() {
 				(*stepFn)();
 			};
-			tracing::getActiveTracer()->traceLoop(header, body, &step);
+			tracing::getActiveTracer()->traceLoop(header, body, &step, attributes);
 		} else {
-			tracing::getActiveTracer()->traceLoop(header, body, nullptr);
+			tracing::getActiveTracer()->traceLoop(header, body, nullptr, attributes);
 		}
 		return;
 	}
@@ -237,13 +244,14 @@ template <typename T>
  *
  * @param condFn Callable returning a fresh `val<bool>` for the loop condition.
  * @param bodyFn Callable emitting the loop body.
+ * @param attributes What the author says about the loop.
  */
 template <typename CondFn, typename BodyFn>
-void While(CondFn&& condFn, BodyFn&& bodyFn) {
+void While(CondFn&& condFn, BodyFn&& bodyFn, const LoopAttributes& attributes = {}) {
 	cf_detail::requireNoResult<std::invoke_result_t<BodyFn&>>();
 	using NoStep = void (*)();
 	NoStep* none = nullptr;
-	cf_detail::loop(condFn, none, bodyFn);
+	cf_detail::loop(condFn, none, bodyFn, attributes);
 }
 
 /**
@@ -251,7 +259,7 @@ void While(CondFn&& condFn, BodyFn&& bodyFn) {
  * or custom conditions, use the three-clause `For` overload.
  */
 template <typename T, typename BodyFn>
-void For(val<T> begin, val<T> end, val<T> step, BodyFn&& bodyFn) {
+void For(val<T> begin, val<T> end, val<T> step, BodyFn&& bodyFn, const LoopAttributes& attributes = {}) {
 	cf_detail::requireNoResult<std::invoke_result_t<BodyFn&, val<T>&>>();
 	val<T> i = begin;
 	auto condFn = [&]() {
@@ -263,13 +271,13 @@ void For(val<T> begin, val<T> end, val<T> step, BodyFn&& bodyFn) {
 	auto body = [&]() {
 		bodyFn(i);
 	};
-	cf_detail::loop(condFn, &stepFn, body);
+	cf_detail::loop(condFn, &stepFn, body, attributes);
 }
 
 /// Explicit counted for loop with unit stride: iterates @p i over [begin, end).
 template <typename T, typename BodyFn>
-void For(val<T> begin, val<T> end, BodyFn&& bodyFn) {
-	For(begin, end, val<T>(1), std::forward<BodyFn>(bodyFn));
+void For(val<T> begin, val<T> end, BodyFn&& bodyFn, const LoopAttributes& attributes = {}) {
+	For(begin, end, val<T>(1), std::forward<BodyFn>(bodyFn), attributes);
 }
 
 /**
@@ -278,12 +286,39 @@ void For(val<T> begin, val<T> end, BodyFn&& bodyFn) {
  * @param cond Callable returning a fresh `val<bool>` for the loop condition.
  * @param step Callable run after each iteration (and on Continue()).
  * @param body Callable emitting the loop body.
+ * @param attributes What the author says about the loop.
  */
 template <typename InitFn, typename CondFn, typename StepFn, typename BodyFn>
-void For(InitFn&& init, CondFn&& cond, StepFn&& step, BodyFn&& body) {
+    requires std::invocable<InitFn&> && std::invocable<CondFn&> && std::invocable<StepFn&> && std::invocable<BodyFn&>
+void For(InitFn&& init, CondFn&& cond, StepFn&& step, BodyFn&& body, const LoopAttributes& attributes = {}) {
 	cf_detail::requireNoResult<std::invoke_result_t<BodyFn&>>();
 	init();
-	cf_detail::loop(cond, &step, body);
+	cf_detail::loop(cond, &step, body, attributes);
+}
+
+/**
+ * @brief Says @p attributes about a native loop from inside its body. A C++ `for`, `while` or `do` over `val`s has no
+ * argument to take them:
+ *
+ *   for (val<int64_t> i = 0; i < n; i = i + 1) {
+ *       annotateLoop({.vectorize = LoopAttributes::Vectorize::Enable});
+ *       sum = sum + column[i];
+ *   }
+ *
+ * The attributes go to the innermost loop of the compiled function that the call is in. Call it first in the body: a
+ * place from which every path leaves the loop, such as in front of a `break`, belongs to the loop around it. Inside
+ * the body of a `While` or `For` it adds to the attributes of that loop, and where two calls speak about one loop,
+ * the later one decides what both say. Outside a loop the call says nothing, and a loop over a `static_val` is
+ * no loop of the compiled function: tracing unrolls it.
+ *
+ * Like the attributes of an explicit loop it changes nothing that is computed, and without tracing it does nothing.
+ */
+inline void annotateLoop([[maybe_unused]] const LoopAttributes& attributes) {
+#ifdef ENABLE_TRACING
+	if (tracing::inTracer()) {
+		tracing::getActiveTracer()->traceLoopAttributes(attributes);
+	}
+#endif
 }
 
 } // namespace nautilus

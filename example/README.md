@@ -33,6 +33,9 @@ to `ON` so that the plugin targets (`nautilus-std`, `nautilus-simd`,
 | `./demo_specialization_plugin` | [src/DemoSpecializationPlugin.cpp](src/DemoSpecializationPlugin.cpp) | The `nautilus-specialization` plugin. Scalar `conditionalSum` in two flavours — plain and annotated with `nautilus_assume` / `nautilus_assume_aligned`. Dumps the generated LLVM IR so the two can be diffed side-by-side. |
 | `./demo_speculation` | [src/DemoSpeculation.cpp](src/DemoSpeculation.cpp) | The speculative half of the `nautilus-specialization` plugin. A filter whose comparison, constant and null handling are run-time values, compiled once generically and once as a `SpecializedFunction`; prints the time per row of both and what the function did when the workload changed. |
 
+A compiled query in Node.js and in a web page is in
+[plugins/wasm/example](../plugins/wasm/example/README.md).
+
 The three plugin demos all solve the **same `conditionalSum` aggregation**,
 so you can read them back-to-back and see how the same problem is expressed
 through containers, through SIMD intrinsics, and through optimizer hints.

@@ -62,8 +62,13 @@ private:
 		bool ok = true;
 		for (uint32_t b = 0; b < blocks_.size(); ++b) {
 			auto& blk = blocks_[b];
-			if (blk.pad != 0 || (blk.flags & ~BLOCK_LANDING_PAD) != 0) {
-				report(DiagCode::V004, "reserved block flags or padding are set", NONE, b);
+			if ((blk.flags & ~BLOCK_LANDING_PAD) != 0) {
+				report(DiagCode::V004, "reserved block flags are set", NONE, b);
+			}
+			if (!validLoopAttributes(blk.loop)) {
+				report(DiagCode::V004, "reserved bits or values of the loop attributes are set", NONE, b);
+			} else if (blk.loop != 0 && (blk.flags & BLOCK_LANDING_PAD) != 0) {
+				report(DiagCode::V004, "a landing pad has loop attributes", NONE, b);
 			}
 			if (level_ == Level::SSA) {
 				if (uint64_t(blk.first) + blk.count > insts_.size()) {
@@ -794,8 +799,8 @@ private:
 		}
 		auto op = static_cast<Op>(inst.op);
 		auto type = static_cast<TypeId>(inst.type);
-		if (level_ == Level::SSA && (op == Op::Assign || op == Op::Var)) {
-			report(DiagCode::V060, "assign and var occur only at the pre-SSA level", i);
+		if (level_ == Level::SSA && (op == Op::Assign || op == Op::Var || op == Op::LoopAttributes)) {
+			report(DiagCode::V060, "assign, var and loop.attributes occur only at the pre-SSA level", i);
 			return;
 		}
 
@@ -1003,6 +1008,12 @@ private:
 		case Op::Var:
 			if (A()) {
 				resultIs(ta);
+			}
+			break;
+		case Op::LoopAttributes:
+			resultIs(TypeId::Void);
+			if (inst.a == 0 || !validLoopAttributes(inst.a)) {
+				report(DiagCode::V004, "loop.attributes carries valid loop attributes that are not 0", i);
 			}
 			break;
 		}

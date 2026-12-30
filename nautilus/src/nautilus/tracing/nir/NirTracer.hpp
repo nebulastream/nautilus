@@ -104,7 +104,9 @@ public:
 	TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry) override;
 	void traceIf(const TypedValueRef& condition, double probability, std::function<void()>& thenArm,
 	             std::function<void()>& elseArm) override;
-	void traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step) override;
+	void traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step,
+	               const LoopAttributes& attributes) override;
+	void traceLoopAttributes(const LoopAttributes& attributes) override;
 	void traceLoopCondition(const TypedValueRef& condition, double probability) override;
 	[[noreturn]] void traceBreak() override;
 	[[noreturn]] void traceContinue() override;

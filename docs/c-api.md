@@ -82,6 +82,24 @@ iteration. A loop can have a step part, opened with `nautilus_loop_step`, which 
 `nautilus_begin_if_probability` and `nautilus_loop_while_probability` also say how likely the condition is.
 What follows a `break`, `continue` or `return` in the same arm is unreachable: it is checked but not recorded.
 
+`nautilus_set_loop_attributes(f, attributes)` says about the innermost open loop what `LoopAttributes` says in C++
+([Control Flow](control-flow.md#explicit-control-flow)): the wishes `NAUTILUS_LOOP_VECTORIZE`,
+`NAUTILUS_LOOP_NO_VECTORIZE` and `NAUTILUS_LOOP_UNROLL(n)`, and the promise `NAUTILUS_LOOP_NO_OVERLAP`. It can be called
+anywhere between the begin and the end of the loop, and the last call counts:
+
+<!-- example-context
+#include <nautilus/c/builder.h>
+extern NautilusFunctionRef f;
+extern NautilusValue n, zero, one;
+-->
+
+```c
+NautilusValue i = nautilus_begin_for(f, zero, n, one);
+nautilus_set_loop_attributes(f, NAUTILUS_LOOP_NO_OVERLAP | NAUTILUS_LOOP_UNROLL(4));
+/* the body */
+nautilus_end_for(f);
+```
+
 ## Errors
 
 - A function that creates an object returns `NULL` on failure; other functions that can fail return a `NautilusStatus`.
@@ -261,6 +279,8 @@ NautilusExecutableRef executable = nautilus_ir_compile(engine, module, NULL);
   `NIR-V006`.
 - **Exceptions.** A call that may throw and a checked division can name a landing pad, a block that cleans up and ends in
   `nautilus_ir_build_resume`. Without one, the exception leaves the function.
+- **Loops.** `nautilus_ir_set_loop_attributes` says the same as `nautilus_set_loop_attributes` about the loop that a block
+  is the header of, the block that the loop comes back to, and `nautilus_ir_block_loop_attributes` reads it.
 - **Other sources.** `nautilus_ir_from_module` gives the SSA form of a module of `nautilus/c/builder.h`, `nautilus_ir_load`
   that of an image, and `nautilus_ir_parse` reads the text that `nautilus_ir_print` writes.
 - **Reading.** `nautilus_ir_functions`, `nautilus_ir_blocks`, `nautilus_ir_instructions` and `nautilus_ir_value_operands` walk

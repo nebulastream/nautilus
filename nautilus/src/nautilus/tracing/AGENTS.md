@@ -129,6 +129,11 @@ operand. Everything recorded in between is the right operand.
   that is older than the scope must go through `FlatTrace::addPred` (or be reproduced in `rollback`), and any new table
   that grows while recording must be truncated there**, or a restart leaves stale state. `tracing.forceConstructRestarts`
   runs every construct scope through a restart: use it in the test of any change to this code.
+  What the author of a loop says about it (`LoopAttributes`) is recorded in `FlatBlock::loop` of the header block and
+  written out with the block (`BlockRecord.loop`, 13 §4.3.1). It changes nothing that is recorded otherwise.
+  A native loop has no header while its body is recorded, so `annotateLoop` records an operation where it is called
+  (`loop.attributes`, pre-SSA only), which merges, replays and rolls back like every other one. The conversion finds
+  the loop: the tracer never decides which loop a block is in.
 - **The C API records without tracing** (`nir/ModuleRecorder.*`): `FunctionRecorder` drives a `NirTracer` whose function scope is
   optimistic, and opens and closes the constructs itself with the helpers of `traceIf`/`traceLoop` (`emitBranch`, `jumpTo`).
   A change to the records those emit is a change to both; `nautilus-c-api-tests` covers the recorder.

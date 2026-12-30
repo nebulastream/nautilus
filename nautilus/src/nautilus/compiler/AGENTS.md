@@ -27,7 +27,7 @@
   `passes::foldConstants`, sign ranges by the specialization plugin (`passes::setRangeFolder`). A module with one exported function is promoted
   by the module's job when the function is hot. Rules to keep: the control of the module owns what function jobs
   compile from (`FunctionTiering`), and nothing runs them once the promotion service is gone; a variant
-  is only entered through its guard in `ModuleFunction::makeImpl`, so everything the handles write may be relaxed;
+  is only entered through its guard in `ModuleFunction::callVariants`, so everything the handles write may be relaxed;
   `FunctionTable::mutex` is a leaf; a promotion of the whole module keeps the variants and drops the functions' own code
   (`FunctionTable::promoted`), code installed from outside drops the table
   (`CompiledModule::setExecutable`, `releaseExecutable`); `ModuleState::executableOf(name)` is the code another module's import slot gets.

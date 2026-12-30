@@ -415,8 +415,14 @@ bool mayHaveLoops(const Module& in) {
 }
 
 void registerPasses(ExtensionRegistry& registry) {
+	// with the option every loop is a candidate, without it the loops whose author asked for vector code
 	const auto vectorizes = [](const Module& in, const engine::Options& options) {
-		return options.getOptionOrDefault("simd.vectorize", false) && mayHaveLoops(in);
+		if (options.getOptionOrDefault("simd.vectorize", false)) {
+			return mayHaveLoops(in);
+		}
+		return std::any_of(in.blocks.begin(), in.blocks.end(), [](const nir::BlockRecord& block) {
+			return (block.loop & nir::LOOP_VECTORIZE_MASK) == nir::LOOP_VECTORIZE;
+		});
 	};
 	PassInfo vectorize;
 	vectorize.name = "simd.vectorize";
@@ -427,6 +433,7 @@ void registerPasses(ExtensionRegistry& registry) {
 		const auto& options = environment.options;
 		VectorizeConfig config;
 		config.target = vectorTargetOf(environment.backend, options);
+		config.everyLoop = options.getOptionOrDefault("simd.vectorize", false);
 		config.noOverlap = options.getOptionOrDefault("simd.vectorize.noOverlap", false);
 		config.groupUpdates = options.getOptionOrDefault("simd.vectorize.groupUpdates", false);
 		return runInEnvironment(*makeVectorizePass(config), in, environment);
