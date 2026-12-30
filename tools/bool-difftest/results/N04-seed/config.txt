@@ -1,0 +1,8 @@
+harness: tools/bool-difftest at the commit that adds seeds.py, build against Nautilus claude/merge-divergence-0.4 a75ad327
+(nautilus-0.4 f7ab8e21 + NAUT-T007 + constant comparison after a merge + tracing.exploreSeed), clang++-22 -O0,
+modes direct,mlir,cpp,tbc,asmjit, timeout 20 s, generated 300 cases seed 1 cxx, 8 shards per run.
+runs: off = tracing.checkDivergence=false,tracing.checkOperands=false (ground truth: wrong compiled results on 0.4)
+      s0 = defaults (no seed), sN = tracing.exploreSeed=N
+analysis: python3 seeds.py off.jsonl ../N04-div/both.jsonl s0.jsonl s1.jsonl ... s16.jsonl (gunzip first)
+suite: ctest of the Nautilus build with default seed 7 (temporary change): no NAUT diagnostics, 4 pass-count tests and
+option-defaults fail (expected: a random order costs more passes)
