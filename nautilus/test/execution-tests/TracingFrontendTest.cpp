@@ -235,6 +235,8 @@ ContinueRun runContinuing(bool continueAfterMerge, F fn, bool checkOperands = tr
 	auto engine = testing::makeEngine(pinnedBackend(), [&](Options& options) {
 		options.setOption("tracing.continueAfterMerge", continueAfterMerge);
 		options.setOption("tracing.checkOperands", checkOperands);
+		// the checks of a merge go together: without them, host state that differs between the arms is compiled
+		options.setOption("tracing.checkDivergence", checkOperands);
 	});
 	auto function = engine.registerFunction(fn);
 	ContinueRun run {};

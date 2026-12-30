@@ -130,9 +130,17 @@ inline TypedValueRef& NirTracer::follow() {
 }
 
 inline TypedValueRef& NirTracer::followTo(uint32_t operation) {
-	if (!state->explorer.spend() || operation == nir::NONE) {
-		// nothing to flip on the way, or the body left the recording: host state that no static_val tracks differs
-		// between the paths that merged. The pass ends here, as it would have at the merge.
+	if (!state->explorer.spend()) {
+		// nothing to flip on the way: the pass ends here, as it would have at the merge
+		pauseAndUnwind();
+		return dummyRef_;
+	}
+	if (operation == nir::NONE) {
+		// the body left the recording: host state that no static_val tracks differs between the paths that merged.
+		// Where the recording is not traced yet (the end of an unfinished block), there is nothing to compare with.
+		if (state->trace.recordAheadOrNone() != nir::NONE) {
+			diverged("an operation");
+		}
 		pauseAndUnwind();
 		return dummyRef_;
 	}

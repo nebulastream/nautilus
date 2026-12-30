@@ -58,6 +58,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	recordCopySites_ = options.getOptionOrDefault("dump.copySites", false);
 	copyTags_.clear();
 	checkOperands_ = options.getOptionOrDefault("tracing.checkOperands", true);
+	checkDivergence_ = options.getOptionOrDefault("tracing.checkDivergence", true);
 	shortCircuit_ = options.getOptionOrDefault("tracing.shortCircuit", false);
 	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);
 	loops_.clear();
@@ -99,7 +100,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		TagRecorder tr(arena, ++lastRecorder_);
 		// kept by the thread: its tables survive from one function to the next
 		static thread_local PathExplorer explorer;
-		explorer.reset(continueAfterMerge_, checkOperands_);
+		explorer.reset(continueAfterMerge_, checkOperands_ || checkDivergence_);
 		state.emplace(TraceScope {tr, trace, explorer, options});
 
 		if (regionState_) {
@@ -345,6 +346,19 @@ void NirTracer::checkOperands(uint32_t operation, uint32_t operands) {
 	    "one of them only",
 	    "use select(c, x, y) or copy into a val (`val<T> v = c ? x : y`) instead of using `c ? x : y` or "
 	    "a reference to it as an operand; do not let a traced branch change plain C++ state"));
+}
+
+void NirTracer::diverged(const char* what) {
+	if (!session_->checkDivergence_) {
+		return;
+	}
+	fail(makeDiagnostic(
+	    "NAUT-T007", "paths diverge after a merge",
+	    std::string("two paths with the same snapshot merged, and this one continues with ") + what +
+	        " where the other one recorded something else, so the compiled code would run the other one's code; plain "
+	        "C++ state that the trace does not see differs between them (a bool, a counter, a container, ...)",
+	    "keep the state in a val or a static_val, or read it before the next traced operation", nullptr,
+	    state->tagRecorder.createTag()));
 }
 
 // ---- recording ---------------------------------------------------------------------------------------------------
@@ -738,7 +752,12 @@ void NirTracer::traceReturnOperation(Type resultType, TypedValueRef ref) {
 		                       "function; assign to a val<T> captured by reference instead.");
 	}
 	if (state->explorer.mode() == PathExplorer::Mode::Continue) {
-		pause(); // a pass that went on after a merge reached the end of the function
+		// a pass that went on after a merge reached the end of the function; the recorded path must end here too
+		if (const auto ahead = state->trace.recordAheadOrNone();
+		    ahead != nir::NONE && state->trace.recs[ahead].op != static_cast<uint16_t>(NOp::Ret)) {
+			diverged("the end of the function");
+		}
+		pause();
 		return;
 	}
 	if (isFollowing()) {
@@ -995,6 +1014,10 @@ std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
 		direction = explorer.replay(trace.conds, branch.c);
 	} else {
 		if (!trace.atBranch()) {
+			if (const auto ahead = trace.recordAheadOrNone();
+			    ahead != nir::NONE && trace.recs[ahead].op != static_cast<uint16_t>(NOp::CondBr)) {
+				diverged("a branch");
+			}
 			return std::nullopt;
 		}
 		const auto cond = trace.currentRecord().c;
@@ -1007,6 +1030,7 @@ std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
 			// after a merge, unless host state that no static_val tracks sent the body another way since: then the
 			// branch waits for its replay.
 			if (trace.tags.find(tag) != trace.currentRecordId()) {
+				diverged("a branch in another state");
 				return std::nullopt;
 			}
 			direction = explorer.flip(trace.conds, cond);

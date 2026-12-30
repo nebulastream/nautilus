@@ -448,6 +448,44 @@ void checkAccepted(Body body) {
 
 } // namespace
 
+namespace {
+
+/// A plain C++ flag that a traced branch sets decides whether a call follows: after the merge at `r + 5`, the path
+/// without the flag returns where the recorded one multiplies. The operands of what both do are the same.
+val<int32_t> flagSkipsOperation(val<int32_t> x) {
+	bool doubled = false;
+	val<int32_t> r = x;
+	if (x > 10) {
+		doubled = true;
+		r = r + 1;
+	}
+	r = r + 5;
+	if (doubled) {
+		r = r * 2;
+	}
+	return r;
+}
+
+} // namespace
+
+TEST_CASE("Diagnostics: NAUT-T007 paths that diverge after a merge", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	SECTION("A flag that decides whether an operation follows") {
+		const auto message = compileError(flagSkipsOperation);
+		INFO(message);
+		CHECK(message.find("NAUT-T007 ") == 0);
+	}
+	SECTION("Without the check, the merge keeps the code of the path traced first") {
+		auto engine = testing::makeEngine(
+		    nirBackend(), [](Options& options) { options.setOption("tracing.checkDivergence", false); });
+		auto f = engine.registerFunction(flagSkipsOperation);
+		// one of the two answers is wrong: both paths run the recorded continuation
+		CHECK((f(20) != (20 + 1 + 5) * 2 || f(1) != 1 + 5));
+	}
+}
+
 TEST_CASE("Diagnostics: NAUT-T006 operands that differ per path", "[diagnostics]") {
 	if (nirBackend().empty()) {
 		SKIP("No compilation backend available");

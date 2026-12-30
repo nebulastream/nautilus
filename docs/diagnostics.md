@@ -21,7 +21,7 @@ example:
 NAUT-T001 constant loop at Query.cpp:42: the loop condition does not depend on a val; use a val loop variable, or static_val to unroll
 ```
 
-Errors (`NAUT-T001`, `NAUT-T004`, `NAUT-T005`, `NAUT-T006`) fail the compilation with the text above as the message. Warnings
+Errors (`NAUT-T001`, `NAUT-T004`, `NAUT-T005`, `NAUT-T006`, `NAUT-T007`) fail the compilation with the text above as the message. Warnings
 (`NAUT-T002`, `NAUT-T003`) do not: they are collected in the statistics of the compilation (`diagnostics.count`,
 `diagnostics.<n>.code`, `.message`, `.hint`, `.location`).
 
@@ -40,6 +40,7 @@ Every code has a test that triggers it (`nautilus/test/execution-tests/TracingDi
 | `NAUT-T004` | error | **Value escapes a region.** A `val` created inside a `region()` body or an arm or body of an explicit construct is still alive at its end (or, rarer, the state alive at the end differs between the paths through it). | Declare the `val` outside, and assign to it inside. |
 | `NAUT-T005` | error | **Invalid exit.** `Break()`/`Continue()` outside an explicit loop or in a loop's condition, an exit that would leave a `region()` body, or a `Return(v)` whose type is not the one the function returns. Interpreted functions report it when they reach the exit. | Move the exit out of the region, or use a `val<bool>` flag. Convert the value to the type of the function. |
 | `NAUT-T006` | error | **Operands differ per path.** Two paths of a branch reach the same operation with different operands, and the trace would use those of the first path on both. Typically a native `?:` between two `val`s as an operand (`1 + (c ? x : y)`), a reference to one of them, or a plain C++ variable that a traced branch sets. | `select(c, x, y)`, or a copy: `val<T> v = c ? x : y;`. Track host state with a `static_val`. |
+| `NAUT-T007` | error | **Paths diverge after a merge.** Two paths of a branch reach the same operation with the same snapshot, so they merge, but the path that goes on through the recording then does something else than the recorded one: another operation, a branch, or the end of the function. Typically a plain C++ `bool`, counter or container that a traced branch changes and that later decides whether an operation runs. Without the check, the compiled code runs the code of the path traced first on both. | Keep the state in a `val` or a `static_val`, or read it before the next traced operation. |
 
 ## Device code (`NAUT-G`)
 

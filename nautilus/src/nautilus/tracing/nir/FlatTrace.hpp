@@ -226,6 +226,10 @@ public:
 	}
 	/// The first record of that operation, `NONE` if the cursor is not at one.
 	[[nodiscard]] uint32_t operationAhead();
+	/// The record the cursor is at (after jumps and constants), `NONE` at the end of a block that is not traced yet.
+	[[nodiscard]] uint32_t recordAheadOrNone() {
+		return recordAhead();
+	}
 	/// Whether the cursor is at the `condbr` of a branch that native control flow made (not at the one of a `&&` or
 	/// `||`, which no pass decides). Passes through jumps.
 	[[nodiscard]] bool atBranch();
