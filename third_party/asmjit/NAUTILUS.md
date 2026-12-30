@@ -67,11 +67,13 @@ as a ratio to the tree without the patch.
 | Immediate call arguments stay immediates until `emit_pre_call()` | `x86/x86_ra_pass.cpp`, `arm/a64_ra_pass.cpp` | calls 0.725 |
 | The instructions that refer to a work register are not collected | `core/ra_pass.cpp` | 0.966 |
 | The calls of a signature share one `FuncDetail` | `core/compiler.h`, `core/compiler.cpp` | calls 0.925 |
+| Only assigned registers are looked at among those a call clobbers | `core/ra_local.cpp` | calls 0.94; without it the `calls` rows of the callgrind gate fail |
+| `spill_after_allocation()` is skipped when every register has a home | `core/ra_pass.cpp` | 0.99; without it the `straight` and `loopBody` rows of the callgrind gate fail |
 | The cost of spilling a work register is calculated once (#702) | `core/ra_local.cpp`, `core/ra_local_p.h` | matters with more live values than registers |
 | Register assignments are copied and reset by the assigned registers only (#508) | `core/ra_assignment_p.h`, `core/ra_local.cpp` | 1,000 chained diamonds, 32 live values: 108.6M → 80.0M |
 
-With all of them the backend executes as many instructions as it did with the patched 1.13 (geometric mean 1.00 of
-the 30 asmjit cases, each between 0.94 and 1.07; the cases with many calls are the slowest). Unpatched 1.25 takes 1.52.
+With all of them the backend executes 2% fewer instructions than with the patched 1.13 (geometric mean 0.98 of the 30
+asmjit cases, each between 0.93 and 1.02). Unpatched 1.25 takes about 1.5 times as many.
 
 ## Patches of the 1.13 copy that were dropped
 
@@ -85,4 +87,4 @@ the 30 asmjit cases, each between 0.94 and 1.07; the cases with many calls are t
 | One allocation for the live bits of all blocks, word-wise bit operations | upstream restructured liveness; no measurable difference |
 | Initial inline storage for live spans | no measurable difference |
 | `break` in the argument pack loop | trivial |
-| Only assigned registers looked at among those a call clobbers; `spill_after_allocation()` skipped when every register has a home; no `memset` for the unused operands of a new node | marginal: 0.6%, 1.1% and 0.7% of the backend's instructions, nothing else changes |
+| No `memset` for the unused operands of a new node | marginal: about 1% of the backend's instructions, nothing else changes, and the callgrind gate passes without it |
