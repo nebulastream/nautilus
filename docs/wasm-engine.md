@@ -242,9 +242,9 @@ Nanoseconds per row for a million rows, by the rows that a filter keeps, in Node
 | | scalar, 1 % / 50 % / 99 % | vectorized, 1 % / 50 % / 99 % |
 |---|---|---|
 | count of the kept rows | 0.9 / 0.9 / 0.9 | 0.2 / 0.2 / 0.2 |
-| append the kept rows | 1.5 / 1.5 / 1.5 | 0.3 / 0.7 / 0.7 |
+| append the kept rows | 1.4 / 1.4 / 1.5 | 0.3 / 0.6 / 0.6 |
 | smallest value | 0.7 / 0.7 / 0.7 | 0.2 / 0.2 / 0.2 |
-| sum and count of integers | 2.0 / 1.7 / 1.7 | 0.8 / 0.8 / 0.8 |
+| sum and count of integers | 1.9 / 1.7 / 1.7 | 0.4 / 0.4 / 0.4 |
 | sum of doubles | 1.8 / 1.7 / 1.6 | 0.5 / 1.7 / 1.6 |
 
 With columns that do not fit into the cache of the CPU, the memory limits the gain.

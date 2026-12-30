@@ -162,7 +162,7 @@ VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& opt
 	} else if (backend == "wasm") {
 		// not a matter of this machine: the instructions are part of WebAssembly
 		target.isa = Isa::Wasm;
-		target.bytes = 32;
+		target.bytes = 64;
 		target.slowLanes = false;
 		target.slowGathers = wanted != "calls"; // (which is for tests)
 	} else if (backend == "asmjit") {
