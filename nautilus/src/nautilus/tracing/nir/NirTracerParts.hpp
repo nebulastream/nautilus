@@ -20,6 +20,7 @@
 #include "nautilus/tracing/TracingUtil.hpp"
 #include "nautilus/tracing/nir/NirTracer.hpp"
 #include "nautilus/tracing/nir/SessionState.hpp"
+#include "nautilus/tracing/nir/TraceSanitizer.hpp"
 #include "nautilus/tracing/nir/TypeMapping.hpp"
 #include <algorithm>
 #include <array>
@@ -97,6 +98,9 @@ inline bool NirTracer::isFollowing() {
 }
 
 inline bool NirTracer::continueAfterMerge() {
+	if (sanitizer_) [[unlikely]] {
+		sanitizer_->merged(state->trace.lastMergedOperation());
+	}
 	if (state->explorer.continueAfterMerge(state->trace.recs.size())) {
 		enterPhase(Phase::Follow);
 		return true;

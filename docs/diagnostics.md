@@ -21,7 +21,7 @@ example:
 NAUT-T001 constant loop at Query.cpp:42: the loop condition does not depend on a val; use a val loop variable, or static_val to unroll
 ```
 
-Errors (`NAUT-T001`, `NAUT-T004`, `NAUT-T005`, `NAUT-T006`) fail the compilation with the text above as the message. Warnings
+Errors (`NAUT-T001`, `NAUT-T004` to `NAUT-T009`) fail the compilation with the text above as the message. Warnings
 (`NAUT-T002`, `NAUT-T003`) do not: they are collected in the statistics of the compilation (`diagnostics.count`,
 `diagnostics.<n>.code`, `.message`, `.hint`, `.location`).
 
@@ -39,7 +39,10 @@ Every code has a test that triggers it (`nautilus/test/execution-tests/TracingDi
 | `NAUT-T003` | warning | **Replay share.** Re-runs replayed more than `tracing.diagnostics.replayedOperations` operations (default 100000) and took more than half of the pass time. | The same as `NAUT-T002`: bound the replay with `region()` or the explicit constructs. |
 | `NAUT-T004` | error | **Value escapes a region.** A `val` created inside a `region()` body or an arm or body of an explicit construct is still alive at its end (or, rarer, the state alive at the end differs between the paths through it). | Declare the `val` outside, and assign to it inside. |
 | `NAUT-T005` | error | **Invalid exit.** `Break()`/`Continue()` outside an explicit loop or in a loop's condition, an exit that would leave a `region()` body, or a `Return(v)` whose type is not the one the function returns. Interpreted functions report it when they reach the exit. | Move the exit out of the region, or use a `val<bool>` flag. Convert the value to the type of the function. |
-| `NAUT-T006` | error | **Operands differ per path.** Two paths of a branch reach the same operation with different operands, and the trace would use those of the first path on both. Typically a native `?:` between two `val`s as an operand (`1 + (c ? x : y)`), a reference to one of them, or a plain C++ variable that a traced branch sets. | `select(c, x, y)`, or a copy: `val<T> v = c ? x : y;`. Track host state with a `static_val`. |
+| `NAUT-T006` | error | **Operands differ per path.** Two paths of a branch reach the same operation with different operands, and the trace would use those of the first path on both. Typically a native `?:` between two `val`s as an operand (`1 + (c ? x : y)`), a reference to one of them, or a plain C++ variable that a traced branch sets. | `select(c, x, y)`, or a copy: `val<T> v = c ? x : y;`. Track host state with a `static_val`. With `tracing.sanitize=true` also constants that differ, and every other run of the function. |
+| `NAUT-T007` | error, with `tracing.sanitize=true` | **Path leaves its recording.** The traced function did something else than what was recorded for the same path: another operation, constant, callee or type, other `static_val`s, live `val`s or objects to destroy, or an end where the recording goes on. The compiled code would do what the first run did. | A traced function has to do the same whenever it runs. Track C++ state that a traced branch, a loop or a `region()` changes with a `static_val`, or keep it in a `val`; do not depend on a counter, a global or a container that the function changes. |
+| `NAUT-T008` | error, with `tracing.sanitize=true` | **Invalid operand.** An operand is a `val` that this path did not compute: it was made outside of the traced function, kept from another path or from an earlier trace, or destroyed. | Pass the value as an argument. Do not keep a `val` in a global, a static or a captured variable; to carry a value from one path to another, assign it to a `val` that is declared before the branch. |
+| `NAUT-T009` | error, with `tracing.sanitize=true` | **Invalid `static_val`.** A `static_val` was moved or returned, or it outlives the code that made it, so the tracer reads its value from memory that is not in use. | Make it a local variable of the traced code. |
 
 ## Device code (`NAUT-G`)
 

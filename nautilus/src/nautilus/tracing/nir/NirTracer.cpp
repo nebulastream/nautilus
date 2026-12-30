@@ -40,8 +40,9 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	}
 	session.buildId = session.namer != nullptr || options.getOptionOrDefault("engine.pointers.buildId", false);
 	session.runtimeBindings = &options.getRuntimeBindings();
-	setActiveTracer(this);
-	syncAlive();
+	sanitizer_ =
+	    options.getOptionOrDefault("tracing.sanitize", false) ? std::make_unique<TraceSanitizer>(*this) : nullptr;
+	activate();
 	ActiveTracerGuard activeTracerGuard;
 	// engine.checkDeclarations: declared callees are traced through the checking thunks of DeclarationChecks.hpp
 	struct DeclarationChecksGuard {
@@ -110,8 +111,16 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		kind_ = ScopeKind::Function;
 		optimistic_ = false;
 		loops_.clear();
+		if (sanitizer_) {
+			sanitizer_->beginFunction();
+			activate(); // the function before may have ended in another scope
+		}
 		try {
 			runScope(wrapperFunc);
+			if (sanitizer_) {
+				sanitizer_->endFunction();
+				sanitizer_->repeatFunction(wrapperFunc);
+			}
 		} catch (const ConstantLoopError&) {
 			state.reset();
 			fail(makeDiagnostic("NAUT-T001", "constant loop",
@@ -237,6 +246,16 @@ void NirTracer::endPass() {
 	phase_ = Phase::None;
 }
 
+void NirTracer::activate() {
+	if (sanitizer_) [[unlikely]] {
+		sanitizer_->activate();
+		setActiveTracer(sanitizer_.get());
+	} else {
+		setActiveTracer(this);
+	}
+	syncAlive();
+}
+
 // The tag of an operation is the chain of return addresses from the operation to this function, so it includes the
 // address in this function the body is called from; peeling the loop below would give the first pass another
 // call site than the later ones.
@@ -261,6 +280,9 @@ void NirTracer::runScope(std::function<void()>& body) {
 		traceIteration = traceIteration + 1;
 		state->trace.setCurrentBlock(entryBlock_);
 		resume();
+		if (sanitizer_) {
+			sanitizer_->beginPass();
+		}
 		++session_->stats_.iterations;
 		if (parent_ == nullptr) {
 			beginPass(traceIteration > 1);
@@ -281,6 +303,9 @@ void NirTracer::runScope(std::function<void()>& body) {
 		if (parent_ == nullptr) {
 			endPass();
 		}
+		if (sanitizer_) {
+			sanitizer_->reportFailure();
+		}
 		if (optimistic_ && session_->forceRestarts_) {
 			restart_ = true; // the test mode: every optimistic scope starts over once, to exercise the rollback
 		}
@@ -288,6 +313,9 @@ void NirTracer::runScope(std::function<void()>& body) {
 			restartScope();
 			traceIteration = 0;
 			continue;
+		}
+		if (sanitizer_) {
+			sanitizer_->endPass();
 		}
 		if (parent_ != nullptr) {
 			traceScopeExit();
@@ -336,8 +364,9 @@ Snapshot NirTracer::recordSnapshot(bool force) {
 
 void NirTracer::checkOperands(uint32_t operation, uint32_t operands) {
 	const auto& recorded = state->trace.meta[operation];
-	if (recorded.operands == operands || recorded.operands == 0 || operands == 0 || !session_->checkOperands_) {
-		return;
+	if (recorded.operands == operands || recorded.operands == 0 || operands == 0 || !session_->checkOperands_ ||
+	    sanitizer_) {
+		return; // the sanitizer compares the operands themselves, and does not throw out of a destructor
 	}
 	fail(makeDiagnostic(
 	    "NAUT-T006", "operands differ per path",

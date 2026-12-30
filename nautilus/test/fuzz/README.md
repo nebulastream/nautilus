@@ -536,7 +536,9 @@ Some backends run more:
 
 - `mlir`: `no-intrinsics` (`mlir.enableIntrinsics=false`).
 - `tbc`: the optional NIR passes one by one (`nir-inline`, `nir-licm`, `nir-strength-reduction`, and `nir-vectorize`
-  with the vector loop expanded to scalar code), which names the pass at fault when a `nir-passes` peer disagrees.
+  with the vector loop expanded to scalar code), which names the pass at fault when a `nir-passes` peer disagrees;
+  and `trace-sanitizer` (`tracing.sanitize=true`), which checks every step of the trace. The programs are valid, so
+  what it reports is an error of the tracer or of the sanitizer.
 - `asmjit`: every default-on optimization of the lowering flipped off (`no-inlining`, `no-load-folding`,
   `no-if-conversion`, …; one per `asmjit.enable*` option except the intrinsics), `nir-vectorize-avx2` (`nir-vectorize-neon` on AArch64).
 - `tiered` (`default`, `nir-passes`): promotion forced; the kernel runs on tier 0 and again on tier 1.

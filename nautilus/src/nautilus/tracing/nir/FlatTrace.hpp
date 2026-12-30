@@ -240,6 +240,10 @@ public:
 	[[nodiscard]] const Snapshot& lastMerge() const {
 		return lastMerge_;
 	}
+	/// The operation itself.
+	[[nodiscard]] uint32_t lastMergedOperation() const {
+		return lastMergedOperation_;
+	}
 
 	/// Appends a `br` to `target` (a jump a replay passes through) to the current block.
 	uint32_t addJump(uint32_t target, const Snapshot* snapshot);
@@ -350,6 +354,7 @@ private:
 	uint32_t cursor_ = 0;
 	uint32_t openCheckpoints_ = 0;
 	Snapshot lastMerge_;
+	uint32_t lastMergedOperation_ = nir::NONE;
 	std::vector<uint32_t> predLog_; // blocks whose predecessor list got an entry while a checkpoint was open
 	std::vector<Snapshot> tagLog_;  // the keys that got into the tag map while a checkpoint was open
 	void passConstants() {

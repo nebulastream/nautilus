@@ -227,7 +227,8 @@ and `tracing.copies.{construct,assign,explicit}`.
   that goes on after a merge brings the state of another arm along. Before it records
   a missing side, the tracer compares the state with the one the branch was recorded in, and if they differ it ends the
   pass and replays the branch from the start. If it reaches a recorded operation with other operands, the compilation fails
-  (`NAUT-T006`); other differences of host state go unnoticed. `tracing.continueAfterMerge=false` ends every pass at its first merge.
+  (`NAUT-T006`); other differences of host state go unnoticed without
+  [`tracing.sanitize=true`](#the-trace-sanitizer). `tracing.continueAfterMerge=false` ends every pass at its first merge.
 * While a pass is paused, a `val<T>` operation does one flag check and no bookkeeping.
 * `tracing.unwindPausedPasses=true` ends a finished pass at once with a private exception that its scope catches, so
   `tracing.pausedOperations` is about 0. User code that swallows it with `catch (...)` is detected
@@ -238,6 +239,49 @@ and `tracing.copies.{construct,assign,explicit}`.
 * A `region()` in a re-run is found by the block the recorded path enters, without a snapshot of its call site.
 * Many re-runs of one scope are the cost to attack: wrap the independent branches in `region()` or write them with the
   explicit constructs of [control-flow.md](control-flow.md#explicit-control-flow).
+
+## The Trace Sanitizer
+
+The tracer takes it on trust that a traced function does the same whenever it runs. It runs the function once per path
+and hands out the recorded values on the part that it knows already, whatever the function does there. A function that
+depends on plain C++ state then compiles to something else than what it says, without an error:
+
+```cpp
+val<int64_t> f(val<int64_t> x) {
+    int64_t k = 1;
+    val<int64_t> r = x;
+    if (x > 10) {
+        k = 2;          // the tracer does not see this
+        r = r + 100;
+    }
+    r = r * 3;          // both paths are the same from here on ...
+    return r + k;       // ... and use the `k` of the first one
+}
+```
+
+`tracing.sanitize=true` finds this, as `NAUT-T006` here. It checks a trace in three places:
+
+1. **Every step while it is recorded.** Each operand has to be a value that this path computed (`NAUT-T008`), each
+   `static_val` has to be one that is still there (`NAUT-T009`), and a path that comes back to a recorded operation has to
+   do the same as the path that recorded it (`NAUT-T006`, `NAUT-T007`).
+2. **The finished recording.** The function runs again, against the recording instead of the tracer, until it took both
+   sides of every branch, and goes round every loop twice. These runs execute the bodies of the regions and constructs
+   as C++ does, so they also find C++ state that a `region()` sets and that is used behind it.
+3. **The module**, with the NIR verifier (`tracing.verifyNir`).
+
+The trace is the same with and without the sanitizer. Turn it on in the tests of traced code, for every engine at once:
+
+```bash
+NAUTILUS_OPTIONS="tracing.sanitize=true" ctest
+```
+
+It makes tracing about 4 to 11 times slower (off, it costs less than 1%), and it runs the traced function a few times more: code in the function with an
+effect on the host, such as a counter, sees these runs. It does not see
+
+- a combination of branches that neither the tracer nor the repetition took. Each side of each branch is run, not each
+  path, of which there are too many;
+- C++ state that differs only between compilations, such as a random number that is drawn once and kept;
+- functions that are recorded through the C API, which have no body that could run again.
 
 ## Limitations and Considerations
 

@@ -25,6 +25,8 @@
 
 namespace nautilus::tracing::nirtrace {
 
+class TraceSanitizer;
+
 /// What tracing a set of functions produced: a pre-SSA NIR module, and what the session counted.
 struct NirTraceResult {
 	::nautilus::nir::Module module;
@@ -136,6 +138,8 @@ private:
 	/// Drive the recording half of the tracer without a function to run: the foundation of the C API.
 	friend class FunctionRecorder;
 	friend class ModuleRecorder;
+	/// Reads the state of the scope whose steps it checks.
+	friend class TraceSanitizer;
 
 	NirTraceResult traceSession(std::list<compiler::CompilableFunction>& functions, const engine::Options& options,
 	                            common::Arena& arena);
@@ -173,6 +177,10 @@ private:
 	/// tag; @p force takes it anyway, for the constructs and regions that are memo keys.
 	Snapshot recordSnapshot(bool force = false);
 	void runScope(std::function<void()>& body);
+	/// Makes this scope the one whose tracer the `val<T>` find.
+	void activate();
+	/// `tracing.sanitize`: what stands between the `val<T>` and this scope, else null.
+	std::unique_ptr<TraceSanitizer> sanitizer_;
 	void traceScopeExit();
 	void initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit, TagRecorder& recorder,
 	                     const RegionAttributes& attributes);
@@ -200,6 +208,8 @@ private:
 	                                 const SourceLocation* at = nullptr, const Tag* tag = nullptr) const;
 	/// Reports @p diagnostic as `engine.diagnostics` says and fails the compilation with its text.
 	[[noreturn]] void fail(const TracingDiagnostic& diagnostic) const;
+	/// Pauses this scope and those around it, for an exception that ends the compilation.
+	void pauseAll() const;
 	/// The place of the scope with the most passes, resolved before its tag recorder goes away.
 	void locateHot(TracingDiagnostic& diagnostic) const;
 	std::string hotFile_;
@@ -323,8 +333,9 @@ private:
 	}
 	/// Publishes this scope's reference counts for the inline updates of `val<T>` while it is the active one and not
 	/// paused (a paused scope ignores them, which the slow path does).
+	/// With a sanitizer nothing is published: it counts them too.
 	void syncAlive() {
-		publishAliveVariables(paused_ ? nullptr : &aliveVars, paused_);
+		publishAliveVariables(paused_ || sanitizer_ ? nullptr : &aliveVars, paused_);
 	}
 	/// Finishes the pass like `pause`, and, with `tracing.unwindPausedPasses`, leaves the body of the scope (R4).
 	void pauseAndUnwind();

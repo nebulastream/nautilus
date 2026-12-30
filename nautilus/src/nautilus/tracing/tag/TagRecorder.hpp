@@ -19,6 +19,10 @@ public:
 	/// below it. @p returnAddress is the one of that function, for a platform without frame pointers. Before the
 	/// first tag.
 	void setRoot(const void* frame, const void* returnAddress);
+	/// The frame that the tags end at, null if the frame pointers cannot be followed.
+	[[nodiscard]] const void* root() const {
+		return useBuiltinTagCreation ? rootFrame : nullptr;
+	}
 
 	/// The tag of the caller. Out of line, so that the frame of this function is the first one of the walk.
 	[[nodiscard]] __attribute__((noinline)) const Tag* createTag();

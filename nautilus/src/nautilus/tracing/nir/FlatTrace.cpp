@@ -323,6 +323,7 @@ bool FlatTrace::checkTag(const Snapshot& snapshot, const OperandConstants& const
 	const auto op = tags.find(snapshot);
 	if (op != nir::NONE) {
 		lastMerge_ = snapshot; // for the diagnostic of a constant loop, which this merge may turn out to be
+		lastMergedOperation_ = op;
 		processControlFlowMerge(op, constants);
 		return false;
 	}

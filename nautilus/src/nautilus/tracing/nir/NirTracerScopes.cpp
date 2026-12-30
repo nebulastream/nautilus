@@ -98,6 +98,9 @@ void NirTracer::initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit
 	paused_ = false;
 	staticVars.clear();
 	aliveVars.reset();
+	if (sanitizer_ || parent.sanitizer_) [[unlikely]] {
+		sanitizer_ = parent.sanitizer_ ? std::make_unique<TraceSanitizer>(*this, *parent.sanitizer_) : nullptr;
+	}
 	auto& region = regionState();
 	region.exitBlock = exit;
 	region.attributes = attributes;
@@ -213,18 +216,15 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 
 	auto regionIndex = trace.addRegion(attributes, entry);
 	auto enclosingRegion = trace.setCurrentRegion(regionIndex);
-	setActiveTracer(&child);
-	child.syncAlive();
+	child.activate();
 	try {
 		child.runScope(regionFunction);
 	} catch (...) {
-		setActiveTracer(this);
-		syncAlive();
+		activate();
 		trace.setCurrentRegion(enclosingRegion);
 		throw;
 	}
-	setActiveTracer(this);
-	syncAlive();
+	activate();
 	trace.setCurrentRegion(enclosingRegion);
 
 	// the body may have released or re-keyed destructors this scope registered; take the updated list back
@@ -281,6 +281,9 @@ void NirTracer::initConstructScope(NirTracer& parent, uint32_t entry, uint32_t e
 	paused_ = false;
 	staticVars.clear();
 	aliveVars.reset();
+	if (sanitizer_ || parent.sanitizer_) [[unlikely]] {
+		sanitizer_ = parent.sanitizer_ ? std::make_unique<TraceSanitizer>(*this, *parent.sanitizer_) : nullptr;
+	}
 	auto& region = regionState();
 	region.exitBlock = exit;
 	region.attributes = {};
@@ -293,17 +296,14 @@ void NirTracer::runConstructScope(std::function<void()>& scopeBody, uint32_t ent
 	auto& recorder = session_->regionState().tagRecorders.emplace_back(*session_->arena_, ++session_->lastRecorder_);
 	auto& child = acquireChildScope();
 	child.initConstructScope(*this, entry, exit, recorder, kind);
-	setActiveTracer(&child);
-	child.syncAlive();
+	child.activate();
 	try {
 		child.runScope(scopeBody);
 	} catch (...) {
-		setActiveTracer(this);
-		syncAlive();
+		activate();
 		throw;
 	}
-	setActiveTracer(this);
-	syncAlive();
+	activate();
 	// the scope may have released or re-keyed destructors this scope registered; take the updated list back
 	activeDestructors = std::move(child.activeDestructors);
 	child.state.reset();
@@ -316,6 +316,9 @@ void NirTracer::requestRestart() {
 
 void NirTracer::restartScope() {
 	state->trace.rollback(*checkpoint_);
+	if (sanitizer_) {
+		sanitizer_->rolledBack();
+	}
 	checkpoint_.reset();
 	optimistic_ = false;
 	restart_ = false;
@@ -354,6 +357,7 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
 		return;
 	}
 	++session_->stats_.constructs;
+	// `TraceSanitizer::traceIf` knows the order of the blocks
 	const auto entry = trace.createBlock();
 	const auto exit = trace.createBlock();
 	const auto thenBlock = trace.createBlock();
@@ -408,6 +412,7 @@ void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& 
 		return;
 	}
 	++session_->stats_.constructs;
+	// `TraceSanitizer::traceLoop` knows the order of the blocks
 	const auto headerBlock = trace.createBlock();
 	const auto bodyBlock = trace.createBlock();
 	const auto exitBlock = trace.createBlock();
@@ -458,6 +463,9 @@ void NirTracer::traceLoopCondition(const TypedValueRef& condition, double probab
 	auto& trace = state->trace;
 	auto tag = recordSnapshot();
 	if (!trace.checkTag(tag)) {
+		if (sanitizer_) {
+			sanitizer_->merged(trace.lastMergedOperation());
+		}
 		pauseAndUnwind();
 		return;
 	}

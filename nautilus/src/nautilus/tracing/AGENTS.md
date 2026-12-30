@@ -50,6 +50,16 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
 - **Verification:** `tracing.verifyNir=true` runs the NIR verifier on every trace
   (`NAUTILUS_OPTIONS="tracing.verifyNir=true" ctest --preset dev` checks the whole suite), as does `NAUTILUS_IR_VERIFY=1`
   in the tests.
+- **Sanitizer:** `tracing.sanitize=true` checks every step (`nir/TraceSanitizer.hpp`, `docs/tracing.md`). The program
+  tests trace every program with it and compare the dumps. `NAUTILUS_OPTIONS="tracing.sanitize=true" ctest --preset dev`
+  runs the whole suite with it. Four tests fail then, because they test what happens without it: two set
+  `tracing.checkOperands=false`, and two of the cache plugin count how often a body runs. What to keep in mind:
+  - It is a `TracingInterface` in front of the tracer, one per scope. A new function of the interface needs its `Step`
+    there: what identifies the operation besides its operands goes into `detail`.
+  - It repeats the finished recording without the tracer. `traceIf` and `traceLoop` rely on the order in which the tracer
+    creates the blocks of a construct.
+  - An inconsistency that no traced code can cause is an error of the tracer: `std::logic_error`, not a diagnostic.
+  - A problem is stored and thrown at the end of the pass, since a traced operation may be in a destructor.
 
 ## The recording (`tracing/nir/NirTracer`, `FlatTrace`)
 

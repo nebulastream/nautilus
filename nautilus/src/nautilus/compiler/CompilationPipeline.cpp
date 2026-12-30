@@ -135,6 +135,10 @@ void recordTracingStatistics(CompilationStatistics& statistics, const tracing::T
 		s.set("tracing.constructs", static_cast<int64_t>(t.constructs));
 		s.set("tracing.constructRestarts", static_cast<int64_t>(t.constructRestarts));
 		s.set("tracing.shortCircuits", static_cast<int64_t>(t.shortCircuits));
+		if (t.sanitizedOperations != 0) {
+			s.set("tracing.sanitizer.operations", static_cast<int64_t>(t.sanitizedOperations));
+			s.set("tracing.sanitizer.passes", static_cast<int64_t>(t.sanitizerPasses));
+		}
 	});
 }
 
@@ -472,8 +476,10 @@ std::shared_ptr<const CompilationUnit> CompilationPipeline::convertToUnit(const 
                                                                           const DumpHandler& dumpHandler) const {
 	dumpHandler.dump("after_nir_tracing", "nir", [&]() { return nir::printAnnotated(preSSA); });
 
-	// The verifier is a debugging tool here: `tracing.verifyNir`, or the `ir.verifyAfterEachPass` hook of the tests.
+	// The verifier is a debugging tool here: `tracing.verifyNir`, the `ir.verifyAfterEachPass` hook of the tests, or
+	// the last check of `tracing.sanitize`.
 	const bool verify = moduleOptions.getOptionOrDefault("tracing.verifyNir", false) ||
+	                    moduleOptions.getOptionOrDefault("tracing.sanitize", false) ||
 	                    moduleOptions.getOptionOrDefault("ir.verifyAfterEachPass", false);
 	if (verify) {
 		verifyOrThrow(preSSA, "the pre-SSA NIR of the trace");

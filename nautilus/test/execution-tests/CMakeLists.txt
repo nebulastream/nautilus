@@ -26,6 +26,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         PassPipelineTest.cpp
         TieredCompilationTest.cpp
         TracingDiagnosticsTest.cpp
+        TraceSanitizerTest.cpp
         TracingFrontendTest.cpp
         PromotionServiceTest.cpp
         FunctionTieringTest.cpp

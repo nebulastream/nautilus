@@ -33,6 +33,10 @@ struct TracingStatistics {
 	uint64_t copiesConstruct = 0;
 	uint64_t copiesAssign = 0;
 	uint64_t copiesExplicit = 0;
+	/// `tracing.sanitize`: the traced operations it checked, and the passes it added to repeat what was recorded. The
+	/// other counters do not include those passes.
+	uint64_t sanitizedOperations = 0;
+	uint64_t sanitizerPasses = 0;
 	/// Scopes traced and the most passes any one needed.
 	uint64_t scopes = 0;
 	uint64_t maxScopeIterations = 0;

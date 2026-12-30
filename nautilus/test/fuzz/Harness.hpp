@@ -141,6 +141,9 @@ inline std::vector<Config> configs() {
 	                     {"tbc", "nir-licm", [](engine::Options& o) { o.setOption("ir.enableLICM", true); }},
 	                     {"tbc", "nir-strength-reduction",
 	                      [](engine::Options& o) { o.setOption("ir.enableStrengthReduction", true); }},
+	                     // The trace does not depend on the backend, so one peer is enough. A finding is an exception:
+	                     // a program of the fuzzer is valid, so the tracer or the sanitizer is wrong.
+	                     {"tbc", "trace-sanitizer", [](engine::Options& o) { o.setOption("tracing.sanitize", true); }},
 	                     // (tbc has no vectors: the vector loop as scalar code)
 	                     {"tbc", "nir-vectorize", [](engine::Options& o) {
 		                      o.setOption("simd.vectorize", true);

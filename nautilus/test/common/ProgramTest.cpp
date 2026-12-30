@@ -142,6 +142,12 @@ void checkTrace(const std::string& name, const ProgramOptions& options, const st
 	}
 	const auto module = traceToNir(wrapper, arena, traceOptions);
 	REQUIRE(nirProblems(module) == "");
+	{
+		// the sanitizer finds no problem in a valid program, and does not change what is recorded
+		traceOptions.setOption("tracing.sanitize", true);
+		const auto sanitized = traceToNir(wrapper, arena, traceOptions);
+		REQUIRE(nir::print(sanitized) == nir::print(module));
+	}
 	const auto converted = conversion::convert(module);
 	REQUIRE(nirProblems(converted) == "");
 	// a conversion that may take the tables of the trace makes the same module
