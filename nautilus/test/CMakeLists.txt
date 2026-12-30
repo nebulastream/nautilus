@@ -13,6 +13,9 @@ add_library(nautilus-test-harness STATIC common/Golden.cpp common/LlvmIr.cpp com
 target_include_directories(nautilus-test-harness PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/common
         ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_link_libraries(nautilus-test-harness PUBLIC nautilus Catch2::Catch2WithMain)
+# the driver of the linker, for the stage `aot`
+target_compile_definitions(nautilus-test-harness PRIVATE NAUTILUS_TEST_C_COMPILER="${CMAKE_C_COMPILER}")
+target_link_libraries(nautilus-test-harness PUBLIC ${CMAKE_DL_LIBS})
 if (ENABLE_LOGGING)
     target_link_libraries(nautilus-test-harness PUBLIC spdlog::spdlog)
 endif ()

@@ -21,9 +21,10 @@
 //                 compiled by each backend that is built, with the IR verified after every pass and every dump written
 //   image         compiled, saved with saveModule and loaded on another engine: the body runs on what was loaded, and
 //                 saving that again gives the same bytes
-//   artifact      (builds with native payloads: mlir on Linux) the same with saveArtifact, loaded on mlir: if
-//   the
+//   artifact      (builds with native payloads: mlir on Linux) the same with saveArtifact, loaded on mlir: if the
 //                 artifact has a payload, the body runs on its native code, which was linked and not compiled
+//   aot           (the same builds) aot::emit makes an object, the system's linker a shared library of it, and the
+//                 body runs on what dlopen finds in that
 //   llvm-ir       (does not run the body; with ENABLE_LLVM_IR_TEST) the LLVM IR is the one in
 //                 data/<category>/llvm-ir/<name>.ll if there is such a file, and with mlir.enableIntrinsics=false the
 //                 one in <name>.no-intrinsics.ll
@@ -68,7 +69,8 @@ struct ProgramOptions {
 	/// Backends that the program does not run on, by the name of their stage. Say why.
 	std::vector<std::string> notOn = {};
 	/// Runs from a saved image, and from an artifact where the build has native payloads. Off for what an image cannot
-	/// hold. The stages use the first backend that the program runs on, and `artifact` needs "mlir" among them.
+	/// hold. The stages use the first backend that the program runs on, and `artifact` and `aot` need "mlir" among
+	/// them.
 	bool image = true;
 	/// Compares the trace with its reference dump, which not every program has. `Required` for the dumps of a family of
 	/// programs (checkProgram), `No` where the trace depends on the target.
@@ -118,6 +120,15 @@ T fromBits(uint64_t bits) {
 engine::CompiledModule reloadSaved(const engine::CompiledModule& compiled, engine::NautilusEngine& loader,
                                    bool artifact);
 
+/// Installs a namer that knows every address, for the stage `aot`: the program calls functions of this process, static
+/// ones and lambdas among them, and the library that the stage makes is loaded into it.
+void nameEveryAddress(engine::NautilusEngine& engine);
+
+/// The function "execute" of @p compiled, whose engine names every address, compiled ahead of time and linked. Null if
+/// something in the module cannot be compiled ahead of time; which rule that is, is checked. The library stays loaded
+/// as long as @p library exists.
+void* linkAheadOfTime(const engine::CompiledModule& compiled, std::shared_ptr<void>& library);
+
 /// The function on the reference evaluator.
 class EvaluatedProgram {
 public:
@@ -151,7 +162,7 @@ public:
 		return call_(args...);
 	}
 
-	/// "interpreter", "evaluator", the name of a backend, "image" or "artifact" (which runs code of "mlir").
+	/// "interpreter", "evaluator", the name of a backend, "image", "artifact" or "aot" (which run code of "mlir").
 	const std::string& stage() const {
 		return stage_;
 	}
@@ -199,8 +210,14 @@ public:
 	Stage(std::string name, engine::NautilusEngine& engine, engine::NautilusEngine& loader, bool artifact)
 	    : name_(std::move(name)), engine_(&engine), loader_(&loader), artifact_(artifact) {
 	}
+	/// Compiled ahead of time; @p engine traces.
+	static Stage aheadOfTime(engine::NautilusEngine& engine) {
+		Stage stage("aot", engine);
+		stage.aheadOfTime_ = true;
+		return stage;
+	}
 
-	/// "interpreter", "evaluator", the name of a backend, "image" or "artifact".
+	/// "interpreter", "evaluator", the name of a backend, "image", "artifact" or "aot".
 	const std::string& name() const {
 		return name_;
 	}
@@ -242,6 +259,19 @@ private:
 			    std::make_shared<engine::ModuleFunction<R(Args...)>>(loaded->getFunction<R(Args...)>("execute"));
 			return {name_, [loaded, call](Args... args) -> R { return (*call)(args...); }, interpreter};
 		}
+		if (aheadOfTime_) {
+			auto module = engine_->createModule();
+			module.registerFunction("execute", function);
+			auto traced = std::make_shared<engine::CompiledModule>(module.compile());
+			std::shared_ptr<void> library;
+			if (void* address = details::linkAheadOfTime(*traced, library)) {
+				auto* call = reinterpret_cast<R (*)(Args...)>(address);
+				return {name_, [library, call](Args... args) -> R { return call(args...); }, interpreter};
+			}
+			auto call =
+			    std::make_shared<engine::ModuleFunction<R(Args...)>>(traced->getFunction<R(Args...)>("execute"));
+			return {name_, [traced, call](Args... args) -> R { return (*call)(args...); }, interpreter};
+		}
 #endif
 		auto compiled =
 		    std::make_shared<decltype(engine_->registerFunction(function))>(engine_->registerFunction(function));
@@ -254,6 +284,7 @@ private:
 	/// Set for the stages that run a saved module.
 	[[maybe_unused]] engine::NautilusEngine* loader_ = nullptr;
 	[[maybe_unused]] bool artifact_ = false;
+	[[maybe_unused]] bool aheadOfTime_ = false;
 };
 
 /// Runs `body(stage)` on the stages of a PROGRAM_TEST that run code. For several functions that share their checks,

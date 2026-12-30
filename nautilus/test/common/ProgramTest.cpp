@@ -8,9 +8,15 @@
 #include "NirTestUtil.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/ModuleImage.hpp"
+#include "nautilus/aot/Emit.hpp"
 #include "nautilus/conversion/Conversion.hpp"
 #include "nautilus/nir/Printer.hpp"
+#include "nautilus/rt/runtime.h"
+#include <charconv>
+#include <cstdlib>
+#include <dlfcn.h>
 #include <regex>
+#include <sstream>
 #endif
 
 namespace nautilus::testing {
@@ -95,6 +101,86 @@ engine::CompiledModule reloadSaved(const engine::CompiledModule& compiled, engin
 		REQUIRE(std::get<int64_t>(*used) == 1);
 	}
 	return loaded;
+}
+
+namespace {
+
+/// The names of `nameEveryAddress`: this and the address in hexadecimal.
+constexpr std::string_view ADDRESS_NAME = "nautilus_test_at_";
+
+void* addressOfName(std::string_view name) {
+	if (!name.starts_with(ADDRESS_NAME)) {
+		return nullptr;
+	}
+	name.remove_prefix(ADDRESS_NAME.size());
+	uintptr_t address = 0;
+	std::from_chars(name.data(), name.data() + name.size(), address, 16);
+	return reinterpret_cast<void*>(address);
+}
+
+/// Where a symbol of an emitted object is in this process; null for those that the linker finds.
+void* definitionOf(const aot::RequiredSymbol& symbol) {
+	if (symbol.provider == aot::RequiredSymbol::Provider::Application) {
+		return addressOfName(symbol.name);
+	}
+	if (symbol.name == "nautilus_rt_throw_arith") {
+		return reinterpret_cast<void*>(&nautilus_rt_throw_arith);
+	}
+	if (symbol.name == "nautilus_rt_abi_1") {
+		return const_cast<unsigned char*>(&nautilus_rt_abi_1);
+	}
+	return nullptr;
+}
+
+} // namespace
+
+void nameEveryAddress(engine::NautilusEngine& engine) {
+	engine.setSymbolNamer([](const void* address) -> std::optional<std::string> {
+		std::ostringstream name;
+		name << ADDRESS_NAME << std::hex << reinterpret_cast<uintptr_t>(address);
+		return name.str();
+	});
+	engine.setSymbolResolver(&addressOfName);
+}
+
+void* linkAheadOfTime(const engine::CompiledModule& compiled, std::shared_ptr<void>& library) {
+	aot::Emitted emitted;
+	try {
+		emitted = aot::emit(compiled);
+	} catch (const aot::EmitError& e) {
+		// A value that depends on this process, and an intrinsic that is a call. Every address has a name here, so
+		// that the other codes would be mistakes.
+		for (const auto& diagnostic : e.diagnostics()) {
+			INFO(e.what());
+			REQUIRE((diagnostic.code == "NAUT-A003" || diagnostic.code == "NAUT-A005"));
+		}
+		return nullptr;
+	}
+	static int number = 0;
+	const auto stem = std::filesystem::temp_directory_path() / ("aot" + std::to_string(++number));
+	emitted.writeTo(stem);
+	const auto file = stem.string() + ".so";
+	std::ostringstream command;
+	command << NAUTILUS_TEST_C_COMPILER << " -shared -o '" << file << "' '" << stem.string() << ".o'";
+	for (const auto& symbol : emitted.requiredSymbols) {
+		if (void* address = definitionOf(symbol)) {
+			command << " -Wl,--defsym=" << symbol.name << "=" << address;
+		}
+	}
+	command << " -lm";
+	INFO(command.str());
+	REQUIRE(std::system(command.str().c_str()) == 0);
+	library = std::shared_ptr<void>(dlopen(file.c_str(), RTLD_NOW | RTLD_LOCAL), [](void* handle) {
+		if (handle != nullptr) {
+			dlclose(handle);
+		}
+	});
+	if (library == nullptr) {
+		FAIL(dlerror());
+	}
+	void* address = dlsym(library.get(), "execute");
+	REQUIRE(address != nullptr);
+	return address;
 }
 
 struct EvaluatedProgram::State {
@@ -196,7 +282,8 @@ constexpr bool HAS_PAYLOADS =
     false;
 #endif
 
-/// The stages `image` and `artifact`: the functions run from what `saveModule` and `saveArtifact` wrote.
+/// The stages `image`, `artifact` and `aot`: the functions run from what `saveModule`, `saveArtifact` and `aot::emit`
+/// made.
 void runSavedStages(const std::function<void(Stage&)>& body, const ProgramOptions& options) {
 	const auto runsOn = [&](const std::string& backend) {
 		return std::find(options.notOn.begin(), options.notOn.end(), backend) == options.notOn.end();
@@ -236,6 +323,12 @@ void runSavedStages(const std::function<void(Stage&)>& body, const ProgramOption
 			auto engine = engineFor(backend);
 			auto loader = engineFor("mlir");
 			Stage stage("artifact", engine, loader, true);
+			body(stage);
+		}
+		SECTION("aot") {
+			auto engine = engineFor(backend);
+			details::nameEveryAddress(engine);
+			auto stage = Stage::aheadOfTime(engine);
 			body(stage);
 		}
 	}
