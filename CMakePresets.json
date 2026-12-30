@@ -64,7 +64,7 @@
 		{
 			"name": "wasm",
 			"inherits": "base",
-			"displayName": "WebAssembly: the C API and the tbc interpreter (needs an activated Emscripten SDK)",
+			"displayName": "Nautilus itself as WebAssembly: the C API and the JavaScript API (needs an activated Emscripten SDK)",
 			"toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
 			"cacheVariables": {
 				"CMAKE_C_FLAGS": "-m64",

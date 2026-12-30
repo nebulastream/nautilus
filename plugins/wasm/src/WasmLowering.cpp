@@ -25,7 +25,7 @@ constexpr uint32_t MAX_INLINE_DEPTH = 24;
 
 /// The address of the first data object of a self-contained module without a stack: not 0, which is the null pointer.
 constexpr uint64_t FIRST_ADDRESS = 1024;
-constexpr uint64_t PAGE_SIZE = 65536;
+constexpr uint64_t PAGE_BYTES = 65536;
 
 uint64_t alignUp(uint64_t value, uint64_t align) {
 	return (value + align - 1) & ~(align - 1);
@@ -191,8 +191,11 @@ constexpr KnownIntrinsic KNOWN_INTRINSICS[] = {
 
 class Lowering {
 public:
-	Lowering(const nir::Module& module, const Options& options)
-	    : m_(module), options_(options), address_(options.memory64 ? ValType::I64 : ValType::I32) {
+	Lowering(const nir::Module& module, const Options& options, const HostProcess* process)
+	    : m_(module), options_(options), process_(process), address_(options.memory64 ? ValType::I64 : ValType::I32) {
+		if (process_ != nullptr && !(options.memory64 && options.importMemory)) {
+			broken("a module for this process has its memory");
+		}
 	}
 
 	Module run() {
@@ -216,6 +219,7 @@ public:
 private:
 	const nir::Module& m_;
 	const Options& options_;
+	const HostProcess* const process_;
 	/// The type of an address of the memory: of the stack pointer, of the globals that hold addresses, and of a `ptr`
 	/// in a signature. Inside a function a `ptr` is an `i64` in both modes, so that arithmetic on addresses is the
 	/// 64-bit arithmetic of NIR; a 32-bit memory takes the lower half where it is accessed.
@@ -360,16 +364,54 @@ private:
 		return std::string(m_.name(pointer.nameId));
 	}
 
+	static uint64_t addressOf(const void* pointer) {
+		return reinterpret_cast<uintptr_t>(pointer);
+	}
+	uint32_t importFromTable(const void* function, const FunctionType& type, std::string description) {
+		return importFunction(HostProcess::MODULE, std::to_string(addressOf(function)), Import::Role::NativeFunction,
+		                      type, std::move(description));
+	}
+	/// The address of a callee whose address is known while the module is lowered.
+	const void* calleeAddress(const nir::CalleeRecord& callee) const {
+		switch (static_cast<CalleeKind>(callee.kind)) {
+		case CalleeKind::Internal:
+			return process_->function(callee.target);
+		case CalleeKind::External:
+			return process_->pointer(callee.target);
+		case CalleeKind::Intrinsic:
+			return process_->intrinsic(static_cast<uint32_t>(&callee - m_.callees.data()));
+		default:
+			unsupported("the address of an imported function");
+		}
+	}
+	/// The signature of the thunk of an imported callee: the address to call comes first.
+	static FunctionType thunkType(FunctionType type) {
+		type.params.insert(type.params.begin(), ValueType::I64);
+		return type;
+	}
+
 	uint32_t calleeFunction(uint32_t index) {
 		const auto& callee = m_.callees.at(index);
 		if (callee.kind == static_cast<uint8_t>(CalleeKind::Internal)) {
 			return NONE; // known once the imports are counted
+		}
+		if (process_ != nullptr && callee.kind == static_cast<uint8_t>(CalleeKind::Imported)) {
+			// called through its slot
+			const auto type = functionType(m_.signatures.at(callee.signature));
+			typeIndex(type);
+			typeIndex(thunkType(type));
+			usesTable_ = true;
+			return NONE;
 		}
 		if (calleeImport_[index] != NONE) {
 			return calleeImport_[index];
 		}
 		const auto type = functionType(m_.signatures.at(callee.signature));
 		const auto description = interfaceOf(m_.signatures.at(callee.signature));
+		if (process_ != nullptr) {
+			calleeImport_[index] = importFromTable(calleeAddress(callee), type, description);
+			return calleeImport_[index];
+		}
 		uint32_t function = NONE;
 		switch (static_cast<CalleeKind>(callee.kind)) {
 		case CalleeKind::External:
@@ -453,6 +495,9 @@ private:
 					}
 					break;
 				case N::FuncAddr:
+					if (process_ != nullptr) {
+						break; // a constant
+					}
 					// the address of an intrinsic is the one of its import, also if its calls are instructions
 					calleeFunction(inst.a);
 					if (calleeSlot_[inst.a] == NONE) {
@@ -474,22 +519,30 @@ private:
 					}
 					break;
 				case N::BindAddr:
-					if (std::find(bindings.begin(), bindings.end(), inst.a) == bindings.end()) {
+					if (process_ == nullptr && std::find(bindings.begin(), bindings.end(), inst.a) == bindings.end()) {
 						bindings.push_back(inst.a);
 					}
 					break;
 				case N::PtrConst:
-					if (inst.a != NONE && std::find(pointers.begin(), pointers.end(), inst.a) == pointers.end()) {
+					if (process_ == nullptr && inst.a != NONE &&
+					    std::find(pointers.begin(), pointers.end(), inst.a) == pointers.end()) {
 						pointers.push_back(inst.a);
 					}
 					break;
 				case N::DataAddr:
-					usesData_ = true;
+					usesData_ = process_ == nullptr;
 					break;
 				default:
 					break;
 				}
 			}
+		}
+		if (process_ != nullptr) {
+			throwArith_ = needsThrow ? importFromTable(process_->throwArith, FunctionType {}, "") : NONE;
+			fmod_ = needsFmod ? importFromTable(process_->fmod,
+			                                    FunctionType {{ValueType::F64, ValueType::F64}, ValueType::F64}, "")
+			                  : NONE;
+			needsThrow = needsFmod = false;
 		}
 		if (needsThrow) {
 			throwArith_ = importFunction(options_.importModule, "nautilus_rt_throw_arith", Import::Role::Runtime,
@@ -875,12 +928,15 @@ private:
 			if (known != nullptr && !low) {
 				f(arguments[0]); // the result
 			}
+			if (process_ != nullptr && static_cast<N>(inst.op) == N::CallIndirect) {
+				f(inst.a); // an index of the table, which are 64-bit there
+			}
 			for (uint32_t i = 0; i < arguments.size(); ++i) {
 				// the length of a copy is an address-sized integer
 				typeOfRef(arguments[i]) == TypeId::Ptr || (known != nullptr && i == 2) ? address(arguments[i])
 				                                                                       : f(arguments[i]);
 			}
-			return; // (a function address is an index of the table, which has 32 bits)
+			return; // (else a function address is an index of the table that has 32 bits)
 		}
 		default:
 			break;
@@ -1583,6 +1639,19 @@ private:
 		broken("an intrinsic without an instruction");
 	}
 
+	void callTable(const FunctionType& type) {
+		op(op::CALL_INDIRECT);
+		code_.u32(typeIndex(type));
+		code_.u32(0);
+	}
+	/// The address that the slot of an import holds.
+	void loadSlot(const HostProcess::ImportSlot& slot) {
+		i64Const(addressOf(slot.cell));
+		op(op::I64_LOAD);
+		code_.u32(3);
+		code_.u32(0);
+	}
+
 	/// The call with its arguments; the result is left as the lowering holds values.
 	void emitCall(const nir::Inst& inst, bool low) {
 		if (const auto* known = inlineOf(inst)) {
@@ -1592,15 +1661,36 @@ private:
 		const bool indirect = static_cast<N>(inst.op) == N::CallIndirect;
 		const auto& signature = m_.signatures.at(indirect ? inst.b : m_.callees.at(inst.a).signature);
 		const auto arguments = nir::callList(m_.extra.data() + inst.c).args();
+		auto type = functionType(signature);
+		HostProcess::ImportSlot slot;
+		if (!indirect && process_ != nullptr && m_.callees[inst.a].kind == static_cast<uint8_t>(CalleeKind::Imported)) {
+			slot = process_->import(m_.callees[inst.a].target);
+			if (nir::callList(m_.extra.data() + inst.c).unwind() == nir::NO_UNWIND) {
+				slot.thunk = nullptr;
+			}
+			if (slot.thunk != nullptr) {
+				loadSlot(slot);
+				type = thunkType(std::move(type));
+			}
+		}
 		for (uint32_t i = 0; i < arguments.size(); ++i) {
 			emitAbiValue(arguments[i], m_.paramType(signature, i));
 		}
 		if (indirect) {
 			// a function address is an index of the table
-			emitLow(inst.a);
-			op(op::CALL_INDIRECT);
-			code_.u32(typeIndex(functionType(signature)));
-			code_.u32(0);
+			if (process_ != nullptr) {
+				emitValue(inst.a);
+			} else {
+				emitLow(inst.a);
+			}
+			callTable(type);
+		} else if (slot.cell != nullptr) {
+			if (slot.thunk != nullptr) {
+				i64Const(addressOf(slot.thunk));
+			} else {
+				loadSlot(slot);
+			}
+			callTable(type);
 		} else {
 			op(op::CALL);
 			code_.u32(calleeIndex(inst.a));
@@ -1716,6 +1806,10 @@ private:
 			emitCall(inst, low);
 			return;
 		case N::FuncAddr: {
+			if (process_ != nullptr) {
+				pointerConst(addressOf(calleeAddress(m_.callees.at(inst.a))), low);
+				return;
+			}
 			const uint32_t slot = calleeSlot_[inst.a];
 			if (tableBase_ != NONE) {
 				globalGet(tableBase_);
@@ -1732,11 +1826,19 @@ private:
 			return;
 		}
 		case N::BindAddr:
+			if (process_ != nullptr) {
+				pointerConst(addressOf(process_->binding(inst.a)), low);
+				return;
+			}
 			globalGet(bindingGlobal_[inst.a]);
 			addressToPointer(low);
 			return;
 		case N::DataAddr: {
 			const uint64_t offset = m_.data.at(inst.a).byteOffset;
+			if (process_ != nullptr) {
+				pointerConst(addressOf(m_.dataBytes.data() + offset), low);
+				return;
+			}
 			if (memoryBase_ != NONE) {
 				globalGet(memoryBase_);
 				if (offset != 0) {
@@ -1752,6 +1854,8 @@ private:
 		case N::PtrConst:
 			if (inst.a == NONE) {
 				pointerConst(0, low);
+			} else if (process_ != nullptr) {
+				pointerConst(addressOf(process_->pointer(inst.a)), low);
 			} else {
 				globalGet(pointerGlobal_[inst.a]);
 				addressToPointer(low);
@@ -2261,7 +2365,7 @@ private:
 		Bytes out;
 		out.append(reinterpret_cast<const uint8_t*>("\0asm\1\0\0\0"), 8);
 
-		if (!ownMemory) {
+		if (!ownMemory && process_ == nullptr) {
 			// what a dynamic loader reserves before it instantiates the module (tool conventions, DynamicLinking.md)
 			Bytes info;
 			info.u32(hasData ? m_.dataBytes.size() : 0);
@@ -2314,7 +2418,7 @@ private:
 				imports.name("__indirect_function_table");
 				imports.u8(static_cast<uint8_t>(ExternKind::Table));
 				imports.u8(static_cast<uint8_t>(ValType::FuncRef));
-				limits(imports, 0, false);
+				limits(imports, 0, process_ != nullptr);
 				linkage("__indirect_function_table", Import::Kind::Table);
 				++importCount;
 			}
@@ -2362,7 +2466,7 @@ private:
 			}
 			Bytes memory;
 			memory.u32(1);
-			limits(memory, std::max<uint64_t>(1, alignUp(heapBase_, PAGE_SIZE) / PAGE_SIZE), options_.memory64);
+			limits(memory, std::max<uint64_t>(1, alignUp(heapBase_, PAGE_BYTES) / PAGE_BYTES), options_.memory64);
 			out.section(Section::Memory, memory);
 
 			Bytes globals;
@@ -2386,6 +2490,11 @@ private:
 		};
 		for (uint32_t f = 0; f < m_.functions.size(); ++f) {
 			const auto& function = m_.functions[f];
+			if (process_ != nullptr) {
+				// any function can be asked for by name, or have its address taken
+				exportOf(std::to_string(f), ExternKind::Function, functionIndex(f));
+				continue;
+			}
 			if (function.visibility != static_cast<uint8_t>(nir::Visibility::Exported)) {
 				continue;
 			}
@@ -2492,8 +2601,8 @@ private:
 
 } // namespace
 
-Module lower(const nir::Module& module, const Options& options) {
-	return Lowering(module, options).run();
+Module lower(const nir::Module& module, const Options& options, const HostProcess* process) {
+	return Lowering(module, options, process).run();
 }
 
 } // namespace nautilus::wasm::detail

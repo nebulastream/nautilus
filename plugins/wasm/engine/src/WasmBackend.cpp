@@ -1,0 +1,227 @@
+// The backend `wasm`: WebAssembly from NIR, for a program that is WebAssembly itself. The lowering is that of the
+// plugin (WasmLowering.hpp). The binary shares the memory, the stack and the function table of this program, so its
+// functions are functions of this program: C++ calls them through a function pointer, they call C++ without a detour
+// through JavaScript, and exceptions pass through them. JavaScript is needed to compile and instantiate the binary
+// only.
+
+#include "WasmLowering.hpp"
+#include "nautilus/CompilationStatistics.hpp"
+#include "nautilus/compiler/CompilationUnit.hpp"
+#include "nautilus/compiler/backends/CompilationBackend.hpp"
+#include "nautilus/compiler/backends/nir/NirBackend.hpp"
+#include "nautilus/compiler/backends/nir/NirRuntime.hpp"
+#include "nautilus/exceptions/NotImplementedException.hpp"
+#include "nautilus/exceptions/RuntimeException.hpp"
+#include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/nir/ExtensionIds.hpp"
+#include <chrono>
+#include <emscripten.h>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+// Addresses cross the border to JavaScript as doubles, as in Dyncall.cpp.
+
+// clang-format off
+EM_JS_DEPS(nautilus_wasm_backend, "$getWasmTableEntry,$setWasmTableEntry,$getEmptyTableSlot,$freeTableIndexes,$addFunction,$stringToUTF8")
+
+EM_JS(double, nautilus_wasm_reserve_function, (), {
+	return Number(getEmptyTableSlot());
+})
+
+EM_JS(void, nautilus_wasm_release_function, (double index), {
+	functionsInTableMap?.delete(getWasmTableEntry(index));
+	setWasmTableEntry(index, null);
+	freeTableIndexes.push(index);
+})
+
+// Puts function i of the binary into the element functions[i] of the table. Returns what went wrong, and
+// writes the message: 1 if the engine does not take the binary, 2 if the binary does not fit its imports.
+EM_JS(int, nautilus_wasm_instantiate, (double code, double size, double functions, double count, double message, int messageSize), {
+	try {
+		const imports = {
+			env: { memory: wasmMemory, __stack_pointer: ___stack_pointer, __indirect_function_table: wasmTable },
+			// a function by its index
+			table: new Proxy({}, { get: (_, index) => getWasmTableEntry(Number(index)) }),
+		};
+		const module = new WebAssembly.Module(HEAPU8.subarray(code, code + size));
+		const { exports } = new WebAssembly.Instance(module, imports);
+		for (let i = 0; i < count; i++) {
+			setWasmTableEntry(Number(HEAPU64[functions / 8 + i]), exports[i]);
+		}
+		return 0;
+	} catch (error) {
+		stringToUTF8(error.message, message, messageSize);
+		return error instanceof WebAssembly.CompileError ? 1 : 2;
+	}
+})
+// clang-format on
+
+namespace nautilus::compiler::wasm { namespace {
+
+using nautilus::wasm::detail::HostProcess;
+
+double toJs(const void* pointer) {
+	return static_cast<double>(reinterpret_cast<uintptr_t>(pointer));
+}
+
+/// Elements of the function table, which are the addresses of the compiled functions.
+class TableEntries {
+public:
+	explicit TableEntries(size_t count) {
+		indices_.reserve(count);
+		for (size_t i = 0; i < count; ++i) {
+			indices_.push_back(static_cast<uint64_t>(nautilus_wasm_reserve_function()));
+		}
+	}
+	TableEntries(const TableEntries&) = delete;
+	TableEntries& operator=(const TableEntries&) = delete;
+	~TableEntries() {
+		for (const auto index : indices_) {
+			nautilus_wasm_release_function(static_cast<double>(index));
+		}
+	}
+	[[nodiscard]] void* address(size_t i) const {
+		return reinterpret_cast<void*>(static_cast<uintptr_t>(indices_.at(i)));
+	}
+	/// Compiles `binary` and puts its functions into the elements.
+	void instantiate(const std::vector<uint8_t>& binary) const {
+		char message[512];
+		const int error =
+		    nautilus_wasm_instantiate(toJs(binary.data()), static_cast<double>(binary.size()), toJs(indices_.data()),
+		                              static_cast<double>(indices_.size()), toJs(message), sizeof(message));
+		if (error == 1) {
+			// the binary is valid, so it uses something that this engine does not have
+			throw NotImplementedException(std::string("wasm: this WebAssembly engine cannot compile the module: ") +
+			                              message);
+		}
+		if (error != 0) {
+			throw RuntimeException(std::string("wasm: the module does not fit the functions that it calls: ") +
+			                       message);
+		}
+	}
+
+private:
+	std::vector<uint64_t> indices_;
+};
+
+class WasmExecutable : public Executable {
+public:
+	WasmExecutable(std::shared_ptr<const nir::Module> module, std::unique_ptr<TableEntries> entries)
+	    : module_(std::move(module)), entries_(std::move(entries)) {
+		for (uint32_t f = 0; f < module_->functions.size(); ++f) {
+			functions_.emplace(module_->name(module_->functions[f].nameId), entries_->address(f));
+		}
+	}
+
+	[[nodiscard]] void* getInvocableFunctionPtr(const std::string& member) override {
+		const auto it = functions_.find(member);
+		if (it == functions_.end()) {
+			throw RuntimeException("wasm: no code for function \"" + member + "\"");
+		}
+		return it->second;
+	}
+	bool hasInvocableFunctionPtr() override {
+		return true;
+	}
+
+private:
+	std::shared_ptr<const nir::Module> module_; ///< the code points to its data objects
+	std::unique_ptr<TableEntries> entries_;
+	std::unordered_map<std::string, void*> functions_;
+};
+
+HostProcess processFor(const nir::Module& module, const nirbackend::HostEnvironment& host,
+                       const TableEntries& entries) {
+	HostProcess process;
+	process.pointer = [&](uint32_t index) {
+		return nirbackend::resolvePointer(module, index, host);
+	};
+	process.binding = [&](uint32_t index) {
+		const void* address = host.bindingAddress ? host.bindingAddress(module, index) : nullptr;
+		if (address == nullptr) {
+			throw RuntimeException("wasm: the host supplies no address for binding #b" + std::to_string(index));
+		}
+		return address;
+	};
+	process.intrinsic = [&](uint32_t callee) -> const void* {
+		const auto* info = nir::intrinsicOf(module, module.callees.at(callee));
+		if (info == nullptr) {
+			throw RuntimeException("wasm: an intrinsic callee that is not registered");
+		}
+		return info->fallback;
+	};
+	process.function = [&](uint32_t index) {
+		return entries.address(index);
+	};
+	process.import = [&](uint32_t index) {
+		if (host.imports == nullptr) {
+			throw RuntimeException("wasm: the module calls an imported function but was not linked");
+		}
+		return HostProcess::ImportSlot {host.imports->address(index), host.imports->frameThunk(index)};
+	};
+	process.throwArith = reinterpret_cast<const void*>(&nirbackend::nautilus_rt_throw_arith);
+	process.fmod = reinterpret_cast<const void*>(&nirbackend::nautilus_rt_fmod_f64);
+	return process;
+}
+
+class WasmNirBackend : public nirbackend::NirBackend {
+public:
+	std::unique_ptr<Executable> compile(std::shared_ptr<const nir::Module> module,
+	                                    const nirbackend::CompileContext& context) const override {
+		const auto start = std::chrono::steady_clock::now();
+		module = nirbackend::legalizeExtensions(std::move(module), context);
+		if (context.cancellation != nullptr && context.cancellation->cancelled()) {
+			return nullptr;
+		}
+		for (uint32_t f = 0; f < module->functions.size(); ++f) {
+			nirbackend::checkStackSlots(module->functionAllocas(f), "wasm");
+		}
+
+		// the addresses of the functions are constants of the code, so they exist before it
+		auto entries = std::make_unique<TableEntries>(module->functions.size());
+		const auto process = processFor(*module, context.host, *entries);
+		nautilus::wasm::Options options;
+		options.memory64 = true;
+		options.importMemory = true;
+		options.interfaceSection = false;
+		nautilus::wasm::Module binary;
+		try {
+			binary = nautilus::wasm::detail::lower(*module, options, &process);
+		} catch (const nautilus::wasm::WasmError& e) {
+			throw NotImplementedException(e.what());
+		}
+		if (context.statistics != nullptr) {
+			context.statistics->recordTimingMs("wasm.lowering.ms", start);
+			context.statistics->set("wasm.codeSize.bytes", static_cast<int64_t>(binary.bytes.size()));
+		}
+
+		const auto instantiation = std::chrono::steady_clock::now();
+		entries->instantiate(binary.bytes);
+		if (context.statistics != nullptr) {
+			context.statistics->recordTimingMs("wasm.instantiation.ms", instantiation);
+			context.statistics->recordTimingMs("backend.totalMs", start);
+		}
+		return std::make_unique<WasmExecutable>(std::move(module), std::move(entries));
+	}
+};
+
+class WasmBackend : public CompilationBackend {
+public:
+	std::unique_ptr<Executable> compile(const CompilationUnit& unit, const DumpHandler& dumpHandler,
+	                                    const engine::Options& options, CompilationStatistics* statistics,
+	                                    const nirbackend::CancellationToken* cancellation) const override {
+		return WasmNirBackend().compile(unit.module, {dumpHandler, options, statistics, cancellation,
+		                                              nirbackend::hostEnvironmentFor(unit.importLink.get(), options)});
+	}
+};
+
+/// This file is linked as an object, so that the backend is there in every program with it.
+[[maybe_unused]] const bool registered = [] {
+	CompilationBackendRegistry::getInstance()->registerBackend("wasm", std::make_unique<WasmBackend>());
+	nirbackend::NirBackendRegistry::instance().registerBackend("wasm", std::make_unique<WasmNirBackend>());
+	return true;
+}();
+
+}} // namespace nautilus::compiler::wasm

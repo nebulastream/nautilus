@@ -1,8 +1,8 @@
-# WebAssembly plugin
+# WebAssembly engine
 
-The plugin `plugins/wasm` builds Nautilus for WebAssembly, as a package for the browser and Node with a JavaScript API, and
-as a library for C and C++. It runs the interpreter of the `tbc` backend: the other backends and `tbc.mode=jit` generate
-native code, which a WebAssembly program cannot do.
+`plugins/wasm/engine` builds Nautilus itself for WebAssembly, as a package for the browser and Node with a JavaScript API,
+and as a library for C and C++. It compiles functions to WebAssembly while the program runs. If you compile them ahead of
+time on another machine, you need only the small library that [calls WebAssembly modules](wasm.md).
 
 ```js
 import {Engine} from 'nautilus-engine';
@@ -36,7 +36,18 @@ npm install ./build/wasm/plugins/wasm/engine/package    # in the project that us
 ```
 
 The package is not on npm. It has no dependencies, works without a bundler, and includes types for TypeScript.
-`ENABLE_WASM_PLUGIN` is on in a build with Emscripten, which needs it, and not available in any other.
+
+## What a function becomes
+
+The backend `wasm` makes a WebAssembly module of the functions that are compiled together, with the lowering of the
+[WebAssembly plugin](wasm.md). The module works on the memory, the stack and the function table of the engine, so compiled
+functions, functions of the engine and those of other compiled modules call each other directly.
+
+JavaScript calls a compiled function directly too, unless it may throw: one that calls a function of JavaScript, or divides
+by an integer that is not a constant. Such a call goes through the engine, which costs a few hundred nanoseconds more.
+
+`Engine.create({'engine.backend': 'tbc'})` interprets bytecode instead. It computes the same, several times slower, and is
+for environments that lack a [feature of WebAssembly](wasm.md#requirements-and-limits) that a function needs.
 
 ## Types and values
 
@@ -218,18 +229,19 @@ argument is the address of the struct, and a struct result is written to an addr
 ## From C and C++
 
 A program that Emscripten compiles links the library `nautilus::nautilus`, as it does elsewhere, and is compiled with
-`-m64`. It uses the C API as on other platforms.
+`-m64`. It uses the C API as on other platforms. With the target `nautilus-wasm-backend` of this repository it has the
+backend `wasm`, which is the default then; without it, it has the interpreter only.
 
 ## What is different from other platforms
 
 - **64-bit memory.** Nautilus needs a WebAssembly engine with 64-bit memories (Memory64), which Node 24 has and Node 22
   has not.
-- **A JavaScript host.** Native functions and `nautilus_executable_function_pointer` go through JavaScript, so a browser
-  or Node can run Nautilus, but not a standalone runtime. Such a call takes about 0.1 µs, and one through the JavaScript
-  API, in either direction, about 0.25 µs: give a function many rows rather than one.
-- **Exact signatures.** A native function must have the signature it is declared with, and a function pointer must be
-  cast to the signature of its function. Otherwise the call ends the program with a `TypeError` or a `RuntimeError`,
-  also where other platforms tolerate the difference.
+- **A JavaScript host.** Only JavaScript can add code to a running WebAssembly program, so a browser or Node can run
+  Nautilus, but not a standalone runtime. A call through the JavaScript API, in either direction, takes about 0.15 to
+  0.5 µs, most of it for the conversion of the arguments: give a function many rows rather than one.
+- **Exact signatures.** A native function must have the signature it is declared with, else the function that calls it
+  does not compile. A function pointer must be cast to the signature of its function, else the call ends the program with
+  a `RuntimeError`. Other platforms tolerate some differences.
 - **No threads.** The library is built without them, so nothing is promoted in the background.
 - **No tracing.** C++ functions with `val<T>` cannot be traced, because a program cannot read its call stack;
   registering one throws an exception that says so.

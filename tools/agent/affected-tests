@@ -90,7 +90,8 @@ RULES = [
     (r"^plugins/rust/", [], [RUST_TEST]),
     (r"^(nautilus|plugins/[^/]+)/include/nautilus/c/|^plugins/rust/bindgen/", [], [RUST_BINDINGS, RUST_TEST]),
     # the build for WebAssembly, which needs Emscripten
-    (r"^plugins/wasm/", [], [WASM_TEST]),
+    (r"^plugins/wasm/engine/", [], [WASM_TEST]),
+    (r"^plugins/wasm/(src|include)/", [], [WASM_TEST]),
     # the library, by subsystem
     (r"^nautilus/src/nautilus/nir/", [NIR, EXECUTION, PROGRAM], []),
     (r"^nautilus/src/nautilus/(api/c/|tracing/nir/)", [C_API], []),
@@ -140,6 +141,8 @@ PLUGIN_PATH = re.compile(r"^plugins/([^/]+)/")
 
 
 def plugin_targets(path):
+    if path.startswith("plugins/wasm/engine/"):
+        return []  # not in a build for this machine: WASM_TEST
     m = PLUGIN_PATH.match(path)
     if m is None or m.group(1) not in PLUGINS:
         return None
@@ -226,7 +229,7 @@ def self_test():
         (["plugins/simd/include/nautilus/simd.hpp"], ["nautilus-simd-nir-tests", "nautilus-simd-tests"], [FORMAT_CHECK]),
         (["plugins/cache/src/Cache.cpp"], ["nautilus-cache-tests", "nautilus-cache-gpu-tests"], [FORMAT_CHECK]),
         (["plugins/wasm/src/WasmLowering.cpp"], ["nautilus-nir-wasm", "nautilus-wasm-example", "nautilus-wasm-plugin-tests",
-                                                    "nautilus-wasm-tests"], [FORMAT_CHECK]),
+                                                    "nautilus-wasm-tests"], [FORMAT_CHECK, WASM_TEST]),
         (["plugins/lint/src/LintModule.cpp"], ["nautilus-lint-tests"], [FORMAT_CHECK]),
         (["nautilus/test/nir-tests/compat/0.4.0/calls.nart"], [EXECUTION], []),
         (["nautilus/test/val-tests/ValueTest.cpp"], [VALUE], [FORMAT_CHECK]),

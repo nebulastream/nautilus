@@ -67,7 +67,7 @@ inline NautilusScalar boolean(bool value) {
 
 /// The backends of this build that compile modules of the C API.
 inline std::vector<const char*> backends() {
-	static const auto names = nautilus::testing::availableBackends({"asmjit", "tbc", "cpp", "mlir"});
+	static const auto names = nautilus::testing::availableBackends({"asmjit", "wasm", "tbc", "cpp", "mlir"});
 	std::vector<const char*> result;
 	for (const auto& name : names) {
 		result.push_back(name.c_str());

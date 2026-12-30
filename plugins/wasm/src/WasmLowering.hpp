@@ -2,8 +2,36 @@
 
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/wasm/wasm.hpp"
+#include <functional>
 
 namespace nautilus::wasm::detail {
+
+/// What the lowering needs of the process if the binary runs in the process that makes it, which is a WebAssembly
+/// program itself (plugins/wasm/engine). An address is a constant of the code then, and not an import by name. The
+/// address of a function is its index in the function table of the process, and a function is imported from `MODULE`
+/// under that index as its name.
+struct HostProcess {
+	static constexpr const char* MODULE = "table";
+
+	/// The address of a `pointers` entry.
+	std::function<const void*(uint32_t)> pointer;
+	/// The address of a runtime binding.
+	std::function<const void*(uint32_t)> binding;
+	/// The native function that an intrinsic callee is.
+	std::function<const void*(uint32_t)> intrinsic;
+	/// The address that function `f` of the module will have.
+	std::function<const void*(uint32_t)> function;
+	/// The cell that holds the address of an imported callee, and a function that a call which may throw goes through:
+	/// it takes that address before the arguments. The function can be null.
+	struct ImportSlot {
+		const void* cell = nullptr;
+		const void* thunk = nullptr;
+	};
+	std::function<ImportSlot(uint32_t)> import;
+	/// `nautilus_rt_throw_arith` and `fmod`.
+	const void* throwArith = nullptr;
+	const void* fmod = nullptr;
+};
 
 /// The WebAssembly module of `module`, which must be a valid SSA-level module without extension types and operations
 /// (`passes::legalizeExtensions` removes them). Nothing of the process is read: a `pointers` entry is used by its
@@ -25,7 +53,11 @@ namespace nautilus::wasm::detail {
 ///    calls the import `nautilus_rt_throw_arith`, which throws.
 ///  - **Stack slots** (`alloca`) are in linear memory, below `__stack_pointer`, which grows down as in the C ABI of
 ///    WebAssembly. A function that moved it puts it back when it returns and when an exception leaves or enters it.
-Module lower(const nir::Module& module, const Options& options);
+///
+/// With `process`, the binary is one for that process: `options` must import the memory and have 64-bit addresses, the
+/// function table has 64-bit indices, the data objects are those in `module`, and every function is an export, under
+/// its index. `module` must outlive the instance.
+Module lower(const nir::Module& module, const Options& options, const HostProcess* process = nullptr);
 
 /// Runs the required passes of the plugins on `module`, removes its extension types and operations (each becomes its
 /// expansion, or a call of its fallback, which the binary imports as `name@version`) and lowers it.

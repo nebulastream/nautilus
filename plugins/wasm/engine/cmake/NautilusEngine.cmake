@@ -4,11 +4,14 @@ if (NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Nautilus needs 64-bit WebAssembly: use the preset `wasm`, or add -m64 to CMAKE_C_FLAGS and CMAKE_CXX_FLAGS")
 endif ()
 
-# A WebAssembly program cannot generate native code: of the backends, the interpreter of tbc remains. There are no
+# A WebAssembly program cannot generate native code: of the backends of the core, the interpreter of tbc remains. There are no
 # shared libraries to load either; the module nautilus-engine takes the place of libnautilus-c.
 foreach (option ENABLE_MLIR_BACKEND ENABLE_C_BACKEND ENABLE_ASMJIT_BACKEND ENABLE_TBC_JIT ENABLE_C_API_SHARED_LIBRARY)
     set(${option} OFF CACHE BOOL "Not available in WebAssembly" FORCE)
 endforeach ()
+
+# its lowering makes the code of the backend `wasm`
+set(ENABLE_WASM_PLUGIN ON CACHE BOOL "Needed in WebAssembly" FORCE)
 
 # all code of a program has to agree on how exceptions are implemented
 add_compile_options(-fwasm-exceptions)

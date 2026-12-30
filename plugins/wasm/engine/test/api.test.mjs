@@ -1,4 +1,5 @@
 // The JavaScript API: NAUTILUS_ENGINE_PACKAGE=<directory of the package> node --expose-gc --test api.test.mjs
+// NAUTILUS_BACKEND is the backend of the engine that most tests use.
 import assert from 'node:assert/strict';
 import {after, before, test} from 'node:test';
 import path from 'node:path';
@@ -8,7 +9,8 @@ const load = file => import(pathToFileURL(path.join(process.env.NAUTILUS_ENGINE_
 const {Engine, NautilusError, struct, types} = await load('index.mjs');
 
 let engine;
-before(async () => engine = await Engine.create());
+before(async () => engine = await Engine.create(process.env.NAUTILUS_BACKEND
+	? {'engine.backend': process.env.NAUTILUS_BACKEND} : {}));
 after(() => engine.dispose());
 
 const withCode = code => error => error instanceof NautilusError && error.code === code;
@@ -530,7 +532,8 @@ test('compiling again and again does not use up the memory', async () => {
 
 test('the raw module exports the C API and nothing else', async () => {
 	const {default: createNautilus} = await load('nautilus-engine.mjs');
-	const names = Object.keys(await createNautilus()).filter(name => name.startsWith('_'));
+	// (the stack pointer is there for the compiled functions)
+	const names = Object.keys(await createNautilus()).filter(name => /^_(?!__stack_pointer$)/.test(name));
 	assert.ok(names.includes('_nautilus_module_create'));
 	assert.deepEqual(names.filter(name => !/^_(nautilus_|malloc$|free$)/.test(name)), []);
 });

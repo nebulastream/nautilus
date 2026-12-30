@@ -16,7 +16,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 | `cache` | finds the code of a module again, in memory and on disk (`docs/cache-plugin.md`; `ENABLE_CACHE_PLUGIN`, off by default, on in the presets) |
 | `wasm` | WebAssembly modules from compiled modules (`docs/wasm.md`; `ENABLE_WASM_PLUGIN`, off by default, on in the presets) |
 | `lint` | clang-tidy checks of the C++ code of users, no runtime library (`plugins/lint/README.md`; `ENABLE_LINT_PLUGIN`, off by default, needs `libclang-<version>-dev`) |
-| `wasm` | the build for WebAssembly, with a JavaScript API on the C API (`docs/wasm-engine.md`; `ENABLE_WASM_PLUGIN`, on with Emscripten and only there) |
+| `wasm/engine` | the build of Nautilus itself for WebAssembly: the backend `wasm`, and a JavaScript API on the C API (`docs/wasm-engine.md`; with Emscripten only) |
 
 - Plugins register intrinsics and backend lowerings at static-initialization
   time (see `builtin/src/BuiltinPluginInit.cpp`). A lowering must behave
@@ -186,13 +186,14 @@ engine. `plugins/wasm/src/WasmLowering.hpp` describes the lowering, `WasmWriter.
 - Tests run each case on every backend that the library has (`tests/common/mod.rs`). A library with MLIR finds more:
   the lowerings of the plugins are used there only.
 
-## The WebAssembly plugin
+## The engine in WebAssembly
 
-It adds no operations; it makes the core run in WebAssembly, with the preset `wasm` and an activated Emscripten SDK.
+`plugins/wasm/engine` adds no operations; it makes the core run in WebAssembly, with the preset `wasm` and an activated Emscripten SDK.
 
 | Path | Content |
 |---|---|
 | `plugins/wasm/engine/cmake/NautilusEngine.cmake` | what has to be set before the libraries are defined: no native backends, WebAssembly exceptions, the replacement of dyncall |
+| `plugins/wasm/engine/src/WasmBackend.cpp` | the backend `wasm`: lowers with `WasmLowering.cpp` (`HostProcess`: addresses are constants), instantiates the binary on the memory and stack of the program, and puts its functions into the function table. Their indices are the function pointers; they are reserved before the lowering and given back with the executable |
 | `plugins/wasm/engine/src/Dyncall.cpp` | the functions of dyncall that Nautilus uses, through JavaScript. A new use of dyncall in `tbc` needs its function there |
 | `plugins/wasm/engine/js/` | the JavaScript API, by hand on the exported C API, and its types. Everything that is specific to the ABI is in the helpers at the top of `index.mjs` |
 | `plugins/wasm/engine/CMakeLists.txt` | the package `nautilus-engine`, and the options that every program with Nautilus links with |
@@ -204,8 +205,9 @@ It adds no operations; it makes the core run in WebAssembly, with the preset `wa
   hold the callback that built it; the test with `--expose-gc` notices.
 - `f.object()` is a proxy whose reads and calls wait for their type (`Reference`). A new operation that can change what
   JavaScript sees, or that may not run, has to call `settle()` first; the test "in the same order" compares with JavaScript.
-- No exception of JavaScript may unwind compiled code: `addCallback` catches it, and the call throws it again.
-- The tests of the C API and the `.nir` run programs of the core run there too: `ctest --preset wasm`.
+- No exception of JavaScript may unwind compiled code: `addCallback` catches it, and the call throws it again. C++ exceptions
+  pass through the code of `wasm` (`NativeUnwind`), and are captured by `tbc`.
+- The tests of the C API and the `.nir` run programs of the core run there too, on `wasm` and `tbc`: `ctest --preset wasm`.
 - What stays in the core are three places behind `__EMSCRIPTEN__`: the export macro (`nautilus/c/common.h`), the tags
   (`TagRecorder.cpp`), and tests that need threads or trace C++.
 - A function pointer must be called with the exact signature of its function: a cast that adds or drops parameters traps.

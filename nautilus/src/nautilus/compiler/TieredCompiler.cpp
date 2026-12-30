@@ -448,12 +448,14 @@ TieredJITCompiler::TieredJITCompiler(engine::Options options, common::ArenaPool&
 			config_.tier1.backend = "mlir";
 		}
 	}
-	// Tier-0 preference order: asmjit, tbc, interpreter. The interpreter tier is always available -- the module runs
-	// uncompiled until the background tier-1 promotion swaps in its executable.
+	// Tier-0 preference order: asmjit, wasm (in a WebAssembly program), tbc, interpreter. The interpreter tier is
+	// always available -- the module runs uncompiled until the background tier-1 promotion swaps in its executable.
 	config_.tier0.backend = tier0;
 	if (tier0.empty()) {
 		if (registry->hasBackend("asmjit")) {
 			config_.tier0.backend = "asmjit";
+		} else if (registry->hasBackend("wasm")) {
+			config_.tier0.backend = "wasm";
 		} else if (registry->hasBackend("tbc")) {
 			config_.tier0.backend = "tbc";
 		} else {

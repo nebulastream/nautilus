@@ -115,6 +115,14 @@ function(nautilus_nir_run_tests directory)
                 COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=ir.inline=true
                 --option=ir.enableLICM=true
                 ${NIR_RUN_VECTORIZE} --option=simd.isa=calls ${file})
+        if (EMSCRIPTEN)
+            # the backend of plugins/wasm/engine
+            add_test(NAME nir-run-wasm-${name}
+                    COMMAND nautilus-nir-run --backend=wasm ${file})
+            add_test(NAME nir-run-wasm-optional-${name}
+                    COMMAND nautilus-nir-run --backend=wasm --option=ir.inline=true --option=ir.enableLICM=true
+                    --option=ir.enableStrengthReduction=true ${NIR_RUN_VECTORIZE} ${file})
+        endif ()
         if (ENABLE_C_BACKEND AND TARGET dyncall_s)
             add_test(NAME nir-run-cpp-${name}
                     COMMAND nautilus-nir-run --backend=cpp ${file})

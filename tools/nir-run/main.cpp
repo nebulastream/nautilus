@@ -615,7 +615,15 @@ int main(int argc, char** argv) {
 					}
 				} else if (executable->hasInvocableFunctionPtr()) {
 					// a native executable: the machine code is called through its signature
-					if (executable->getExceptionPropagationMode(d.function) == ExceptionPropagationMode::NativeUnwind) {
+#ifdef __EMSCRIPTEN__
+					// WebAssembly checks the signature of a call, and lets an exception through the call of dyncall's
+					// replacement (plugins/wasm/engine)
+					constexpr bool throughPrototype = false;
+#else
+					const bool throughPrototype =
+					    executable->getExceptionPropagationMode(d.function) == ExceptionPropagationMode::NativeUnwind;
+#endif
+					if (throughPrototype) {
 						result = callNativeUnwinding(executable->getInvocableFunctionPtr(d.function), *module,
 						                             signature, args);
 					} else {

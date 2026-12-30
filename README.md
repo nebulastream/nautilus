@@ -144,7 +144,7 @@ Common build options (see `CMakeLists.txt` for the full list):
 | `ENABLE_RUST_PLUGIN` | OFF | Test the [Rust API](docs/rust-api.md) |
 | `ENABLE_GPU_PLUGIN` | OFF | Enable the GPU plugin (kernels on CUDA and Metal devices, and on the host for tests) |
 | `ENABLE_LINT_PLUGIN` | OFF | Enable the clang-tidy checks for code that is traced wrongly ([`plugins/lint`](plugins/lint/README.md)) |
-| `ENABLE_WASM_PLUGIN` | ON with Emscripten | Build for WebAssembly: the C API on the `tbc` interpreter ([docs](docs/wasm-engine.md)) |
+| `ENABLE_WASM_PLUGIN` | OFF, ON with Emscripten | Build the WebAssembly plugin: WebAssembly modules from compiled modules ([docs](docs/wasm.md)), which the [build for WebAssembly](docs/wasm-engine.md) needs |
 
 More runnable examples, including backend selection, runtime calls, and
 plugins, are available in [`example/`](example).

@@ -18,6 +18,11 @@ target_link_libraries(nautilus-wasm PUBLIC nautilus)
 
 add_library(${PROJECT_NAME}::nautilus-wasm ALIAS nautilus-wasm)
 
+if (EMSCRIPTEN)
+    # plugins/wasm/engine uses the lowering in the program itself; the tool, its tests and the example are for a machine
+    return()
+endif ()
+
 # nautilus-nir-wasm: NIR text or an image to a WebAssembly binary
 add_executable(nautilus-nir-wasm tools/nir-wasm.cpp)
 target_include_directories(nautilus-nir-wasm PRIVATE
