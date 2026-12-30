@@ -79,7 +79,8 @@ TEST_CASE("the engine keeps at most engine.arena.retainedBytes idle and trimMemo
 		REQUIRE(f(10) == manyOperationsNative(135));
 	}
 	auto stats = engine.arenaStatistics();
-	CHECK(stats.chunksAllocated > 0);
+	// (not `chunksAllocated`: an engine that this thread used before may have left it all the chunks it needs)
+	CHECK(stats.peakInUseBytes > 0);
 	// the per-thread caches and a racing budget check overshoot by a few chunks at most
 	CHECK(stats.retainedBytes <= static_cast<uint64_t>(budget) + 4 * 1024 * 1024);
 	engine.trimMemory();
