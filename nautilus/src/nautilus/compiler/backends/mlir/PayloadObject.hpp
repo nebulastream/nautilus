@@ -29,4 +29,7 @@ PayloadObjectInfo inspectPayloadObject(std::span<const uint8_t> object);
 /// fixed: a payload that refers to any other name is rejected.
 void* systemSymbolAddress(const std::string& name);
 
+/// Whether `name` is in that list, wherever its definition is: the question for an object that a linker places.
+bool isSystemSymbol(const std::string& name);
+
 } // namespace nautilus::compiler::mlir

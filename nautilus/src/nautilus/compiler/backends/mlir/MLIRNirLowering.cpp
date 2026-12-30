@@ -1377,7 +1377,7 @@ private:
 
 	/// Expands the call with the handler registered for the native function at `address`, if there is one.
 	bool tryHandler(uint32_t id, void* address, llvm::ArrayRef<M::Value> args, llvm::ArrayRef<M::Type> results) {
-		if (intrinsics_ == nullptr) {
+		if (intrinsics_ == nullptr || address == nullptr) {
 			return false;
 		}
 		const auto* handler = intrinsics_->getIntrinsic(address);
@@ -1394,6 +1394,17 @@ private:
 		return true;
 	}
 
+	/// The native function of a `pointers` entry, by whose address a handler is found. Null for a name that this
+	/// process does not know, if the code refers to it by a symbol: then no handler here is for it.
+	void* calleeAddress(uint32_t index) const {
+		const auto& pointer = m_.pointers.at(index);
+		if (symbols_ != nullptr && pointer.mode == static_cast<uint8_t>(nir::PointerMode::PortableByName) &&
+		    (!host_.resolveSymbol || host_.resolveSymbol(m_.name(pointer.nameId)) == nullptr)) {
+			return nullptr;
+		}
+		return nirbackend::resolvePointer(m_, index, host_);
+	}
+
 	void lowerCall(uint32_t id, const nir::Inst& inst) {
 		const auto& callee = m_.callees.at(inst.a);
 		const auto& sig = m_.signatures[callee.signature];
@@ -1408,7 +1419,7 @@ private:
 			symbol = functionSymbol(callee.target);
 			break;
 		case CalleeKind::External: {
-			void* address = nirbackend::resolvePointer(m_, callee.target, host_);
+			void* address = calleeAddress(callee.target);
 			// a handler registered by the address of a native function expands calls of it, whether or not the
 			// extension registry knows the function as an intrinsic
 			if (tryHandler(id, address, args, results)) {

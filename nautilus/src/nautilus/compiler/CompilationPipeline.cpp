@@ -1,6 +1,7 @@
 #include "nautilus/compiler/CompilationPipeline.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Executable.hpp"
+#include "nautilus/Symbols.hpp"
 #include "nautilus/common/Deterministic.hpp"
 #include "nautilus/compiler/CompilationUnit.hpp"
 #include "nautilus/compiler/DumpHandler.hpp"
@@ -655,6 +656,36 @@ nirbackend::PayloadResult CompilationPipeline::compilePayload(const std::shared_
 	                                      nirbackend::hostEnvironmentFor(nullptr, moduleOptions)});
 }
 
+nirbackend::LinkableResult CompilationPipeline::compileLinkable(const std::shared_ptr<const nir::Module>& module,
+                                                                const std::string& backendName,
+                                                                const nirbackend::LinkableRequest& request,
+                                                                const engine::ModuleOptions& moduleOptions) {
+	nirbackend::LinkableResult refused;
+	const auto* backend = nirbackend::NirBackendRegistry::instance().find(backendName);
+	if (backend == nullptr) {
+		refused.reason = "backend";
+		return refused;
+	}
+	auto unit = std::make_shared<CompilationUnit>();
+	unit->id = createCompilationUnitID();
+	unit->module = module;
+	const DumpHandler dumpHandler(moduleOptions, unit->id);
+	std::vector<std::shared_ptr<const void>> resources;
+	const auto lowered = runLoweringPasses(unit, backendName, moduleOptions, nullptr, dumpHandler, false, resources);
+	if (!resources.empty()) {
+		refused.reason = "resources";
+		return refused;
+	}
+	auto host = nirbackend::hostEnvironmentFor(nullptr, moduleOptions);
+	host.resolveSymbol = [known = std::move(host.resolveSymbol),
+	                      process = dlSymbolResolver()](std::string_view name) -> void* {
+		void* address = known ? known(name) : nullptr;
+		return address != nullptr ? address : process(name);
+	};
+	return backend->compileLinkable(lowered->module, request,
+	                                {dumpHandler, moduleOptions, nullptr, nullptr, std::move(host)});
+}
+
 nirbackend::LoadedPayload CompilationPipeline::loadPayload(const std::shared_ptr<const nir::Module>& module,
                                                            const nir::Artifact& artifact,
                                                            const std::string& backendName,
@@ -684,6 +715,14 @@ nirbackend::PayloadResult CompilationPipeline::compilePayload(const std::shared_
                                                               CompilationStatistics*,
                                                               const nirbackend::CancellationToken*) {
 	return {nullptr, "compiler"};
+}
+
+nirbackend::LinkableResult CompilationPipeline::compileLinkable(const std::shared_ptr<const nir::Module>&,
+                                                                const std::string&, const nirbackend::LinkableRequest&,
+                                                                const engine::ModuleOptions&) {
+	nirbackend::LinkableResult refused;
+	refused.reason = "backend";
+	return refused;
 }
 
 nirbackend::LoadedPayload CompilationPipeline::loadPayload(const std::shared_ptr<const nir::Module>&,

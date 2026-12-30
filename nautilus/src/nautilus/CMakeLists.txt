@@ -8,4 +8,5 @@ add_subdirectory(api)
 add_subdirectory(nir)
 add_subdirectory(link)
 add_subdirectory(persist)
+add_subdirectory(aot)
 

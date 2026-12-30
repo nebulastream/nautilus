@@ -82,6 +82,34 @@ struct LoadedPayload {
 	std::string reason;
 };
 
+/// How an object that a linker places is tied to the program around it (21-aot.md §4.3).
+struct LinkableRequest {
+	/// Exported function `f` of the module is the symbol `<prefix>f`.
+	std::string prefix;
+	/// A symbol that the object refers to, so that linking fails without the library that defines it.
+	std::string runtimeVersion;
+};
+
+/// An object for the linker of another program, or the reason why there is none: `backend`, `target`, `resources`,
+/// `inlining`, `embeddedAddress`, `intrinsics` or `exports`.
+struct LinkableResult {
+	struct Undefined {
+		std::string name;
+		/// `Pointer` for a name of the module, `RuntimeHelper` or `SystemSymbol`.
+		nir::ImportClass cls;
+	};
+	std::vector<uint8_t> object;
+	/// What the linker has to find, sorted by name.
+	std::vector<Undefined> undefined;
+	std::string triple;
+	std::string cpu;
+	std::string features;
+	std::string reason;
+	/// For `intrinsics`: those whose fallback the code would have to call, which has no link name. For `exports`: the
+	/// symbols of exported functions that are those of the C library or the runtime.
+	std::vector<std::string> names;
+};
+
 class NirBackend {
 public:
 	/// Compiles `module`, which must be a valid SSA-level module; the executable keeps the shared module alive. Returns
@@ -95,6 +123,12 @@ public:
 	/// allow one, and `cancelled` if the compile was cancelled; a compile error throws, as in `compile`.
 	[[nodiscard]] virtual PayloadResult compilePayload(const std::shared_ptr<const nir::Module>& module,
 	                                                   const CompileContext& context) const;
+
+	/// Compiles `module`, which has no imports, no runtime bindings and no raw address, into an object for the linker
+	/// of a program that has no engine. A name of a `pointers` entry is the symbol that the object refers to.
+	[[nodiscard]] virtual LinkableResult compileLinkable(const std::shared_ptr<const nir::Module>& module,
+	                                                     const LinkableRequest& request,
+	                                                     const CompileContext& context) const;
 
 	/// What a payload for `options` is compiled for, as text: LLVM version, triple, data layout, CPU and features.
 	/// Equal texts mean that one payload serves both. Empty if the backend makes no payloads here.

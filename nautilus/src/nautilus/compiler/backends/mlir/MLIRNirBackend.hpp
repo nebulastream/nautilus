@@ -24,6 +24,10 @@ public:
 	/// Native payloads (MLIRPayload.cpp): ELF x86-64 only.
 	[[nodiscard]] nirbackend::PayloadResult compilePayload(const std::shared_ptr<const nir::Module>& module,
 	                                                       const nirbackend::CompileContext& context) const override;
+	/// Objects for a linker (MLIRLinkable.cpp), on the same platforms.
+	[[nodiscard]] nirbackend::LinkableResult compileLinkable(const std::shared_ptr<const nir::Module>& module,
+	                                                         const nirbackend::LinkableRequest& request,
+	                                                         const nirbackend::CompileContext& context) const override;
 	[[nodiscard]] std::string payloadTarget(const engine::Options& options) const override;
 	[[nodiscard]] std::vector<std::string> payloadDependence(const std::vector<void*>& addresses,
 	                                                         const engine::Options& options) const override;

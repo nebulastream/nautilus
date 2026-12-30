@@ -33,6 +33,7 @@ VALUE = "nautilus-value-tests"
 COMMON = "nautilus-common-tests"
 NIR = "nautilus-nir-tests"
 RT = "nautilus-rt-tests"
+AOT = ["nautilus-aot-tests", "nautilus-aot-linked-tests"]
 EXTENSION = "nautilus-extension-tests"
 C_API = "nautilus-c-api-tests"
 API_COMPAT = "nautilus-api-compat-tests"
@@ -112,6 +113,8 @@ RULES = [
     (r"^nautilus/test/nir-tests/compat/", [EXECUTION], []),
     (r"^nautilus/test/nir-tests/(?!compat/)", [NIR], []),
     (r"^nautilus/test/rt-tests/", [RT], []),
+    (r"^nautilus/(include/nautilus|src/nautilus|test)/(aot|rt|aot-tests)/", AOT, []),
+    (r"^nautilus/src/nautilus/compiler/backends/mlir/", AOT, []),
     (r"^nautilus/src/nautilus/(persist/|compiler/ModuleCache|compiler/TieredCompiler)", ["nautilus-cache-tests"], []),
     (r"^nautilus/test/extension-tests/", [EXTENSION], []),
     (r"^nautilus/test/c-api-tests/", [C_API], []),
@@ -220,7 +223,8 @@ def self_test():
         (["nautilus/src/nautilus/compiler/TieredCompiler.cpp"], [EXECUTION, PROGRAM, "nautilus-cache-tests"], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/link/ModuleRegistry.cpp"], [EXECUTION, PROGRAM], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/common/Arena.cpp"], [COMMON, EXECUTION, PROGRAM], [FORMAT_CHECK]),
-        (["nautilus/src/nautilus/rt/Runtime.cpp"], [EXECUTION, PROGRAM, RT], [FORMAT_CHECK]),
+        (["nautilus/src/nautilus/rt/Runtime.cpp"], [*AOT, EXECUTION, PROGRAM, RT], [FORMAT_CHECK]),
+        (["nautilus/src/nautilus/aot/Emit.cpp"], [*AOT, EXECUTION, PROGRAM], [FORMAT_CHECK]),
         (["nautilus/test/rt-tests/RtTest.cpp"], [RT], [FORMAT_CHECK]),
         (["nautilus/include/nautilus/val.hpp"], ALL, [FORMAT_CHECK]),
         (["plugins/std/src/string.cpp"], ["nautilus-std-tests"], [FORMAT_CHECK]),

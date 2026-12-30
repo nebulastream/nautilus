@@ -84,6 +84,7 @@ val<int64_t> hashRow(val<int8_t*> row, val<int64_t> seed);   // calls nautilus::
 int main(int argc, char** argv) {
 	nautilus::engine::NautilusEngine engine;
 	engine.setSymbolNamer(nautilus::aot::linkSymbolNamer());   // callees by their link symbol (§4.2)
+	engine.setSymbolResolver(nautilus::dlSymbolResolver());    // for the engine's own compile of the module
 	auto module = engine.createModule("kernels");
 	module.registerFunction("sum", sum);
 	module.registerFunction("hash_row", hashRow);
@@ -395,7 +396,7 @@ Each is one PR against `nautilus-0.4` or its successor, in this order; A1 and A2
 |---|---|---|
 | A1 | **Runtime split.** `nautilus-rt` with the `nautilus_rt_*` helpers and the ABI symbol; `libnautilus` links it. Audit of the in-tree plugin fallbacks: which are free of the core. **Done**, §6.2 | every existing test passes; `nautilus-rt-tests` links the runtime without `nautilus`; the audit is a table in this document |
 | A2 | **Symbol policy in the MLIR payload lowering.** The lowering takes the names from a policy object; `loader` reproduces today's objects. **Done**, §6.3 | payload objects are byte-identical before and after |
-| A3 | **`aot::emit` for modules without bindings and intrinsics.** Eligibility and `NAUT-A` codes, policy `linker`, native personality, object profile `linkable`, header | a test links an emitted object into an executable *that does not link `nautilus`* and calls it; exceptions of a callee reach `catch` |
+| A3 | **`aot::emit` for modules without bindings and intrinsics.** Eligibility and `NAUT-A` codes, policy `linker`, native personality, object profile `linkable`, header. **Done**, §6.4 | a test links an emitted object into an executable *that does not link `nautilus`* and calls it; exceptions of a callee reach `catch` |
 | A4 | **Bindings.** The context pass, and the `symbols` mode | two instances of one object with different bindings run concurrently under TSan |
 | A5 | **Intrinsics and plugin runtimes.** `IntrinsicInfo::linkName`; runtime libraries of `std` and `builtin` as far as A1 allows | the program tests that use those plugins pass ahead of time (§6.1) |
 | A6 | **Build integration.** `nautilus_add_aot_library`, `nautilus-aot`, installed CMake package with `nautilus::rt`; `docs/aot.md` with a compiled example; C API entry points | a project outside the tree builds with the installed package; `nautilus-doc-examples` builds the guide |
@@ -486,6 +487,43 @@ the loader does not need are left to A3:
   definitions with these bytes.
 - **An intrinsic without an inline lowering** needs the link name of its fallback (A5); until then the policy has to be
   able to refuse an entry, with the `NAUT-A` code.
+
+### 6.4 A3 as built
+
+`aot::emit` is in `nautilus/src/nautilus/aot/` with the header `nautilus/aot/Emit.hpp`. `nautilus-aot-linked-tests` is a
+program with the kernels that a generator emits during the build; it links `nautilus-rt` and not `nautilus`, and
+`nautilus-aot-linked-symbols` checks with `nm` that neither the engine nor LLVM is in it. The stage `aot` runs every
+`PROGRAM_TEST` from an object that the system's linker made a shared library of.
+
+What differs from the plan above:
+
+- **The link names are given to the LLVM module after the optimizer** (`mlir/LinkNames.*`), not by a second
+  `SymbolPolicy` in the lowering. Until then the module is the one of a payload, with the names of the loader policy.
+  This settles the three points of §6.3 in one place. Several declarations of one function become one symbol there,
+  after each call has taken over what its declaration promised, so that nothing has to hold for all uses. Data objects
+  get their bytes before the optimizer. An intrinsic is refused only if a call of it is left at the end. The names also
+  cannot change what LLVM does: a function of the application with the name of a library function is not taken for it.
+- **`compilePayload` and `compileLinkable` share the steps** from NIR to the object (`mlir/ObjectCompiler.*`), so the two
+  cannot drift apart (§9). A module is legalized for an object but not for a payload, since an object does not refer to
+  the tables of an image.
+- **One object profile is enough.** `inspectPayloadObject` accepts what an object without debug sections has. The profile
+  `linkable` of §4.6 comes with debug information, which objects do not have yet: `debug`, `perf` and `perf.sample`
+  have no effect on them.
+- **`emit` goes by way of an image** also for a compiled module, so that a module gives the same bytes before and after
+  it was saved. A C++ module has its name in the engine and not in the image, so the default prefix is the exception.
+- **ELF on AArch64 is not excluded**, since the payloads support it; it runs the same tests.
+- **Thunks need no name.** They are for backends whose code cannot be unwound.
+- **The API has only the options that work**: `prefix` and `targetCpu`. `prefix` is an `optional`, since a named module may
+  want none. `RequiredSymbol` has a `provider` (application, runtime, system) in place of the internal `ImportClass`, and
+  C types for the signature. The other options come with their packages.
+- **An unnamed callee is usually `NAUT-A002`, not `NAUT-A001`.** An engine with a namer always looks for a build id, unlike
+  §4.2 says. Both codes have the same hint.
+- **A generator also installs a resolver** (§3): the engine compiles the module before `emit` sees it, and that code needs
+  the addresses of what was named.
+- **A module with runtime bindings** is a `NotImplementedException` until A4.
+
+Open: an intrinsic handler that emits a call by name (`memcmp`) relies on the list of system symbols
+(`PayloadObject.cpp`), which is written for glibc and libgcc.
 
 ## 7. Later: hybrid AOT and JIT
 

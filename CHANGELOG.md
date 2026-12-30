@@ -33,6 +33,8 @@
 
 ### Added
 
+- `aot::emit` (`nautilus/aot/Emit.hpp`) compiles a module ahead of time into an object and a C header. A program links them
+  with the small library `nautilus-rt`, without an engine or LLVM (Linux, `mlir` backend; no runtime bindings yet).
 - Array elements (`p[i]`, `*p`, a `val<T&>`) take every operator of the value: with a literal on the left, shifts, unary
   operators, `++` and `--`, `x &= p[i]`, and those of `bool` and pointer elements. Assignments return the reference.
 - Operators that C++ has and `val` did not: all of `static_val`, `!`, `&&`, `||` and conditions on numbers, the order of

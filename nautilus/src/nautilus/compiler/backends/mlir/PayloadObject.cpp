@@ -279,6 +279,10 @@ PayloadObjectInfo inspectPayloadObject(std::span<const uint8_t> object) {
 	return info;
 }
 
+bool isSystemSymbol(const std::string& name) {
+	return systemSymbols().contains(name);
+}
+
 void* systemSymbolAddress(const std::string& name) {
 	const auto& symbols = systemSymbols();
 	const auto it = symbols.find(name);

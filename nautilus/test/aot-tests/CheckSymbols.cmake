@@ -1,0 +1,11 @@
+# cmake -DNM=<nm> -DPROGRAM=<program> -P CheckSymbols.cmake: the program has the runtime, and neither the engine nor LLVM.
+execute_process(COMMAND ${NM} -C ${PROGRAM} OUTPUT_VARIABLE symbols RESULT_VARIABLE status)
+if (NOT status EQUAL 0)
+    message(FATAL_ERROR "${NM} ${PROGRAM} failed")
+endif ()
+if (NOT symbols MATCHES "nautilus_rt_abi_1" OR NOT symbols MATCHES "kernels_sum")
+    message(FATAL_ERROR "the kernels or the runtime are not in ${PROGRAM}")
+endif ()
+if (symbols MATCHES "[^\n]*(nautilus::(engine|tracing|nir|compiler)::|llvm::|mlir::)[^\n]*")
+    message(FATAL_ERROR "${PROGRAM} has more than the runtime: ${CMAKE_MATCH_0}")
+endif ()

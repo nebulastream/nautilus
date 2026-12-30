@@ -47,12 +47,13 @@ Test binaries (Catch2) under `build/<preset>/`:
 
 | Binary | Covers |
 |---|---|
-| `nautilus/test/program-tests/nautilus-program-tests` | what traced functions compute, each on every stage: interpreter, reference trace (**Clang only**), evaluator, every backend, a saved image and artifact, LLVM IR |
+| `nautilus/test/program-tests/nautilus-program-tests` | what traced functions compute, each on every stage: interpreter, reference trace (**Clang only**), evaluator, every backend, a saved image and artifact, a linked object, LLVM IR |
 | `nautilus/test/execution-tests/nautilus-execution-tests` | the engine end to end: modules, tiers, options, threads, statistics, what single backends do |
 | `nautilus/test/tracing-tests/nautilus-tracing-unit-tests` | tracer internals |
 | `nautilus/test/val-tests/nautilus-value-tests` | `val<T>` semantics |
 | `nautilus/test/common/nautilus-common-tests` | exception transport (arenas and the chunk pool are in the tracing tests) |
 | `nautilus/test/rt-tests/nautilus-rt-tests` | `nautilus-rt` linked without `nautilus`: the helpers compiled code calls by name, the exception types |
+| `nautilus/test/aot-tests/nautilus-aot-tests`, `nautilus-aot-linked-tests` | compiling ahead of time: what `aot::emit` refuses and writes; a program that links emitted kernels and `nautilus-rt`, not `nautilus` |
 | `nautilus/test/nir-tests/nautilus-nir-tests` | NIR (0.4): data structures, verifier, text form, canonical form and hash, images, option registry, conformance corpus |
 | `nautilus/test/extension-tests/nautilus-extension-tests` | extensions in NIR: registry, verifier, text form, conversion |
 | `nautilus/test/pass-tests/nautilus-pass-tests` | passes that a plugin adds to the pipeline |
@@ -120,6 +121,7 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 | `nautilus/src/nautilus/compiler/backends/` | `asmjit` (x86-64, AArch64), `tbc` (threaded bytecode, optional copy-and-patch JIT), `mlir` (MLIR → LLVM), `cpp` (C++ source + system compiler) |
 | `nautilus/src/nautilus/link/` | named modules, linking by signature and guarantees, import slots, the lifecycle (13 §4.4; see `compiler/AGENTS.md`) |
 | `nautilus/src/nautilus/rt/`, `nautilus/include/nautilus/rt/` | `nautilus-rt`: the `nautilus_rt_*` helpers and the exception types, a library that must link without the rest (`docs/plans/nautilus-0.4/21-aot.md` §4.5) |
+| `nautilus/include/nautilus/aot/`, `nautilus/src/nautilus/aot/` | `aot::emit`: a module as an object and a C header for a program without an engine (`docs/plans/nautilus-0.4/21-aot.md`); the object comes from `nautilus/src/nautilus/compiler/backends/mlir/MLIRLinkable.cpp` |
 | `nautilus/src/nautilus/nir/` | NIR, the IR: data structures, verifier, text form, images (see its `AGENTS.md`) |
 | `nautilus/include/nautilus/c/`, `nautilus/src/nautilus/api/c/` | the C API on `tracing/nir/ModuleRecorder`; `-DENABLE_C_API_SHARED_LIBRARY=ON` builds `libnautilus-c`, `-DENABLE_C_API_RUST_TEST=ON` tests it from Rust |
 | `plugins/rust/` | the Rust API on the C API (`docs/rust-api.md`); `-DENABLE_RUST_PLUGIN=ON` with `-DENABLE_C_API_SHARED_LIBRARY=ON` tests it |

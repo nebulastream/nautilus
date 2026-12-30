@@ -52,6 +52,8 @@ if (ENABLE_MLIR_BACKEND)
             MLIRNirBackend.cpp
             MLIRNirLowering.cpp
             MLIRPayload.cpp
+            LinkNames.cpp
+            MLIRLinkable.cpp
             ObjectCompiler.cpp
             PayloadObject.cpp
             SymbolPolicy.cpp
