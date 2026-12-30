@@ -216,12 +216,38 @@ functions.even(10); // true
 - An engine owns the functions and buffers it made. `engine.dispose()` frees all of them, `dispose()` on one of them only
   this one, and `using` does it at the end of a block. Nothing is freed by the garbage collector.
 - `Engine.create({'dump.all': true})` takes the [options](options.md). `compiled.ir` is the recorded function as text.
+- Loops over the rows of buffers are [vectorized](vectorization.md): unlike elsewhere, `simd.vectorize` is on.
+  `Engine.create({'simd.vectorize': false})` turns it off, which makes compiling a function with a loop faster.
 
 ## From C and C++
 
 A program that Emscripten compiles links the library `nautilus::nautilus`, as it does elsewhere, and is compiled with
 `-m64`. It also links the target `nautilus-wasm-backend` of this repository, which registers the backend, and uses the C
-API as on other platforms.
+API as on other platforms. The option `simd.vectorize` is off there, as in every C and C++ program. With
+`ENABLE_SIMD_PLUGIN=OFF` the library has neither the vectorizer nor vector types, and is about 200 KB smaller.
+
+## Performance
+
+An engine starts a WebAssembly function with a quick compiler, and replaces it with optimized code once it has run for a
+while. A call that is running keeps the code it started with, so the backend shapes the code for this:
+
+- A **long loop** becomes a function of its own, which the rest calls again and again, each time for up to twice as many
+  iterations, starting with 1,024. So the optimized code takes over during the first call of a function, instead of never.
+- A **small `if`** without side effects becomes `select`, which the CPU does not have to predict. With conditions that are
+  nearly always true, or nearly always false, a branch would be slightly faster.
+- A **loop over rows** computes several rows at once with 128-bit vectors.
+
+Nanoseconds per row for a million rows, by the rows that a filter keeps, in Node.js 24 on an Intel Xeon with 2.8 GHz:
+
+| | scalar, 1 % / 50 % / 99 % | vectorized, 1 % / 50 % / 99 % |
+|---|---|---|
+| count of the kept rows | 0.9 / 0.9 / 0.9 | 0.2 / 0.2 / 0.2 |
+| append the kept rows | 1.5 / 1.5 / 1.5 | 0.3 / 0.7 / 0.7 |
+| smallest value | 0.7 / 0.7 / 0.7 | 0.2 / 0.2 / 0.2 |
+| sum and count of integers | 2.0 / 1.7 / 1.7 | 0.8 / 0.8 / 0.8 |
+| sum of doubles | 1.8 / 1.7 / 1.6 | 0.5 / 1.7 / 1.6 |
+
+With columns that do not fit into the cache of the CPU, the memory limits the gain.
 
 ## What is different from other platforms
 

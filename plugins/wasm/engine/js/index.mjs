@@ -1121,6 +1121,9 @@ function onlyFunction(module) {
 	return disposable(compiled, module.dispose);
 }
 
+/** Every engine that runs the package has vector instructions, and loops over buffers are what it is for. */
+const DEFAULT_OPTIONS = {'simd.vectorize': true};
+
 /** Compiles functions, and owns them and its buffers. */
 export class Engine {
 	#handle;
@@ -1146,7 +1149,7 @@ export class Engine {
 		}
 		const nativeOptions = checkHandle(native._nautilus_options_create());
 		try {
-			for (const [name, value] of Object.entries(options)) {
+			for (const [name, value] of Object.entries({...DEFAULT_OPTIONS, ...options})) {
 				frame(() => {
 					const key = pushString(name);
 					switch (typeof value) {

@@ -244,7 +244,10 @@ export class RecordBuffer<F extends Fields = Fields> extends Buffer implements I
 /** Compiles functions, and owns them and its buffers. */
 export class Engine implements Owned {
 	private constructor();
-	/** Loads the WebAssembly module, once per program. The options are those of docs/options.md. */
+	/**
+	 * Loads the WebAssembly module, once per program. The options are those of docs/options.md, but `simd.vectorize` is
+	 * on unless you turn it off.
+	 */
 	static create(options?: Record<string, boolean | number | string>): Promise<Engine>;
 
 	/** `build` runs once, now, and records the function. */

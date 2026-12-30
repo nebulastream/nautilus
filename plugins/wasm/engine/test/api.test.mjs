@@ -502,6 +502,45 @@ test('options', async () => {
 	assert.equal(other.compile([], 'i32', () => 1)(), 1);
 });
 
+test('loops are vectorized unless the option is off, with the same results', async () => {
+	const {Module} = WebAssembly, sizes = [];
+	WebAssembly.Module = class extends Module {
+		constructor(bytes) {
+			super(bytes);
+			sizes.push(bytes.byteLength);
+		}
+	};
+	try {
+		using scalar = await Engine.create({'simd.vectorize': false});
+		const [vector, plain] = [engine, scalar].map(e => {
+			const values = e.buffer(Int32Array.from({length: 200}, (_, i) => i * 7919 % 100 - 20)), kept = e.buffer(Int32Array, 200);
+			const f = e.compile(['ptr', 'ptr', 'i32', 'i32'], 'i32', (f, values, kept, rows, least) => {
+				const count = f.variable('i32', 0);
+				f.for(0, rows, i => {
+					const value = values.load('i32', i);
+					f.if(value.ge(least), () => {
+						kept.store('i32', value, count);
+						count.set(count.add(1));
+					});
+				});
+				return count;
+			});
+			return (rows, least) => {
+				kept.array.fill(-1);
+				return [f(values, kept, rows, least), ...kept.array];
+			};
+		});
+		assert.ok(sizes[0] > sizes[1], `${sizes}`);
+		for (let rows = 0; rows <= 200; rows += rows < 40 ? 1 : 23) {
+			for (const least of [-100, 0, 30, 79, 100]) {
+				assert.deepEqual(vector(rows, least), plain(rows, least));
+			}
+		}
+	} finally {
+		WebAssembly.Module = Module;
+	}
+});
+
 test('what an engine owns is gone with it', async () => {
 	const other = await Engine.create();
 	const one = other.compile([], 'i32', f => f.invoke(() => 1, [], 'i32'));
