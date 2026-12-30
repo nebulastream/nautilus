@@ -483,6 +483,16 @@ TEST_CASE("Diagnostics: NAUT-T006 operands that differ per path", "[diagnostics]
 			return z;
 		});
 	}
+	// the value is the condition of an explicit construct
+	{
+		checkRejectedOrRight([](auto c, auto x, auto y) {
+			const auto a = x > 15;
+			const auto b = y > 15;
+			decltype(x) z = 2;
+			If(c ? a : b, [&] { z = 1; });
+			return z;
+		});
+	}
 	// another operation is in between
 	{
 		checkRejectedOrRight([](auto c, auto x, auto y) { return (c ? x : y) * (x + 1); });
