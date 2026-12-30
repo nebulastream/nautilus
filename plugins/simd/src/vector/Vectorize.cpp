@@ -7,6 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -635,6 +636,7 @@ private:
 		loads_.clear();
 		stores_.clear();
 		appendMask_.clear();
+		narrowCursors_.clear();
 		window_.clear();
 		updated_.clear();
 		lateLoads_.clear();
@@ -1348,6 +1350,19 @@ private:
 			if (op == Op::Cast && nir::castKind(mi.inst.flags) >= nir::CastKind::PtrToInt) {
 				return linear(ops[0]);
 			}
+			if (op == Op::Cast && nir::isIntegerExtension(nir::castKind(mi.inst.flags)) && type == TypeId::I64 &&
+			    ops[0].type == TypeId::I32) {
+				const auto kind = static_cast<uint8_t>(nir::castKind(mi.inst.flags));
+				if (narrowCursors_.emplace(ops[0].state, kind).first->second != kind) {
+					return bad("a cursor that is signed and unsigned");
+				}
+				Val r;
+				r.kind = Val::Linear;
+				r.type = type;
+				r.perState = 1;
+				r.state = ops[0].state;
+				return r;
+			}
 		}
 		if (op == Op::Add || op == Op::Sub) {
 			const bool first = ops[0].kind == Val::State;
@@ -1592,7 +1607,7 @@ private:
 			found_.append = found_.laneByLane = true;
 			appendMask_.emplace_back(stores_.size(), mask);
 			stores_.push_back({address.base, 0, size, address.perState, address.state});
-			const Ref p = appendAddress(address.base, address.perState, state_[address.state], body_);
+			const Ref p = appendAddress(address.base, address.perState, address.state, body_);
 			write(VOp::StorePacked, p, v, mask == NONE ? everyRow() : mask);
 			lastAppend_[stores_.size() - 1] = v;
 			return;
@@ -1647,9 +1662,20 @@ private:
 		e_.at = before;
 	}
 	std::map<size_t, Ref> lastAppend_; ///< per append: the vector it writes
+	/// The cursors of 32 bits, by their state, and how they are extended for an address. `decide` makes sure that they
+	/// do not overflow in the vector loop.
+	std::map<uint32_t, uint8_t> narrowCursors_;
 
-	/// base + cursor * perState, where the cursor may be a pointer itself.
-	Ref appendAddress(Ref base, int64_t perState, Ref cursor, std::vector<MInst>& where) {
+	/// The value of a cursor as an address has it.
+	Ref wideCursor(Ref cursor, uint32_t state, std::vector<MInst>& where) {
+		const auto narrow = narrowCursors_.find(state);
+		return narrow == narrowCursors_.end() ? cursor
+		                                      : in(where, [&] { return e_.cast(cursor, TypeId::I64, narrow->second); });
+	}
+
+	/// base + cursor * perState in a step, where the cursor may be a pointer itself.
+	Ref appendAddress(Ref base, int64_t perState, uint32_t state, std::vector<MInst>& where) {
+		Ref cursor = wideCursor(state_[state], state, where);
 		if (e_.typeOf(cursor) == TypeId::Ptr && perState == 1) {
 			return base == NONE ? cursor : in(where, [&] { return e_.add(cursor, asInt(base)); });
 		}
@@ -1760,7 +1786,7 @@ private:
 			e_.at = &windowCode_;
 			Ref p = NONE;
 			if (s.perState != 0) {
-				p = appendAddress(s.base, s.perState, state_[s.state], windowCode_);
+				p = appendAddress(s.base, s.perState, s.state, windowCode_);
 			} else {
 				p = in(windowCode_, [&] { return e_.add(asPtr(s.base), e_.mul(row_, e_.i64(s.perRow))); });
 			}
@@ -1789,6 +1815,10 @@ private:
 				bad("a cursor that does not advance by one element");
 				return;
 			}
+			if (*step != 1 && narrowCursors_.contains(range.state)) {
+				bad("a cursor of 32 bits that does not advance by one");
+				return;
+			}
 			const Ref kept = next.updates[0].mask;
 			if (mask == kept) {
 				continue;
@@ -1810,7 +1840,7 @@ private:
 			const Ref skipped = body([&] { return e_.cast(on, TypeId::I64, 1); });
 			const Ref at = body([&] { return e_.op(Op::Sub, TypeId::I64, count, skipped); });
 			const Ref offset = body([&] { return e_.mul(at, e_.i64(range.size)); });
-			const Ref first = appendAddress(range.base, range.perState, state_[range.state], body_);
+			const Ref first = appendAddress(range.base, range.perState, range.state, body_);
 			const Ref p = body([&] { return e_.add(first, offset); });
 			e_.at = &writes_;
 			e_.store(p, value);
@@ -2394,7 +2424,7 @@ private:
 			return std::make_move_iterator(once_.begin() + static_cast<std::ptrdiff_t>(i));
 		};
 		const size_t checkCode = once_.size();
-		const Ref disjoint = config_.noOverlap ? NONE : emitChecks(end);
+		const Ref disjoint = cursorsFit(config_.noOverlap ? NONE : emitChecks(end), end);
 		const bool more = headerOnce_ != countCode || once_.size() != checkCode;
 		pre.pop_back();
 		pre.insert(pre.end(), at(0), at(headerOnce_));
@@ -2412,6 +2442,20 @@ private:
 			}
 		}
 		return more;
+	}
+
+	/// `ok`, and that no cursor of 32 bits overflows if it advances for each of the rows.
+	Ref cursorsFit(Ref ok, Ref rows) {
+		for (const auto& [state, kind] : narrowCursors_) {
+			const int64_t largest = kind == static_cast<uint8_t>(nir::CastKind::Zext)
+			                            ? int64_t(std::numeric_limits<uint32_t>::max())
+			                            : int64_t(std::numeric_limits<int32_t>::max());
+			const Ref first = wideCursor(initial(state), state, once_);
+			const Ref last = minus(e_.i64(largest), rows);
+			const Ref fits = once([&] { return e_.cmp(3, first, last); });
+			ok = ok == NONE ? fits : once([&] { return e_.both(ok, fits); });
+		}
+		return ok;
 	}
 
 	Ref minus(Ref x, Ref y) {
@@ -2454,7 +2498,7 @@ private:
 	std::pair<Ref, Ref> pieceOf(const Range& r, Ref rows) {
 		const Ref from = r.base == NONE ? e_.i64(0) : asInt(r.base);
 		if (r.perState != 0) {
-			const Ref cursor = asInt(initial(r.state));
+			const Ref cursor = asInt(wideCursor(initial(r.state), r.state, once_));
 			const Ref offset = once([&] { return e_.mul(cursor, e_.i64(r.perState)); });
 			return {once([&] { return e_.add(from, offset); }), once([&] { return e_.mul(rows, e_.i64(r.size)); })};
 		}
