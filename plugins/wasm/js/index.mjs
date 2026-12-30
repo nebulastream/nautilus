@@ -20,6 +20,8 @@ const TYPES = {
 	f32: {id: 10, size: 4, letter: 'f'},
 	f64: {id: 11, size: 8, letter: 'd'},
 	ptr: {id: 12, size: 8, letter: 'j'},
+	// a value of JavaScript: compiled code has its handle, as a pointer, which can be compared and passed on only
+	any: {id: 12, letter: 'j'},
 };
 const TYPE_NAMES = Object.keys(TYPES);
 
@@ -112,11 +114,90 @@ function checkHandle(handle) {
 	return handle;
 }
 
+// -- Values of JavaScript in compiled code ---------------------------------------------------------------------------
+
+/**
+ * The values that compiled code has handles of. A value has one handle at a time, so that equal handles are the same
+ * value. The handles that a call makes are valid until the outermost call of compiled code returns, those of constants
+ * until their module is disposed of.
+ */
+const FREE = Symbol('free');
+const handles = {
+	values: [undefined], // by handle; 0 is undefined
+	byValue: new Map([[undefined, 0]]),
+	free: [],
+	pins: new Map(), // how many constants use a handle
+	locals: [],
+	depth: 0, // of calls of compiled code
+
+	of(value) {
+		// a Map takes -0 for 0, which are not the same value
+		const known = Object.is(value, -0) ? undefined : this.byValue.get(value);
+		if (known !== undefined) {
+			return known;
+		}
+		const handle = this.free.pop() ?? this.values.length;
+		this.values[handle] = value;
+		if (!Object.is(value, -0)) {
+			this.byValue.set(value, handle);
+		}
+		if (this.depth > 0) {
+			this.locals.push(handle);
+		}
+		return handle;
+	},
+	release(handle) {
+		const value = this.values[handle];
+		if (handle !== 0 && value !== FREE && !this.pins.has(handle)) {
+			if (!Object.is(value, -0)) {
+				this.byValue.delete(value);
+			}
+			this.values[handle] = FREE;
+			this.free.push(handle);
+		}
+	},
+	pin(value) {
+		const handle = this.of(value);
+		this.pins.set(handle, (this.pins.get(handle) ?? 0) + 1);
+		return handle;
+	},
+	unpin(handle) {
+		const count = this.pins.get(handle) - 1;
+		if (count > 0) {
+			this.pins.set(handle, count);
+			return;
+		}
+		this.pins.delete(handle);
+		if (this.depth > 0) {
+			this.locals.push(handle);
+		} else {
+			this.release(handle);
+		}
+	},
+	enter() {
+		++this.depth;
+	},
+	leave() {
+		if (--this.depth === 0 && this.locals.length > 0) {
+			this.locals.forEach(handle => this.release(handle));
+			this.locals.length = 0;
+		}
+	},
+};
+
 // -- Types and constants --------------------------------------------------------------------------------------------
 
 function checkType(type, allowVoid = false) {
 	if (!Object.hasOwn(TYPES, type) || (type === 'void' && !allowVoid)) {
 		throw new TypeError(`'${String(type)}' is not a type${allowVoid ? '' : ' of a value'}`);
+	}
+	return type;
+}
+
+/** A type that a value in memory can have. */
+function checkMemoryType(type) {
+	if (checkType(type) === 'any') {
+		throw new TypeError("a value of type 'any' cannot be in memory");
 	}
 	return type;
 }
@@ -127,6 +208,12 @@ function toNative(type, value) {
 	const fail = expected => {
 		throw new TypeError(`${type} needs ${expected}, not ${typeof value === 'object' ? 'an object' : String(value)}`);
 	};
+	if (bits < 64 && Number.isInteger(value)) {
+		if (value < (signed ? -(2 ** (bits - 1)) : 0) || value >= 2 ** (signed ? bits - 1 : bits)) {
+			throw new RangeError(`${value} is out of range for ${type}`);
+		}
+		return value;
+	}
 	if (bits !== undefined) {
 		if (typeof value !== 'bigint' && !Number.isSafeInteger(value)) {
 			fail(bits === 64 ? 'a bigint or a safe integer' : 'an integer');
@@ -142,8 +229,10 @@ function toNative(type, value) {
 		return typeof value === 'boolean' ? value : fail('a boolean');
 	case 'ptr': {
 		const address = value === null ? 0 : value instanceof Buffer ? value.pointer : value;
-		return Number.isSafeInteger(address) && address >= 0 ? BigInt(address) : fail('a buffer, an address or null');
+		return Number.isSafeInteger(address) && address >= 0 ? BigInt(address) : fail('a buffer, an address or null; the argument of a compiled function can be a typed array');
 	}
+	case 'any':
+		return BigInt(handles.of(value));
 	case 'void':
 		return undefined;
 	default:
@@ -160,7 +249,12 @@ function fromNative(type, value) {
 	if (bits !== undefined) {
 		return signed ? value << (32 - bits) >> (32 - bits) : value << (32 - bits) >>> (32 - bits);
 	}
-	return type === 'bool' ? (value & 0xff) !== 0 : type === 'ptr' ? Number(value) : value;
+	switch (type) {
+	case 'bool': return (value & 0xff) !== 0;
+	case 'ptr': return Number(value);
+	case 'any': return handles.values[Number(value)];
+	default: return value;
+	}
 }
 
 function writeScalar(address, type, value) {
@@ -186,6 +280,88 @@ function readScalar(address, type) {
 	}
 }
 
+// -- Records in memory ----------------------------------------------------------------------------------------------
+
+/** One field of a struct, for load() and store(). */
+class Field {
+	constructor(name, type, offset) {
+		Object.assign(this, {name, type, offset});
+	}
+}
+
+const layouts = new WeakMap(); // the fields of each struct, in order
+const fieldsOf = layout => layouts.get(layout);
+
+/** The layout of a record, which is that of a struct in C. */
+class Struct {
+	size = 0;
+	fields = Object.create(null);
+
+	constructor(fields) {
+		let alignment = 1;
+		const align = (offset, to) => Math.ceil(offset / to) * to;
+		for (const [name, type] of Object.entries(fields)) {
+			const {size} = TYPES[checkMemoryType(type)];
+			const field = new Field(name, type, align(this.size, size));
+			this.fields[name] = field;
+			this.size = field.offset + size;
+			alignment = Math.max(alignment, size);
+		}
+		if (this.size === 0) {
+			throw new TypeError('a struct needs a field');
+		}
+		this.size = align(this.size, alignment);
+		layouts.set(this, Object.values(this.fields));
+		fieldsOf(this).forEach(field => {
+			field.stride = this.size;
+			Object.freeze(field);
+		});
+		Object.freeze(this.fields);
+		Object.freeze(this);
+	}
+}
+
+/** Describes records in memory: struct({key: 'i32', price: 'f64'}). */
+export function struct(fields) {
+	return new Struct(fields);
+}
+
+const isRecord = value => value !== null && typeof value === 'object' && !(value instanceof Value);
+
+/** The value of every field, by a function that gets the field and the value that `record` has for it. */
+function eachField(layout, record, visit) {
+	if (!isRecord(record)) {
+		throw new TypeError('a struct is written from an object with its fields');
+	}
+	const fields = fieldsOf(layout);
+	for (const {name} of fields) {
+		if (record[name] === undefined) {
+			throw new TypeError(`the field '${name}' is missing`);
+		}
+	}
+	for (const name in record) {
+		if (layout.fields[name] === undefined) {
+			throw new TypeError(`the struct has no field '${name}'`);
+		}
+	}
+	for (const field of fields) {
+		visit(field, record[field.name]);
+	}
+}
+
+// how a DataView calls the types
+const VIEW_NAMES = {bool: 'Uint8', i8: 'Int8', i16: 'Int16', i32: 'Int32', i64: 'BigInt64', u8: 'Uint8', u16: 'Uint16',
+	u32: 'Uint32', u64: 'BigUint64', f32: 'Float32', f64: 'Float64', ptr: 'BigUint64'};
+
+const ACCESS = Object.fromEntries(Object.entries(VIEW_NAMES).map(([type, name]) =>
+	[type, {get: DataView.prototype[`get${name}`], set: DataView.prototype[`set${name}`]}]));
+
+const readMemory = (view, address, type) => fromNative(type, ACCESS[type].get.call(view, address, true));
+const writeMemory = (view, address, type, value) => {
+	const raw = toNative(type, value);
+	ACCESS[type].set.call(view, address, typeof raw === 'boolean' ? Number(raw) : raw, true);
+};
+
 // -- Values of a function that is being built -----------------------------------------------------------------------
 
 /** A value of the function that is being built. Its methods add operations to the function and compute nothing. */
@@ -205,6 +381,9 @@ export class Value {
 		return this.#builder.build(this.type, (out, f) => native._nautilus_build_not(out, f, pushValue(this)));
 	}
 	cast(type) {
+		if (this.type === 'any' || type === 'any') {
+			throw new TypeError("a value of type 'any' cannot be converted: f.invoke() can do it in JavaScript");
+		}
 		return this.#builder.build(checkType(type),
 			(out, f) => native._nautilus_build_cast(out, f, pushValue(this), TYPES[type].id));
 	}
@@ -215,26 +394,63 @@ export class Value {
 	}
 
 	offset(bytes) {
+		this.#require('ptr');
 		const distance = this.#builder.operand('i64', bytes instanceof Value && bytes.type !== 'i64' ? bytes.cast('i64') : bytes);
 		return this.#builder.build('ptr',
 			(out, f) => native._nautilus_build_offset(out, f, pushValue(this), pushValue(distance)));
 	}
 	load(type, index = 0) {
-		const address = this.#element(checkType(type), index);
-		return this.#builder.build(type,
-			(out, f) => native._nautilus_build_load(out, f, TYPES[type].id, pushValue(address)));
+		if (type instanceof Struct) {
+			return Object.fromEntries(fieldsOf(type).map(field => [field.name, this.load(field, index)]));
+		}
+		const {address, element} = this.#element(type, index);
+		return this.#builder.build(element,
+			(out, f) => native._nautilus_build_load(out, f, TYPES[element].id, pushValue(address)));
 	}
 	store(type, value, index = 0) {
-		const address = this.#element(checkType(type), index);
-		const stored = this.#builder.operand(type, value);
+		if (type instanceof Struct) {
+			this.#require('ptr');
+			eachField(type, value, (field, part) => this.store(field, part, index));
+			return;
+		}
+		const {address, element} = this.#element(type, index);
+		const stored = this.#builder.operand(element, value);
 		this.#builder.step(f => native._nautilus_build_store(f, pushValue(address), pushValue(stored)));
 	}
+	/** The type and the address of what `type`, a type or a field, means at `index`. */
 	#element(type, index) {
-		if (index === 0) {
-			return this;
+		this.#require('ptr');
+		const [element, stride, start] = type instanceof Field ? [type.type, type.stride, type.offset]
+			: [checkMemoryType(type), TYPES[type].size, 0];
+		const distance = index instanceof Value ? index.cast('i64').mul(stride) : BigInt(index) * BigInt(stride);
+		const row = distance === 0n ? this : this.offset(distance);
+		return {element, address: start === 0 ? row : row.offset(start)};
+	}
+	#require(type) {
+		if (this.type !== type) {
+			throw new TypeError(`this needs a value of type ${type}, not ${this.type}`);
 		}
-		const {size} = TYPES[type];
-		return this.offset(index instanceof Value ? index.cast('i64').mul(size) : BigInt(index) * BigInt(size));
+	}
+
+	getProperty(key, type) {
+		this.#require('any');
+		return key instanceof Value
+			? this.#builder.invoke((object, name) => object[name], ['any', key.type], type, [this, key])
+			: this.#builder.invoke(object => object[key], ['any'], type, [this]);
+	}
+	setProperty(key, type, value) {
+		this.#require('any');
+		if (key instanceof Value) {
+			this.#builder.invoke((object, name, part) => void (object[name] = part), ['any', key.type, type], 'void',
+				[this, key, value]);
+		} else {
+			this.#builder.invoke((object, part) => void (object[key] = part), ['any', type], 'void', [this, value]);
+		}
+	}
+	callMethod(name, params, result, ...args) {
+		this.#require('any');
+		return this.#builder.invoke((object, ...values) => object[name](...values), ['any', ...params], result,
+			[this, ...args]);
 	}
 
 	/** @internal */
@@ -256,6 +472,9 @@ for (const [name, op] of Object.entries(BINARY)) {
 }
 for (const [name, op] of Object.entries(COMPARE)) {
 	Value.prototype[name] = function (right) {
+		if (this.type === 'any' && name !== 'eq' && name !== 'ne') {
+			throw new TypeError("values of type 'any' have no order: compare them with eq() and ne()");
+		}
 		return this.binary(native._nautilus_build_compare, op, right, 'bool');
 	};
 }
@@ -319,7 +538,7 @@ class Builder {
 			}
 			return value;
 		}
-		const constant = toNative(type, value);
+		const constant = type === 'any' ? this.module.pin(value) : toNative(type, value);
 		switch (type) {
 		case 'bool':
 			return this.build(type, (out, f) => native._nautilus_build_bool(out, f, constant));
@@ -327,6 +546,7 @@ class Builder {
 		case 'f64':
 			return this.build(type, (out, f) => native._nautilus_build_float(out, f, TYPES[type].id, constant));
 		case 'ptr':
+		case 'any':
 			return this.build(type, (out, f) => native._nautilus_build_pointer(out, f, constant));
 		default:
 			return this.build(type, (out, f) => native._nautilus_build_int(out, f, TYPES[type].id, BigInt(constant)));
@@ -343,6 +563,20 @@ class Builder {
 	variable(type, initial) {
 		const value = this.operand(checkType(type), initial);
 		return this.build(type, (out, f) => native._nautilus_build_variable(out, f, pushValue(value)), Variable);
+	}
+	invoke(callee, params, result, args) {
+		if (typeof callee !== 'function') {
+			throw new TypeError('what is called has to be a function');
+		}
+		if (args.length !== params.length) {
+			throw new TypeError(`the function takes ${params.length} arguments, not ${args.length}`);
+		}
+		const values = args.map((arg, i) => this.operand(checkType(params[i]), arg));
+		const target = this.module.addCallback(callee, [...params], checkType(result, true));
+		const value = this.build(result, (out, f) => native._nautilus_build_call_native(
+			out, f, BigInt(target), TYPES[result].id, pushValues(values), BigInt(values.length)));
+		this.step(f => native._nautilus_build_check_raised(f));
+		return result === 'void' ? undefined : value;
 	}
 }
 
@@ -406,8 +640,9 @@ class FunctionBuilder {
 	continue() {
 		this.#b.step(f => native._nautilus_build_continue(f));
 	}
-	return(value) {
-		if (value === undefined) {
+	return(...values) {
+		const [value] = values;
+		if (values.length === 0) {
 			this.#b.step(f => native._nautilus_build_return_void(f));
 		} else {
 			const result = this.#b.operand(checkType(this.#b.result), value);
@@ -426,15 +661,7 @@ class FunctionBuilder {
 		return result === 'void' ? undefined : value;
 	}
 	invoke(callee, params, result, ...args) {
-		if (args.length !== params.length) {
-			throw new TypeError(`the function takes ${params.length} arguments, not ${args.length}`);
-		}
-		const values = args.map((arg, i) => this.#b.operand(checkType(params[i]), arg));
-		const target = this.#b.module.addCallback(callee, params, checkType(result, true));
-		const value = this.#b.build(result, (out, f) => native._nautilus_build_call_native(
-			out, f, BigInt(target), TYPES[result].id, pushValues(values), BigInt(values.length)));
-		this.#b.step(f => native._nautilus_build_check_raised(f));
-		return result === 'void' ? undefined : value;
+		return this.#b.invoke(callee, params, result, args);
 	}
 }
 
@@ -469,6 +696,7 @@ class ModuleFunction {
 class ModuleBuilder {
 	#handle = checkHandle(native._nautilus_module_create());
 	#callbacks = [];
+	#pinned = [];
 	exported = [];
 
 	declare(name, params, result, {exported = true} = {}) {
@@ -485,6 +713,12 @@ class ModuleBuilder {
 		return this.declare(name, params, result, options).define(build);
 	}
 
+	/** @internal The handle of a constant. */
+	pin(value) {
+		const handle = handles.pin(value);
+		this.#pinned.push(handle);
+		return BigInt(handle);
+	}
 	/** @internal The address of a function that calls `callee`, and hands on what it throws. */
 	addCallback(callee, params, result) {
 		const zero = TYPES[result].letter === 'j' ? 0n : 0;
@@ -521,6 +755,7 @@ class ModuleBuilder {
 		native._nautilus_module_dispose(this.#handle);
 		this.#handle = 0n;
 		this.#callbacks.splice(0).forEach(address => native.removeFunction(address));
+		this.#pinned.splice(0).forEach(handle => handles.unpin(handle));
 	}
 }
 
@@ -542,6 +777,49 @@ function disposable(object, dispose) {
 	return Object.defineProperties(object, properties);
 }
 
+/**
+ * The typed arrays among the arguments of a call, which it works on as if they were in its memory: they are copied
+ * there, and back when it returns.
+ */
+class ArrayArguments {
+	#copies = new Map();
+	#lengths = new Map();
+
+	address(array) {
+		if (array.buffer === native.HEAPU8.buffer) {
+			return array.byteOffset; // the array of a buffer
+		}
+		const known = this.#copies.get(array);
+		if (known !== undefined) {
+			return known;
+		}
+		for (const other of this.#copies.keys()) {
+			if (other.buffer === array.buffer && other.byteOffset < array.byteOffset + array.byteLength
+				&& array.byteOffset < other.byteOffset + other.byteLength) {
+				throw new TypeError('two arguments are different arrays on the same memory: use a buffer of the engine');
+			}
+		}
+		const address = Number(native._malloc(Math.max(1, array.byteLength)));
+		if (address === 0) {
+			throw new NautilusError('OUT_OF_MEMORY', `no memory for ${array.byteLength} bytes`);
+		}
+		this.#copies.set(array, address);
+		native.HEAPU8.set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength), address);
+		this.#lengths.set(array, array.byteLength);
+		return address;
+	}
+	finish() {
+		this.#copies.forEach((address, array) => {
+			// a JavaScript function that was called may have transferred the array or changed its size
+			const length = Math.min(array.byteLength, this.#lengths.get(array));
+			if (length > 0) {
+				new Uint8Array(array.buffer, array.byteOffset, length).set(native.HEAPU8.subarray(address, address + length));
+			}
+			native._free(address);
+		});
+	}
+}
+
 function compiledFunction(callable, {name, params, result}, executable) {
 	const call = (...args) => {
 		if (executable.disposed) {
@@ -550,19 +828,30 @@ function compiledFunction(callable, {name, params, result}, executable) {
 		if (args.length !== params.length) {
 			throw new TypeError(`'${name}' takes ${params.length} arguments, not ${args.length}`);
 		}
-		return frame(() => {
-			const scalars = push(SCALAR_SIZE * args.length);
-			args.forEach((arg, i) => writeScalar(scalars + SCALAR_SIZE * i, params[i], arg));
-			const out = push(SCALAR_SIZE);
-			const status = native._nautilus_callable_call(callable, BigInt(scalars), BigInt(args.length), BigInt(out));
-			if (status === EXCEPTION && thrown !== undefined) {
-				const {error} = thrown;
-				thrown = undefined;
-				throw error;
-			}
-			check(status);
-			return readScalar(out, result);
-		});
+		let arrays;
+		handles.enter();
+		try {
+			return frame(() => {
+				const scalars = push(SCALAR_SIZE * args.length);
+				args.forEach((arg, i) => {
+					const isArray = params[i] === 'ptr' && ArrayBuffer.isView(arg);
+					const value = isArray ? (arrays ??= new ArrayArguments()).address(arg) : arg;
+					writeScalar(scalars + SCALAR_SIZE * i, params[i], value);
+				});
+				const out = push(SCALAR_SIZE);
+				const status = native._nautilus_callable_call(callable, BigInt(scalars), BigInt(args.length), BigInt(out));
+				if (status === EXCEPTION && thrown !== undefined) {
+					const {error} = thrown;
+					thrown = undefined;
+					throw error;
+				}
+				check(status);
+				return readScalar(out, result);
+			});
+		} finally {
+			arrays?.finish();
+			handles.leave();
+		}
 	};
 	return Object.defineProperties(call, {name: {value: name}, length: {value: params.length}});
 }
@@ -570,19 +859,19 @@ function compiledFunction(callable, {name, params, result}, executable) {
 /** Memory that compiled code and JavaScript share. */
 export class Buffer {
 	#address;
-	#ArrayType;
 
 	/** @internal */
-	constructor(ArrayType, length, owner) {
+	constructor(length, elementSize, owner) {
 		if (!Number.isSafeInteger(length) || length < 0) {
 			throw new RangeError(`${length} is not a length`);
 		}
+		const bytes = length * elementSize;
 		this.length = length;
-		this.#ArrayType = ArrayType;
-		this.#address = Number(native._malloc(Math.max(1, length * ArrayType.BYTES_PER_ELEMENT)));
+		this.#address = Number(native._malloc(Math.max(1, bytes)));
 		if (this.#address === 0) {
 			throw new NautilusError('OUT_OF_MEMORY', `no memory for ${length} elements`);
 		}
+		native.HEAPU8.fill(0, this.#address, this.#address + bytes);
 		owner.add(this);
 		disposable(this, () => {
 			native._free(this.#address);
@@ -596,10 +885,61 @@ export class Buffer {
 		}
 		return this.#address;
 	}
+}
+
+/** A buffer with the elements of a typed array. */
+export class NumberBuffer extends Buffer {
+	#ArrayType;
+
+	/** @internal */
+	constructor(ArrayType, length, owner) {
+		super(length, ArrayType.BYTES_PER_ELEMENT, owner);
+		this.#ArrayType = ArrayType;
+	}
 	/** The elements. Take it again after anything that allocates: memory that grows detaches the arrays on it. */
 	get array() {
 		return new this.#ArrayType(native.HEAPU8.buffer, this.pointer, this.length);
 	}
+}
+
+/** A buffer of records, which JavaScript reads and writes as objects. */
+export class RecordBuffer extends Buffer {
+	#layout;
+
+	/** @internal */
+	constructor(layout, length, owner) {
+		super(length, layout.size, owner);
+		this.#layout = layout;
+	}
+	get(index) {
+		const address = this.#address(index);
+		const view = new DataView(native.HEAPU8.buffer);
+		return Object.fromEntries(fieldsOf(this.#layout).map(({name, type, offset}) =>
+			[name, readMemory(view, address + offset, type)]));
+	}
+	set(index, record) {
+		const address = this.#address(index);
+		const view = new DataView(native.HEAPU8.buffer);
+		eachField(this.#layout, record, ({offset, type}, value) => writeMemory(view, address + offset, type, value));
+	}
+	*[Symbol.iterator]() {
+		for (let i = 0; i < this.length; ++i) {
+			yield this.get(i);
+		}
+	}
+	#address(index) {
+		if (!Number.isInteger(index) || index < 0 || index >= this.length) {
+			throw new RangeError(`${index} is not an index of a buffer of ${this.length} records`);
+		}
+		return this.pointer + index * this.#layout.size;
+	}
+}
+
+/** The function of a module with one. Not in compile(), where a closure would keep the callback `build` alive. */
+function onlyFunction(module) {
+	const [compiled] = Object.values(module.functions);
+	Object.defineProperty(compiled, 'ir', {get: () => module.ir});
+	return disposable(compiled, module.dispose);
 }
 
 /** Compiles functions, and owns them and its buffers. */
@@ -648,10 +988,7 @@ export class Engine {
 
 	/** One function. */
 	compile(params, result, build) {
-		const module = this.compileModule(m => m.function(build.name || 'compiled', params, result, build));
-		const [compiled] = Object.values(module.functions);
-		Object.defineProperty(compiled, 'ir', {get: () => module.ir});
-		return disposable(compiled, module.dispose);
+		return onlyFunction(this.compileModule(m => m.function(build.name || 'compiled', params, result, build)));
 	}
 	/** Several functions that call each other. */
 	compileModule(build) {
@@ -684,19 +1021,34 @@ export class Engine {
 		}
 	}
 
-	/** A copy of a typed array, or `length` zeros of its type: buffer(new Int32Array(…)), buffer(Int32Array, 100). */
-	buffer(source, length) {
+	/**
+	 * A copy of a typed array, or `length` zeros of its type: buffer(new Int32Array(…)), buffer(Int32Array, 100).
+	 * With a struct, a copy of objects, or `length` records of zeros: buffer(Row, [{…}, {…}]), buffer(Row, 100).
+	 */
+	buffer(source, content) {
 		this.#require();
+		if (source instanceof Struct) {
+			if (typeof content === 'number') {
+				return new RecordBuffer(source, content, this.#owned);
+			}
+			const records = [...content];
+			const buffer = new RecordBuffer(source, records.length, this.#owned);
+			try {
+				records.forEach((record, i) => buffer.set(i, record));
+			} catch (error) {
+				buffer.dispose();
+				throw error;
+			}
+			return buffer;
+		}
 		const copied = ArrayBuffer.isView(source) && !(source instanceof DataView);
 		const ArrayType = copied ? source.constructor : source;
 		if (!(ArrayType?.BYTES_PER_ELEMENT > 0)) {
-			throw new TypeError('a buffer needs a typed array, or its constructor and a length');
+			throw new TypeError('a buffer needs a typed array, or its constructor and a length, or a struct');
 		}
-		const buffer = new Buffer(ArrayType, copied ? source.length : length, this.#owned);
+		const buffer = new NumberBuffer(ArrayType, copied ? source.length : content, this.#owned);
 		if (copied) {
 			buffer.array.set(source);
-		} else {
-			buffer.array.fill(ArrayType === BigInt64Array || ArrayType === BigUint64Array ? 0n : 0);
 		}
 		return buffer;
 	}

@@ -13,4 +13,4 @@ catch_discover_tests(nautilus-wasm-tests)
 # the package, as a JavaScript program uses it
 add_test(NAME nautilus-wasm-js-tests
         COMMAND ${CMAKE_COMMAND} -E env NAUTILUS_WASM_PACKAGE=$<TARGET_FILE_DIR:nautilus-wasm>
-        ${CMAKE_CROSSCOMPILING_EMULATOR} --test ${CMAKE_CURRENT_SOURCE_DIR}/api.test.mjs)
+        ${CMAKE_CROSSCOMPILING_EMULATOR} --expose-gc --test ${CMAKE_CURRENT_SOURCE_DIR}/api.test.mjs)

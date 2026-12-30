@@ -1,11 +1,11 @@
-// The JavaScript API: NAUTILUS_WASM_PACKAGE=<directory of the package> node --test api.test.mjs
+// The JavaScript API: NAUTILUS_WASM_PACKAGE=<directory of the package> node --expose-gc --test api.test.mjs
 import assert from 'node:assert/strict';
 import {after, before, test} from 'node:test';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 const load = file => import(pathToFileURL(path.join(process.env.NAUTILUS_WASM_PACKAGE, file)));
-const {Engine, NautilusError, types} = await load('index.mjs');
+const {Engine, NautilusError, struct, types} = await load('index.mjs');
 
 let engine;
 before(async () => engine = await Engine.create());
@@ -30,6 +30,7 @@ test('every type goes in and out unchanged', () => {
 		bool: [true, false], i8: [-128, 127], i16: [-32768, 32767], i32: [-(2 ** 31), 2 ** 31 - 1],
 		i64: [-(2n ** 63n), 2n ** 63n - 1n], u8: [0, 255], u16: [0, 65535], u32: [0, 2 ** 32 - 1],
 		u64: [0n, 2n ** 64n - 1n], f32: [0.5, -Infinity, NaN], f64: [0.1, -0, NaN], ptr: [0, 2 ** 33],
+		any: ['text', 'text', undefined, null, -0, 0, NaN, 1n, Symbol.iterator, new Date(0), new Map([[1, 2]]), () => 1],
 	};
 	assert.deepEqual(Object.keys(samples).sort(), [...types].sort());
 	for (const type of types) {
@@ -130,6 +131,165 @@ test('buffers', () => {
 		return memory.offset(4).load('i32').add(1);
 	});
 	assert.equal(slot(41), 42);
+});
+
+test('typed arrays as arguments', () => {
+	const scale = engine.compile(['ptr', 'i32', 'i32'], 'void', (f, values, count, factor) => {
+		f.for(0, count, i => values.store('i32', values.load('i32', i).mul(factor), i));
+	});
+	const array = Int32Array.of(0, 1, 2, 3, 4);
+	scale(array.subarray(1, 4), 3, 10);
+	assert.deepEqual([...array], [0, 10, 20, 30, 4]);
+
+	// the array of a buffer is not copied
+	const buffer = engine.buffer(array);
+	const load = engine.compile(['ptr'], 'ptr', (f, p) => p);
+	assert.equal(load(buffer.array.subarray(2)), buffer.pointer + 8);
+
+	const same = engine.compile(['ptr', 'ptr'], 'bool', (f, a, b) => a.eq(b));
+	assert.equal(same(array, array), true);
+	assert.equal(same(array, array.slice()), false);
+	assert.equal(same(array.subarray(0, 2), array.subarray(2)), false);
+	assert.throws(() => same(array, array.subarray(1)), /same memory/);
+	assert.throws(() => scale([1, 2], 2, 1), TypeError);
+
+	// a called function can take the memory of the array away, and what was written before an exception is there
+	const transferred = Int32Array.of(1);
+	engine.compile(['ptr'], 'void', (f, p) => f.invoke(() => void transferred.buffer.transfer(), [], 'void'))(transferred);
+	assert.equal(transferred.length, 0);
+	const written = Int32Array.of(1);
+	assert.throws(() => engine.compile(['ptr', 'i32'], 'i32', (f, p, zero) => {
+		p.store('i32', 2);
+		return f.const('i32', 1).div(zero);
+	})(written, 0), withCode('EXCEPTION'));
+	assert.equal(written[0], 2);
+});
+
+test('records', () => {
+	const Row = struct({valid: 'bool', price: 'f64', key: 'i32', id: 'u64', small: 'i16'});
+	assert.equal(Row.size, 40);
+	assert.deepEqual(Object.values(Row.fields).map(field => field.offset), [0, 8, 16, 24, 32]);
+
+	const records = [
+		{valid: true, price: 1.5, key: -1, id: 2n ** 64n - 1n, small: -5},
+		{valid: false, price: 2.5, key: 7, id: 0n, small: 6},
+		{valid: true, price: 4, key: 7, id: 1n, small: 0},
+	];
+	const table = engine.buffer(Row, records);
+	assert.deepEqual([...table], records);
+
+	const revenue = engine.compile(['ptr', 'i32', 'i32'], 'f64', (f, rows, count, wanted) => {
+		const sum = f.variable('f64', 0);
+		f.for(0, count, i => {
+			const {valid, key, price} = rows.load(Row, i);
+			f.if(valid.and(key.eq(wanted)), () => sum.set(sum.add(price)));
+			rows.store(Row.fields.small, key.cast('i16'), i);
+		});
+		return sum;
+	});
+	assert.equal(revenue(table, table.length, 7), 4);
+	assert.deepEqual([...table].map(row => row.small), [-1, 7, 7]);
+
+	const write = engine.compile(['ptr', 'i32'], 'void', (f, rows, i) =>
+		rows.store(Row, {valid: true, price: 9.5, key: i, id: 3, small: 1}, i));
+	const target = engine.buffer(Row, 2);
+	write(target, 1);
+	assert.deepEqual(target.get(0), {valid: false, price: 0, key: 0, id: 0n, small: 0});
+	assert.deepEqual(target.get(1), {valid: true, price: 9.5, key: 1, id: 3n, small: 1});
+
+	assert.throws(() => target.set(0, {...records[0], key: 1.5}), TypeError);
+	assert.throws(() => target.set(0, {key: 1}), /'valid' is missing/);
+	assert.throws(() => target.set(0, {...records[0], other: 1}), /no field 'other'/);
+	assert.throws(() => target.get(2), RangeError);
+	assert.throws(() => struct({name: 'any'}), TypeError);
+	assert.throws(() => struct({}), TypeError);
+});
+
+test('values of JavaScript', () => {
+	const people = [{name: 'Ann', age: 40}, {name: 'Bob', age: 20}, {name: 'Eve', age: 30}];
+	const oldest = engine.compile(['any', 'i32'], 'any', (f, list, count) => {
+		const best = f.variable('any', undefined);
+		const age = f.variable('i32', -1);
+		f.for(0, count, i => {
+			const person = list.getProperty(i, 'any');
+			const years = person.getProperty('age', 'i32');
+			f.if(years.gt(age), () => {
+				best.set(person);
+				age.set(years);
+			});
+		});
+		return best;
+	});
+	assert.equal(oldest(people, people.length), people[0]);
+	assert.equal(oldest(people, 0), undefined);
+
+	const index = new Map([['a', 1]]);
+	const update = engine.compile(['any', 'any'], 'bool', (f, map, key) => {
+		const known = map.callMethod('has', ['any'], 'bool', key);
+		f.if(known.not(), () => map.callMethod('set', ['any', 'i32'], 'any', key, 5));
+		map.setProperty('last', 'any', key);
+		return known;
+	});
+	assert.equal(update(index, 'a'), true);
+	assert.equal(update(index, 'b'), false);
+	assert.deepEqual([...index], [['a', 1], ['b', 5]]);
+	assert.equal(index.last, 'b');
+
+	// eq() is that of the same value
+	const date = new Date(0);
+	const isDate = engine.compile(['any'], 'bool', (f, x) => x.eq(date));
+	assert.equal(isDate(date), true);
+	assert.equal(isDate(new Date(0)), false);
+	assert.equal(engine.compile(['any'], 'bool', (f, x) => x.eq('te' + 'xt'))(['te', 'xt'].join('')), true);
+
+	assert.throws(() => oldest([{age: 'old'}], 1), /i32 needs an integer, not old/);
+	assert.throws(() => oldest(null, 1), TypeError);
+	const building = build => () => engine.compile(['any', 'ptr'], 'void', build);
+	assert.throws(building((f, x) => void x.add(1)), Error);
+	assert.throws(building((f, x) => void x.lt(1)), TypeError);
+	assert.throws(building((f, x) => void x.cast('i64')), TypeError);
+	assert.throws(building((f, x) => void x.load('i32')), TypeError);
+	assert.throws(building((f, x) => void x.offset(8)), TypeError);
+	assert.throws(building((f, x, p) => void p.cast('any')), TypeError);
+	assert.throws(building((f, x, p) => void p.load('any')), TypeError);
+	assert.throws(building((f, x, p) => void p.getProperty('a', 'any')), TypeError);
+	assert.throws(building((f, x, p) => void x.eq(p)), TypeError);
+});
+
+test('compiled code does not keep values of JavaScript alive', async () => {
+	assert.equal(typeof gc, 'function', 'run with --expose-gc');
+	const collected = async make => {
+		const reference = make();
+		for (let i = 0; i < 20 && reference.deref() !== undefined; ++i) {
+			await new Promise(resolve => setTimeout(resolve, 1));
+			gc();
+		}
+		return reference.deref() === undefined;
+	};
+	const identity = engine.compile(['any'], 'any', (f, x) => f.invoke(value => value, ['any'], 'any', x));
+	assert.ok(await collected(() => {
+		const object = {};
+		identity(object);
+		return new WeakRef(object);
+	}));
+
+	// a constant lives as long as its function, also if a call of that function had it as a value
+	let constant;
+	const reference = (() => {
+		const object = {};
+		constant = engine.compile(['any'], 'any', f => f.const('any', object));
+		constant(object);
+		return new WeakRef(object);
+	})();
+	assert.equal(await collected(() => reference), false);
+	assert.equal(constant(1), reference.deref());
+	constant.dispose();
+	assert.ok(await collected(() => reference));
+
+	// calls within calls share their values until the outermost one returns
+	const nested = engine.compile(['any', 'i32'], 'any', (f, x, depth) =>
+		f.invoke((value, depth) => depth === 0 ? value : [value, nested([depth], depth - 1)], ['any', 'i32'], 'any', x, depth));
+	assert.deepEqual(nested('a', 2), ['a', [[2], [1]]]);
 });
 
 test('functions that call each other', () => {

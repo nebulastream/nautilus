@@ -3,8 +3,10 @@
 export type IntegerType = 'i8' | 'i16' | 'i32' | 'i64' | 'u8' | 'u16' | 'u32' | 'u64';
 export type FloatType = 'f32' | 'f64';
 export type NumberType = IntegerType | FloatType;
-/** The type of a value. A `ptr` is an address in the memory of the engine. */
-export type Type = NumberType | 'bool' | 'ptr';
+/** The types that a value in memory can have. A `ptr` is an address in the memory of the engine. */
+export type MemoryType = NumberType | 'bool' | 'ptr';
+/** The type of a value. `any` is any value of JavaScript, which compiled code can compare and pass on. */
+export type Type = MemoryType | 'any';
 export type ResultType = Type | 'void';
 
 /** The names of the types. */
@@ -17,14 +19,18 @@ export type Input<T extends ResultType> = T extends Integer64 ? bigint | number
 	: T extends FloatType ? number
 	: T extends 'bool' ? boolean
 	: T extends 'ptr' ? Buffer | number | null
+	: T extends 'any' ? unknown
 	: void;
+/** What a compiled function takes. It works on a typed array as if that were in the memory of the engine. */
+export type Argument<T extends ResultType> = Input<T> | (T extends 'ptr' ? ArrayBufferView : never);
 /** What JavaScript gets for a type: a bigint for a 64-bit integer. */
 export type Output<T extends ResultType> = T extends Integer64 ? bigint
 	: T extends NumberType | 'ptr' ? number
 	: T extends 'bool' ? boolean
+	: T extends 'any' ? any
 	: void;
 
-type Inputs<P extends readonly Type[]> = {-readonly [K in keyof P]: Input<P[K]>};
+type Arguments<P extends readonly Type[]> = {-readonly [K in keyof P]: Argument<P[K]>};
 type Outputs<P extends readonly Type[]> = {-readonly [K in keyof P]: Output<P[K]>};
 type Values<P extends readonly Type[]> = {-readonly [K in keyof P]: Value<P[K]>};
 type Operands<P extends readonly Type[]> = {-readonly [K in keyof P]: Operand<P[K]>};
@@ -37,7 +43,28 @@ type Returned<R extends ResultType> = (R extends Type ? Operand<R> : never) | vo
 type Arithmetic<T extends Type> = T extends NumberType ? Operand<T> : never;
 type Bits<T extends Type> = T extends IntegerType | 'bool' ? Operand<T> : never;
 type Shift<T extends Type> = T extends IntegerType ? Operand<T> : never;
-type Ordered<T extends Type> = T extends 'bool' ? never : Operand<T>;
+type Ordered<T extends Type> = T extends 'bool' | 'any' ? never : Operand<T>;
+type Index = Value<IntegerType> | number | bigint;
+
+type Fields = Readonly<Record<string, MemoryType>>;
+/** One field of a struct, for load() and store(). */
+export interface Field<T extends MemoryType = MemoryType> {
+	readonly name: string;
+	readonly type: T;
+	/** In bytes. */
+	readonly offset: number;
+}
+/** The layout of a record in memory, which is that of a struct in C. */
+export interface Struct<F extends Fields = Fields> {
+	/** In bytes. */
+	readonly size: number;
+	readonly fields: {readonly [K in keyof F]: Field<F[K]>};
+}
+type RecordInput<F extends Fields> = {readonly [K in keyof F]: Input<F[K]>};
+type RecordOutput<F extends Fields> = {-readonly [K in keyof F]: Output<F[K]>};
+
+/** Describes records in memory: struct({key: 'i32', price: 'f64'}). */
+export function struct<const F extends Fields>(fields: F): Struct<F>;
 
 /**
  * A value of the function that is being built. Its methods add operations to the function and compute nothing.
@@ -75,17 +102,31 @@ export class Value<T extends Type = Type> {
 	ge(right: Ordered<T>): Value<'bool'>;
 
 	/** Converts as static_cast of C++; a float that an integer cannot hold saturates. */
-	cast<U extends Type>(type: U): Value<U>;
+	cast<U extends MemoryType>(this: Value<MemoryType>, type: U): Value<U>;
 	/** `this ? whenTrue : whenFalse` without a branch: both are computed. At least one of them has to be a value. */
 	select<U extends Type>(this: Value<'bool'>, whenTrue: Value<U>, whenFalse: Operand<U>): Value<U>;
 	select<U extends Type>(this: Value<'bool'>, whenTrue: Operand<U>, whenFalse: Value<U>): Value<U>;
 
 	/** The element `index` of an array of `type` at this address. Not checked, as nothing about addresses is. */
-	load<U extends Type>(this: Value<'ptr'>, type: U, index?: Value<IntegerType> | number | bigint): Value<U>;
-	store<U extends Type>(this: Value<'ptr'>, type: U, value: Operand<U>,
-		index?: Value<IntegerType> | number | bigint): void;
+	load<U extends MemoryType>(this: Value<'ptr'>, type: U, index?: Index): Value<U>;
+	/** One field of the record `index`. */
+	load<U extends MemoryType>(this: Value<'ptr'>, field: Field<U>, index?: Index): Value<U>;
+	/** All fields of the record `index`. */
+	load<F extends Fields>(this: Value<'ptr'>, layout: Struct<F>, index?: Index): {[K in keyof F]: Value<F[K]>};
+	store<U extends MemoryType>(this: Value<'ptr'>, type: U, value: Operand<U>, index?: Index): void;
+	store<U extends MemoryType>(this: Value<'ptr'>, field: Field<U>, value: Operand<U>, index?: Index): void;
+	store<F extends Fields>(this: Value<'ptr'>, layout: Struct<F>, record: {readonly [K in keyof F]: Operand<F[K]>},
+		index?: Index): void;
 	/** The address moved by `bytes`. */
-	offset(this: Value<'ptr'>, bytes: Value<IntegerType> | number | bigint): Value<'ptr'>;
+	offset(this: Value<'ptr'>, bytes: Index): Value<'ptr'>;
+
+	/** `this[key]`, which has to be of `type`. Each of these three is a call of JavaScript when the function runs. */
+	getProperty<U extends Type>(this: Value<'any'>, key: PropertyKey | Value, type: U): Value<U>;
+	/** `this[key] = value` */
+	setProperty<U extends Type>(this: Value<'any'>, key: PropertyKey | Value, type: U, value: Operand<U>): void;
+	/** `this[name](...args)` */
+	callMethod<const P extends readonly Type[], S extends ResultType>(this: Value<'any'>, name: PropertyKey, params: P,
+		result: S, ...args: Operands<P>): S extends Type ? Value<S> : void;
 }
 
 /** A value that can be assigned to, for state that changes in a branch or a loop. */
@@ -147,7 +188,7 @@ interface Owned {
 	[Symbol.dispose](): void;
 }
 
-export type CompiledFunction<P extends readonly Type[], R extends ResultType> = (...args: Inputs<P>) => Output<R>;
+export type CompiledFunction<P extends readonly Type[], R extends ResultType> = (...args: Arguments<P>) => Output<R>;
 
 export interface CompiledModule extends Owned {
 	readonly functions: Readonly<Record<string, (...args: any[]) => any>>;
@@ -163,15 +204,29 @@ interface TypedArrayConstructor<A extends TypedArray> {
 }
 
 /** Memory that compiled code and JavaScript share. Pass it for a `ptr`. */
-export class Buffer<A extends TypedArray = TypedArray> implements Owned {
-	private constructor();
+export class Buffer implements Owned {
+	protected constructor();
 	readonly length: number;
 	/** The address, for compiled code. */
 	readonly pointer: number;
-	/** The elements. Take it again after anything that allocates: memory that grows detaches the arrays on it. */
-	readonly array: A;
 	dispose(): void;
 	[Symbol.dispose](): void;
+}
+
+/** A buffer with the elements of a typed array. */
+export class NumberBuffer<A extends TypedArray = TypedArray> extends Buffer {
+	private constructor();
+	/** The elements. Take it again after anything that allocates: memory that grows detaches the arrays on it. */
+	readonly array: A;
+}
+
+/** A buffer of records, which JavaScript reads and writes as objects. */
+export class RecordBuffer<F extends Fields = Fields> extends Buffer implements Iterable<RecordOutput<F>> {
+	private constructor();
+	/** A copy of the record. */
+	get(index: number): RecordOutput<F>;
+	set(index: number, record: RecordInput<F>): void;
+	[Symbol.iterator](): Iterator<RecordOutput<F>>;
 }
 
 /** Compiles functions, and owns them and its buffers. */
@@ -187,9 +242,11 @@ export class Engine implements Owned {
 	compileModule(build: (module: ModuleBuilder) => void): CompiledModule;
 
 	/** A copy of a typed array. */
-	buffer<A extends TypedArray>(source: A): Buffer<A>;
+	buffer<A extends TypedArray>(source: A): NumberBuffer<A>;
 	/** `length` zeros. */
-	buffer<A extends TypedArray>(ArrayType: TypedArrayConstructor<A>, length: number): Buffer<A>;
+	buffer<A extends TypedArray>(ArrayType: TypedArrayConstructor<A>, length: number): NumberBuffer<A>;
+	/** A copy of objects, or `length` records of zeros. */
+	buffer<F extends Fields>(layout: Struct<F>, content: Iterable<RecordInput<F>> | number): RecordBuffer<F>;
 
 	dispose(): void;
 	[Symbol.dispose](): void;

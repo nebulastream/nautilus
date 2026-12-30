@@ -17,8 +17,7 @@ const sumAbove = engine.compile(['ptr', 'i32', 'i32'], 'i64', (f, values, count,
 	return sum;
 });
 
-const column = engine.buffer(Int32Array.of(1, 5, 9));
-sumAbove(column, column.length, 4); // 14n
+sumAbove(Int32Array.of(1, 5, 9), 3, 4); // 14n
 ```
 
 The callback runs once, when the function is compiled. It computes nothing: every method of a value adds an operation to
@@ -46,7 +45,8 @@ The package is not on npm. It has no dependencies, works without a bundler, and 
 | `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `f32`, `f64` | number |
 | `i64`, `u64` | bigint; an argument can also be a safe integer |
 | `bool` | boolean |
-| `ptr` | an argument is a buffer, an address or `null`; a result is the address, a number |
+| `ptr` | an argument is a typed array, a buffer, an address or `null`; a result is the address, a number |
+| `any` | any value: a string, an object, a function |
 | `void` | the result of a function that returns nothing |
 
 Arguments are checked, never converted: `1.5` for an `i32` is a `TypeError`, and a number that does not fit a
@@ -82,13 +82,72 @@ A value that was made in a branch or a loop cannot be used outside of it; use a 
 
 ## Memory
 
-`engine.buffer(typedArray)` copies an array into the memory of the engine, and `engine.buffer(Int32Array, 100)` makes one
-of zeros. Compiled code gets it as a `ptr`, and JavaScript reads and writes `buffer.array`. Take `buffer.array` again
-after anything that allocates, since memory that grows detaches the arrays on it.
+A compiled function takes a typed array for a `ptr` and works on it in place. It is copied into the memory of the engine
+for the call, and back afterwards. What a JavaScript function writes to the array during the call is overwritten by that.
+
+A buffer is in that memory and is not copied. Use one for data that is large or used by many calls:
+`engine.buffer(typedArray)` starts as a copy of an array, `engine.buffer(Int32Array, 100)` with zeros. JavaScript reads and
+writes `buffer.array`. Take it again after anything that allocates, since memory that grows detaches the arrays on it.
 
 In a function, `pointer.load(type, index)` and `pointer.store(type, value, index)` access elements,
 `pointer.offset(bytes)` moves an address, and `f.alloca(bytes)` gives memory of the function. Nothing checks these
 accesses: one out of bounds can overwrite the memory of the engine.
+
+### Records
+
+A `struct` describes records, with the layout of a struct in C. They are objects on both sides:
+
+```js
+import {struct} from 'nautilus-wasm';
+
+const Row = struct({key: 'i32', price: 'f64'});
+const rows = engine.buffer(Row, [{key: 1, price: 2.5}, {key: 2, price: 4}]);
+
+const raise = engine.compile(['ptr', 'i32', 'i32'], 'void', (f, rows, count, wanted) => {
+	f.for(0, count, i => {
+		const {key, price} = rows.load(Row, i);
+		f.if(key.eq(wanted), () => rows.store(Row.fields.price, price.mul(2), i));
+	});
+});
+raise(rows, rows.length, 2);
+rows.get(1); // {key: 2, price: 8}
+```
+
+`load(Row, i)` loads all fields; `load(Row.fields.price, i)` only one, which is faster if the record has many. Both
+have a `store`. In JavaScript, `rows.get(i)` and `rows.set(i, record)` copy a record, and a buffer of records can be
+iterated.
+
+## Values of JavaScript
+
+Compiled code can have any value of JavaScript, as an `any`. It can keep it in a variable, compare it with `eq` and `ne`,
+and pass it on; everything else is done by JavaScript:
+
+```js
+const oldest = engine.compile(['any', 'i32'], 'any', (f, people, count) => {
+	const best = f.variable('any', undefined);
+	const age = f.variable('i32', -1);
+	f.for(0, count, i => {
+		const person = people.getProperty(i, 'any');
+		const years = person.getProperty('age', 'i32');
+		f.if(years.gt(age), () => {
+			best.set(person);
+			age.set(years);
+		});
+	});
+	return best;
+});
+oldest([{name: 'Ann', age: 40}, {name: 'Bob', age: 20}], 2); // {name: 'Ann', age: 40}
+```
+
+- `object.getProperty(key, type)`, `object.setProperty(key, type, value)` and
+  `object.callMethod(name, params, result, ...args)` are calls of JavaScript like [`f.invoke`](#calls).
+- `eq` compares as `Object.is` does for objects and strings: two objects are equal if they are the same one, two strings if
+  they have the same text.
+- A value that a call gets is kept until the outermost call of compiled code returns, also in a long loop. A constant is
+  kept as long as its function.
+
+Each of these calls takes about 0.5 µs. For many rows, a buffer of records or a typed array per column is about 100 times
+faster.
 
 ## Calls
 
@@ -101,6 +160,10 @@ const check = engine.compile(['i32'], 'void', (f, x) => {
 });
 check(-1); // Error: negative: -1
 ```
+
+The function can be a built-in like `Math.hypot`, a closure, or another compiled function. A method needs its object:
+`x => object.method(x)`. Compiled code cannot wait: an `async` function returns a promise, which is an `any`, and what it
+does later is not part of the call.
 
 Functions that call each other are compiled together. `declare` names one that is defined later:
 
