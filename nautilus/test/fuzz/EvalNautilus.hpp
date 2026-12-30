@@ -223,6 +223,15 @@ struct TracedLoopFrame {
 	std::variant<val<int32_t>, val<int64_t>> counter;
 };
 
+/// Takes the innermost frame off the stack, however its scope is left.
+template <typename T>
+struct PopLoopFrame {
+	std::deque<TracedLoopFrame<T>>& frames;
+	~PopLoopFrame() {
+		frames.pop_back();
+	}
+};
+
 /// Traced mirror of EvalNative.hpp's LoopSignal: one frame per enclosing
 /// breakable (Loop/While) loop, innermost last, holding real val<bool>
 /// signals so the enclosing loop's post-body check (`if (sig.breakRequested)
@@ -1064,13 +1073,15 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 			val<int32_t> trips = 0;
 			While([&] { return trips < val<int32_t>(LOOP_MAX_TRIPS); },
 			      [&] {
-				      ctx.loopStack.push_back(
-				          TracedLoopFrame<T> {static_cast<TracedValue<T>>(trips), acc.get(idx), trips});
-				      TracedValue<T> condVal = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
-				      // the host state is balanced on every path: the body is run once in C++ whatever Break does
-				      If(condVal == TracedValue<T>(T(0)), [&] { Break(); });
-				      acc.set(evalNautilusGeneric<T>(ast, n.kid[2], args, ctx));
-				      ctx.loopStack.pop_back();
+				      {
+					      // Break() leaves this lambda with an exception, which has to take the frame off the stack
+					      ctx.loopStack.push_back(
+					          TracedLoopFrame<T> {static_cast<TracedValue<T>>(trips), acc.get(idx), trips});
+					      const PopLoopFrame<T> popFrame {ctx.loopStack};
+					      TracedValue<T> condVal = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+					      If(condVal == TracedValue<T>(T(0)), [&] { Break(); });
+					      acc.set(evalNautilusGeneric<T>(ast, n.kid[2], args, ctx));
+				      }
 				      TracedLoopSignal<T>& sig = ctx.signalStack.back();
 				      val<bool> doBreak = sig.breakRequested;
 				      sig.breakRequested = val<bool>(false);
