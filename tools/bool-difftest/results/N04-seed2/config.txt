@@ -1,0 +1,7 @@
+harness: tools/bool-difftest e0048fc3, built against Nautilus claude/merge-divergence-0.4 1dfb7836
+(N04-seed tracer + random first direction of new branches 3288fd9c + constant comparison against pool entry 0 1dfb7836),
+clang++-22 -O0, modes direct,mlir,cpp,tbc,asmjit, timeout 20 s, generated 300 cases seed 1 cxx, 8 shards per run.
+runs: sN = tracing.exploreSeed=N (s0 = fixed order). Ground truth: ../N04-seed/off.jsonl.gz (checks off, unchanged code path).
+analysis: python3 seeds.py off.jsonl ../N04-div/both.jsonl s0.jsonl ... s16.jsonl (gunzip first)
+cf_hostWhileDone is "wrong" in the ground truth only because tracing never ends with the checks off (TIMEOUT); with the
+checks on every seed compiles it correctly.

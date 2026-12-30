@@ -1,0 +1,77 @@
+cases: 507, wrong with the checks off: 159, correct: 348
+
+run       wrong caught  correct reported
+s0                 139                37
+s1                 151                42
+s2                 145                41
+s3                 148                42
+s4                 149                43
+s5                 146                43
+s6                 149                41
+s7                 148                42
+s8                 143                43
+s9                 145                44
+s10                144                40
+s11                145                41
+s12                151                44
+s13                147                40
+s14                147                43
+s15                147                42
+s16                142                42
+
+wrong cases caught by at least one of 16 seeds: 158; with seed 0: 158
+correct cases reported by any run: 46: gen_cxx_1_102 gen_cxx_1_103 gen_cxx_1_105 gen_cxx_1_108 gen_cxx_1_117 gen_cxx_1_118 gen_cxx_1_119 gen_cxx_1_126 gen_cxx_1_128 gen_cxx_1_137 gen_cxx_1_140 gen_cxx_1_146 gen_cxx_1_148 gen_cxx_1_157 gen_cxx_1_166 gen_cxx_1_168 gen_cxx_1_175 gen_cxx_1_188 gen_cxx_1_191 gen_cxx_1_196 gen_cxx_1_198 gen_cxx_1_208 gen_cxx_1_21 gen_cxx_1_223 gen_cxx_1_230 gen_cxx_1_231 gen_cxx_1_237 gen_cxx_1_238 gen_cxx_1_242 gen_cxx_1_248 gen_cxx_1_261 gen_cxx_1_271 gen_cxx_1_28 gen_cxx_1_36 gen_cxx_1_37 gen_cxx_1_41 gen_cxx_1_44 gen_cxx_1_52 gen_cxx_1_55 gen_cxx_1_56 gen_cxx_1_6 gen_cxx_1_71 gen_cxx_1_78 gen_cxx_1_83 gen_cxx_1_93 gen_cxx_1_98
+
+hand-written wrong cases: 97, not caught by the earlier tracer: 49
+case                                  s0  seeds
+boolFlagLoopExit                       -   5/16
+cf_cmpOrFlag                           x  16/16
+cf_continueAfterWrite                  -   6/16
+cf_differentIntsBothArms               x  16/16
+cf_doWhileFlag                         -   5/16
+cf_flagAndCmpAfterOp                   x  16/16
+cf_flagAndCmpReadFirst                 x  16/16
+cf_hostWhileDone                       -   0/16
+cf_hostWhileGuard                      x  11/16
+cf_opAndFlagSameExpr                   x  16/16
+cf_staticIterableNoBreak               -   6/16
+cf_tracedLoopCounter                   x  16/16
+counterThenTracedOp                    x  16/16
+flagNoBreakReadAfterLoop               -   6/16
+flagThroughReference                   x  16/16
+obj_arrayElement                       x  16/16
+obj_classAssignDiff                    x  16/16
+obj_classSetter                        x  16/16
+obj_lambdaCaptureRef                   x  16/16
+obj_lambdaMutableState                 x  16/16
+obj_mapIntErase                        x  16/16
+obj_mapIntInsert                       x  16/16
+obj_optionalInt                        x  16/16
+obj_optionalValBothResetBeforeOp       x  16/16
+obj_rawPtrRepoint                      x  16/16
+obj_refParamMember                     x  16/16
+obj_setInsert                          x  16/16
+obj_sharedPtrReset                     x  16/16
+obj_stringAppend                       x  16/16
+obj_uniquePtrInt                       x  16/16
+obj_unorderedMapIntInsert              x  16/16
+obj_valTempInBranch                    x  16/16
+obj_variantOtherAlt                    x  16/16
+obj_vecIntClear                        x  16/16
+obj_vecIntPop                          x  16/16
+obj_vecIntPush                         x  16/16
+obj_vecIntPushBothDiff                 x  16/16
+obj_vecIntResize                       x  16/16
+obj_vecValAssignElement                x  16/16
+obj_vecValDiesBetweenOps               x  16/16
+obj_vecValPushClear                    x  16/16
+obj_writeThroughPtr                    x  16/16
+orResultAsArgument                     x  16/16
+src_boolSumOp                          -  11/16
+src_helperSignOp                       x  16/16
+src_loopCountOp                        -   5/16
+src_staticLoopFoundOp                  -   6/16
+src_ternIntOp                          x  16/16
+twoStoredBools                         -  15/16
+
+wrong, caught by no run (1): cf_hostWhileDone
