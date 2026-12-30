@@ -51,7 +51,7 @@ if (ENABLE_STACKTRACE)
     target_link_libraries(nautilus PRIVATE Backward::Interface)
 endif ()
 
-if (ENABLE_TBC_BACKEND)
+if (ENABLE_TBC_BACKEND OR EMSCRIPTEN)
     # tools/nir-run links the library, so it is added after the target is complete
     add_subdirectory(${PROJECT_SOURCE_DIR}/tools/nir-run ${CMAKE_CURRENT_BINARY_DIR}/tools/nir-run)
 endif ()

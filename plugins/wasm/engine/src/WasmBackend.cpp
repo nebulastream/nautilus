@@ -21,7 +21,8 @@
 #include <unordered_map>
 #include <vector>
 
-// Addresses cross the border to JavaScript as doubles, as in Dyncall.cpp.
+// Addresses cross the border to JavaScript as doubles, which are exact for every address of a memory; as i64 they would
+// be BigInts.
 
 // clang-format off
 EM_JS_DEPS(nautilus_wasm_backend, "$getWasmTableEntry,$setWasmTableEntry,$getEmptyTableSlot,$freeTableIndexes,$addFunction,$stringToUTF8")

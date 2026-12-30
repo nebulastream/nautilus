@@ -102,19 +102,21 @@ function(nautilus_nir_run_tests directory)
     file(GLOB NIR_RUN_TESTS CONFIGURE_DEPENDS ${directory}/*.nir)
     foreach (file ${NIR_RUN_TESTS})
         get_filename_component(name ${file} NAME_WE)
-        add_test(NAME nir-run-tbc-${name}
-                COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp ${file})
-        add_test(NAME nir-run-tbc-switch-${name}
-                COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=tbc.dispatch=switch ${file})
-        # the same files with every optional pass of the NIR pipeline on (M3.8): the directives must still hold
-        add_test(NAME nir-run-tbc-optional-${name}
-                COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=ir.inline=true
-                --option=ir.enableLICM=true
-                --option=ir.enableStrengthReduction=true ${NIR_RUN_VECTORIZE} --option=simd.isa=scalar ${file})
-        add_test(NAME nir-run-tbc-calls-${name}
-                COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=ir.inline=true
-                --option=ir.enableLICM=true
-                ${NIR_RUN_VECTORIZE} --option=simd.isa=calls ${file})
+        if (ENABLE_TBC_BACKEND)
+            add_test(NAME nir-run-tbc-${name}
+                    COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp ${file})
+            add_test(NAME nir-run-tbc-switch-${name}
+                    COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=tbc.dispatch=switch ${file})
+            # the same files with every optional pass of the NIR pipeline on (M3.8): the directives must still hold
+            add_test(NAME nir-run-tbc-optional-${name}
+                    COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=ir.inline=true
+                    --option=ir.enableLICM=true
+                    --option=ir.enableStrengthReduction=true ${NIR_RUN_VECTORIZE} --option=simd.isa=scalar ${file})
+            add_test(NAME nir-run-tbc-calls-${name}
+                    COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=ir.inline=true
+                    --option=ir.enableLICM=true
+                    ${NIR_RUN_VECTORIZE} --option=simd.isa=calls ${file})
+        endif ()
         if (EMSCRIPTEN)
             # the backend of plugins/wasm/engine
             add_test(NAME nir-run-wasm-${name}
@@ -162,7 +164,7 @@ function(nautilus_nir_run_tests directory)
         endif ()
     endforeach ()
 endfunction()
-if (ENABLE_TBC_BACKEND)
+if (ENABLE_TBC_BACKEND OR EMSCRIPTEN)
     nautilus_nir_run_tests(${CMAKE_CURRENT_SOURCE_DIR}/data/nir-run)
 endif ()
 

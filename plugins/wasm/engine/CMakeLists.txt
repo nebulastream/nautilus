@@ -11,8 +11,8 @@ add_library(nautilus-wasm-backend OBJECT src/WasmBackend.cpp)
 target_include_directories(nautilus-wasm-backend PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../src ${nautilus_SOURCE_DIR}/nautilus/src)
 target_link_libraries(nautilus-wasm-backend PUBLIC nautilus-wasm)
-# the compiled functions share the stack
-target_link_options(nautilus-wasm-backend INTERFACE -Wl,--export=__stack_pointer)
+# the compiled functions share the stack, and go into the function table
+target_link_options(nautilus-wasm-backend INTERFACE -Wl,--export=__stack_pointer -sALLOW_TABLE_GROWTH=1)
 
 # The sources of the C API are compiled into the module, not taken from the archive: NAUTILUS_C_API_BUILD exports their
 # functions (nautilus/c/common.h).

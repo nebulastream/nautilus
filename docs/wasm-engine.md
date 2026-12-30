@@ -46,9 +46,6 @@ functions, functions of the engine and those of other compiled modules call each
 JavaScript calls a compiled function directly too, unless it may throw: one that calls a function of JavaScript, or divides
 by an integer that is not a constant. Such a call goes through the engine, which costs a few hundred nanoseconds more.
 
-`Engine.create({'engine.backend': 'tbc'})` interprets bytecode instead. It computes the same, several times slower, and is
-for environments that lack a [feature of WebAssembly](wasm.md#requirements-and-limits) that a function needs.
-
 ## Types and values
 
 | Type | In JavaScript |
@@ -229,8 +226,8 @@ argument is the address of the struct, and a struct result is written to an addr
 ## From C and C++
 
 A program that Emscripten compiles links the library `nautilus::nautilus`, as it does elsewhere, and is compiled with
-`-m64`. It uses the C API as on other platforms. With the target `nautilus-wasm-backend` of this repository it has the
-backend `wasm`, which is the default then; without it, it has the interpreter only.
+`-m64`. It also links the target `nautilus-wasm-backend` of this repository, which registers the backend, and uses the C
+API as on other platforms.
 
 ## What is different from other platforms
 

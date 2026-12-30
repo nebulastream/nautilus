@@ -192,9 +192,8 @@ engine. `plugins/wasm/src/WasmLowering.hpp` describes the lowering, `WasmWriter.
 
 | Path | Content |
 |---|---|
-| `plugins/wasm/engine/cmake/NautilusEngine.cmake` | what has to be set before the libraries are defined: no native backends, WebAssembly exceptions, the replacement of dyncall |
+| `plugins/wasm/engine/cmake/NautilusEngine.cmake` | what has to be set before the libraries are defined: none of the backends of the core, WebAssembly exceptions |
 | `plugins/wasm/engine/src/WasmBackend.cpp` | the backend `wasm`: lowers with `WasmLowering.cpp` (`HostProcess`: addresses are constants), instantiates the binary on the memory and stack of the program, and puts its functions into the function table. Their indices are the function pointers; they are reserved before the lowering and given back with the executable |
-| `plugins/wasm/engine/src/Dyncall.cpp` | the functions of dyncall that Nautilus uses, through JavaScript. A new use of dyncall in `tbc` needs its function there |
 | `plugins/wasm/engine/js/` | the JavaScript API, by hand on the exported C API, and its types. Everything that is specific to the ABI is in the helpers at the top of `index.mjs` |
 | `plugins/wasm/engine/CMakeLists.txt` | the package `nautilus-engine`, and the options that every program with Nautilus links with |
 | `plugins/wasm/engine/test/` | the tests of the JavaScript API, of its types (`tsc -p plugins/wasm/engine/test`), and that tracing C++ fails with an explanation |
@@ -206,8 +205,8 @@ engine. `plugins/wasm/src/WasmLowering.hpp` describes the lowering, `WasmWriter.
 - `f.object()` is a proxy whose reads and calls wait for their type (`Reference`). A new operation that can change what
   JavaScript sees, or that may not run, has to call `settle()` first; the test "in the same order" compares with JavaScript.
 - No exception of JavaScript may unwind compiled code: `addCallback` catches it, and the call throws it again. C++ exceptions
-  pass through the code of `wasm` (`NativeUnwind`), and are captured by `tbc`.
-- The tests of the C API and the `.nir` run programs of the core run there too, on `wasm` and `tbc`: `ctest --preset wasm`.
+  pass through compiled code (`NativeUnwind`).
+- The tests of the C API and the `.nir` run programs of the core run there too: `ctest --preset wasm`.
 - What stays in the core are three places behind `__EMSCRIPTEN__`: the export macro (`nautilus/c/common.h`), the tags
   (`TagRecorder.cpp`), and tests that need threads or trace C++.
 - A function pointer must be called with the exact signature of its function: a cast that adds or drops parameters traps.

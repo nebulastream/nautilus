@@ -13,9 +13,6 @@ include(Catch)
 catch_discover_tests(nautilus-engine-tests)
 
 # the package, as a JavaScript program uses it
-foreach (backend wasm tbc)
-    add_test(NAME nautilus-engine-js-tests-${backend}
-            COMMAND ${CMAKE_COMMAND} -E env NAUTILUS_ENGINE_PACKAGE=$<TARGET_FILE_DIR:nautilus-engine>
-            NAUTILUS_BACKEND=${backend}
-            ${CMAKE_CROSSCOMPILING_EMULATOR} --expose-gc --test ${CMAKE_CURRENT_SOURCE_DIR}/api.test.mjs)
-endforeach ()
+add_test(NAME nautilus-engine-js-tests
+        COMMAND ${CMAKE_COMMAND} -E env NAUTILUS_ENGINE_PACKAGE=$<TARGET_FILE_DIR:nautilus-engine>
+        ${CMAKE_CROSSCOMPILING_EMULATOR} --expose-gc --test ${CMAKE_CURRENT_SOURCE_DIR}/api.test.mjs)

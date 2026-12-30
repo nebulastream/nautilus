@@ -44,6 +44,9 @@
 #ifdef NIR_RUN_DYNCALL
 #include <dyncall.h>
 #endif
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 using namespace nautilus;
 using namespace nautilus::compiler;
@@ -381,10 +384,96 @@ uint64_t callNative(void* target, const nir::Module& module, const nir::Signatur
 }
 #endif
 
+#ifdef __EMSCRIPTEN__
+// WebAssembly checks the signature of a call, so C++ cannot call a function whose signature it learns at run time.
+// JavaScript can, and lets the exceptions of the function through. The values are in slots of eight bytes, and their
+// types are the letters of Emscripten.
+// clang-format off
+EM_JS_DEPS(nautilus_nir_run, "$getWasmTableEntry,$UTF8ToString")
+
+EM_JS(void, nir_run_call, (double target, double signature, double slots, double result), {
+	const [resultType, ...types] = UTF8ToString(signature);
+	const views = () => ({i: [HEAP32, 4], j: [HEAP64, 8], f: [HEAPF32, 4], d: [HEAPF64, 8]});
+	const args = types.map((type, i) => {
+		const [view, size] = views()[type];
+		return view[(slots + i * 8) / size];
+	});
+	const value = getWasmTableEntry(target)(...args);
+	if (resultType !== "v") {
+		const [view, size] = views()[resultType]; // the call may have grown the memory
+		view[result / size] = value;
+	}
+})
+// clang-format on
+
+char wasmLetter(nir::TypeId type) {
+	switch (type) {
+	case nir::TypeId::Void:
+		return 'v';
+	case nir::TypeId::Bool:
+	case nir::TypeId::I8:
+	case nir::TypeId::I16:
+	case nir::TypeId::I32:
+		return 'i';
+	case nir::TypeId::I64:
+	case nir::TypeId::Ptr:
+		return 'j';
+	case nir::TypeId::F32:
+		return 'f';
+	case nir::TypeId::F64:
+		return 'd';
+	default:
+		throw std::runtime_error("a type that cannot be passed natively");
+	}
+}
+
+/// callNative() for a function of WebAssembly.
+uint64_t callWasm(void* target, const nir::Module& module, const nir::SignatureRecord& signature,
+                  std::vector<uint64_t> args) {
+	const auto toJs = [](const void* pointer) {
+		return static_cast<double>(reinterpret_cast<uintptr_t>(pointer));
+	};
+	std::string types {wasmLetter(nir::typeOf(signature.result))};
+	for (uint32_t i = 0; i < signature.paramCount; ++i) {
+		const auto word = module.paramType(signature, i);
+		const bool isUnsigned = nir::extKindOf(word) == nir::ExtKind::Zext;
+		types += wasmLetter(nir::typeOf(word));
+		auto& slot = args[i];
+		switch (nir::typeOf(word)) {
+		case nir::TypeId::Bool:
+			slot = slot != 0;
+			break;
+		case nir::TypeId::I8:
+			slot = isUnsigned ? static_cast<uint8_t>(slot) : static_cast<uint64_t>(static_cast<int8_t>(slot));
+			break;
+		case nir::TypeId::I16:
+			slot = isUnsigned ? static_cast<uint16_t>(slot) : static_cast<uint64_t>(static_cast<int16_t>(slot));
+			break;
+		default:
+			break;
+		}
+	}
+	uint64_t result = 0;
+	nir_run_call(toJs(target), toJs(types.c_str()), toJs(args.data()), toJs(&result));
+	switch (nir::typeOf(signature.result)) {
+	case nir::TypeId::I8:
+		return static_cast<uint8_t>(result);
+	case nir::TypeId::I16:
+		return static_cast<uint16_t>(result);
+	default:
+		return result;
+	}
+}
+#endif
+
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef __EMSCRIPTEN__
+	std::string backendName = "wasm", path;
+#else
 	std::string backendName = "tbc", path;
+#endif
 	engine::Options options;
 	bool dump = false;
 	for (int i = 1; i < argc; ++i) {
@@ -616,14 +705,9 @@ int main(int argc, char** argv) {
 				} else if (executable->hasInvocableFunctionPtr()) {
 					// a native executable: the machine code is called through its signature
 #ifdef __EMSCRIPTEN__
-					// WebAssembly checks the signature of a call, and lets an exception through the call of dyncall's
-					// replacement (plugins/wasm/engine)
-					constexpr bool throughPrototype = false;
+					result = callWasm(executable->getInvocableFunctionPtr(d.function), *module, signature, args);
 #else
-					const bool throughPrototype =
-					    executable->getExceptionPropagationMode(d.function) == ExceptionPropagationMode::NativeUnwind;
-#endif
-					if (throughPrototype) {
+					if (executable->getExceptionPropagationMode(d.function) == ExceptionPropagationMode::NativeUnwind) {
 						result = callNativeUnwinding(executable->getInvocableFunctionPtr(d.function), *module,
 						                             signature, args);
 					} else {
@@ -634,6 +718,7 @@ int main(int argc, char** argv) {
 						continue;
 #endif
 					}
+#endif
 				} else {
 					fail("the backend offers neither a raw invocation nor a function pointer");
 					continue;

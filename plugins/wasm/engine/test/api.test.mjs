@@ -1,5 +1,4 @@
 // The JavaScript API: NAUTILUS_ENGINE_PACKAGE=<directory of the package> node --expose-gc --test api.test.mjs
-// NAUTILUS_BACKEND is the backend of the engine that most tests use.
 import assert from 'node:assert/strict';
 import {after, before, test} from 'node:test';
 import path from 'node:path';
@@ -9,8 +8,7 @@ const load = file => import(pathToFileURL(path.join(process.env.NAUTILUS_ENGINE_
 const {Engine, NautilusError, struct, types} = await load('index.mjs');
 
 let engine;
-before(async () => engine = await Engine.create(process.env.NAUTILUS_BACKEND
-	? {'engine.backend': process.env.NAUTILUS_BACKEND} : {}));
+before(async () => engine = await Engine.create());
 after(() => engine.dispose());
 
 const withCode = code => error => error instanceof NautilusError && error.code === code;
@@ -495,9 +493,11 @@ test('errors', () => {
 });
 
 test('options', async () => {
-	await assert.rejects(Engine.create({'engine.backend': 'mlir'}), withCode('UNAVAILABLE'));
+	for (const backend of ['mlir', 'tbc']) {
+		await assert.rejects(Engine.create({'engine.backend': backend}), withCode('UNAVAILABLE'));
+	}
 	await assert.rejects(Engine.create({'dump.all': null}), TypeError);
-	using other = await Engine.create({'engine.backend': 'tbc', 'dump.all': false});
+	using other = await Engine.create({'engine.backend': 'wasm', 'dump.all': false});
 	assert.equal(other.compile([], 'i32', () => 1)(), 1);
 });
 

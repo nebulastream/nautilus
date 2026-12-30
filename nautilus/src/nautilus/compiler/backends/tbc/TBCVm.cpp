@@ -57,7 +57,6 @@ DCCallVM* tlsDyncallVM() {
 #define TBC_DIRECT_NATIVE_CALLS 1
 #endif
 
-#ifdef TBC_DIRECT_NATIVE_CALLS
 namespace {
 #if defined(__aarch64__)
 constexpr size_t kIntegerRegisters = 8;
@@ -89,6 +88,7 @@ uint64_t maskOf(Type type) {
 	}
 }
 
+#ifdef TBC_DIRECT_NATIVE_CALLS
 /// An argument slot as the caller has to pass it: extended to 32 bits if it is narrower.
 uint64_t argumentBits(Type type, uint64_t slot) {
 	switch (type) {
@@ -169,8 +169,8 @@ void directCall(const CallSite& site, void* target, uint64_t* fp, uint16_t dstRe
 		fp[dstReg] = site.returnType == Type::b ? static_cast<uint64_t>(raw != 0) : raw;
 	}
 }
-} // namespace
 #endif
+} // namespace
 
 void classifyCallSite(CallSite& site) {
 #ifdef TBC_DIRECT_NATIVE_CALLS

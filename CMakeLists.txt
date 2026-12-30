@@ -220,11 +220,7 @@ endif ()
 
 
 if (ENABLE_TBC_BACKEND)
-    if (EMSCRIPTEN)
-        nautilus_wasm_add_dyncall(${THIRD_PARTY_DIR}/dyncall)
-    else ()
-        add_subdirectory(${THIRD_PARTY_DIR}/dyncall)
-    endif ()
+    add_subdirectory(${THIRD_PARTY_DIR}/dyncall)
     list(APPEND EXPORT_TARGETS dyncall_s)
 
     if (ENABLE_FFI_CLOSURES)
