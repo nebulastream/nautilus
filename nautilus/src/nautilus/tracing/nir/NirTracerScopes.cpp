@@ -103,7 +103,7 @@ void NirTracer::initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit
 	region.attributes = attributes;
 	region.exitSnapshot.reset();
 	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_);
-	state.emplace(TraceScope {recorder, parent.state->trace, region.explorer, parent.state->options});
+	state.emplace(TraceScope {&recorder, parent.state->trace, region.explorer, parent.state->options});
 }
 
 void NirTracer::traceScopeExit() {
@@ -282,7 +282,7 @@ void NirTracer::initConstructScope(NirTracer& parent, uint32_t entry, uint32_t e
 	region.attributes = {};
 	region.exitSnapshot.reset();
 	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_);
-	state.emplace(TraceScope {recorder, parent.state->trace, region.explorer, parent.state->options});
+	state.emplace(TraceScope {&recorder, parent.state->trace, region.explorer, parent.state->options});
 }
 
 void NirTracer::runConstructScope(std::function<void()>& scopeBody, uint32_t entry, uint32_t exit, ScopeKind kind) {

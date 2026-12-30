@@ -181,7 +181,7 @@ inline void NirTracer::noteSource(uint32_t first) {
 	if (tags.size() <= first) {
 		tags.resize(first + 1, nullptr);
 	}
-	tags[first] = state->tagRecorder.createTag();
+	tags[first] = state->tagRecorder->createTag();
 }
 
 inline TypedValueRef& NirTracer::finish(uint32_t first, const Snapshot& tag, TypedValueRef result) {

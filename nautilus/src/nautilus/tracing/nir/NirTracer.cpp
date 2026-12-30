@@ -100,7 +100,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		// kept by the thread: its tables survive from one function to the next
 		static thread_local PathExplorer explorer;
 		explorer.reset(continueAfterMerge_, checkOperands_);
-		state.emplace(TraceScope {tr, trace, explorer, options});
+		state.emplace(TraceScope {&tr, trace, explorer, options});
 
 		if (regionState_) {
 			regionState_->tagRecorders.clear();
@@ -246,7 +246,7 @@ void NirTracer::endPass() {
 #endif
 void NirTracer::runScope(std::function<void()>& body) {
 	auto& explorer = state->explorer;
-	state->tagRecorder.setRoot(__builtin_frame_address(0), __builtin_return_address(0));
+	state->tagRecorder->setRoot(__builtin_frame_address(0), __builtin_return_address(0));
 	auto traceIteration = 0;
 	unwindEnabled_ = session_->unwindPaused_;
 	unwindThrown_ = false;
@@ -331,7 +331,7 @@ Snapshot NirTracer::recordSnapshot(bool force) {
 		return {};
 	}
 	++session_->stats_.snapshots;
-	return {state->tagRecorder.createTag(), hashStaticVector(staticVars) ^ aliveVars.hash()};
+	return {state->tagRecorder->createTag(), hashStaticVector(staticVars) ^ aliveVars.hash()};
 }
 
 void NirTracer::checkOperands(uint32_t operation, uint32_t operands) {
@@ -522,7 +522,7 @@ TypedValueRef& NirTracer::traceCopy(TypedValueRef ref) {
 	}
 	++(explicitCopy ? session_->stats_.copiesExplicit : session_->stats_.copiesConstruct);
 	if (session_->recordCopySites_) [[unlikely]] {
-		session_->copyTags_.push_back(state->tagRecorder.createTag());
+		session_->copyTags_.push_back(state->tagRecorder->createTag());
 	}
 	auto tag = recordSnapshot();
 	auto& trace = state->trace;

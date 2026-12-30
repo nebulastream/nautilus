@@ -257,7 +257,8 @@ private:
 
 	/// The state of the scope being traced: the function's (or region's) recording and the objects it explores with.
 	struct TraceScope {
-		TagRecorder& tagRecorder;
+		/// Null in a FunctionRecorder, which takes no snapshots: its caller says where branches and loops are.
+		TagRecorder* tagRecorder;
 		FlatTrace& trace;
 		PathExplorer& explorer;
 		const engine::Options& options;
