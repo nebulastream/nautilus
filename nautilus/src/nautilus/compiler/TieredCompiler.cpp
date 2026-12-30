@@ -509,6 +509,10 @@ TieredJITCompiler::TieredJITCompiler(engine::Options options, common::ArenaPool&
 			}
 		}
 	}
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+	// Nothing runs in the background without threads: the one compile there is has to do everything.
+	config_.backgroundPromotion = false;
+#endif
 	if (config_.backgroundPromotion) {
 		service_ = std::make_shared<PromotionService>(serviceConfig);
 	}
