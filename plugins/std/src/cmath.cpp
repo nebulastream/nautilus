@@ -1,9 +1,12 @@
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
+#include "rt/StdRuntime.hpp"
 #include <cmath>
 #include <cstdint>
 #include <nautilus/function.hpp>
 #include <nautilus/std/cmath.h>
 #include <numbers>
+// A `float` overload of libstdc++ is an inline function, which code that is compiled ahead of time cannot refer to. The
+// functions below that no backend has code for are therefore those of C (`erff`).
 namespace nautilus {
 
 val<float> abs(const val<float>& x) noexcept {
@@ -127,7 +130,7 @@ val<float> tanhf(const val<float>& x) noexcept {
 	return invoke<float, float>(static_cast<float (*)(float)>(::tanhf), x);
 }
 val<float> asinh(const val<float>& x) noexcept {
-	return invoke<float, float>(static_cast<float (*)(float)>(std::asinh), x);
+	return invoke<float, float>(static_cast<float (*)(float)>(::asinhf), x);
 }
 val<double> asinh(const val<double>& x) noexcept {
 	return invoke<double, double>(static_cast<double (*)(double)>(std::asinh), x);
@@ -136,7 +139,7 @@ val<float> asinhf(const val<float>& x) noexcept {
 	return invoke<float, float>(static_cast<float (*)(float)>(::asinhf), x);
 }
 val<float> acosh(const val<float>& x) noexcept {
-	return invoke<float, float>(static_cast<float (*)(float)>(std::acosh), x);
+	return invoke<float, float>(static_cast<float (*)(float)>(::acoshf), x);
 }
 val<double> acosh(const val<double>& x) noexcept {
 	return invoke<double, double>(static_cast<double (*)(double)>(std::acosh), x);
@@ -147,7 +150,7 @@ val<float> acoshf(const val<float>& x) noexcept {
 }
 
 val<float> atanh(const val<float>& x) noexcept {
-	return invoke<float, float>(static_cast<float (*)(float)>(std::atanh), x);
+	return invoke<float, float>(static_cast<float (*)(float)>(::atanhf), x);
 }
 val<double> atanh(const val<double>& x) noexcept {
 	return invoke<double, double>(static_cast<double (*)(double)>(std::atanh), x);
@@ -158,7 +161,7 @@ val<float> atanhf(const val<float>& x) noexcept {
 }
 
 val<float> erf(const val<float>& x) noexcept {
-	return invoke<float, float>(static_cast<float (*)(float)>(std::erf), x);
+	return invoke<float, float>(static_cast<float (*)(float)>(::erff), x);
 }
 val<double> erf(const val<double>& x) noexcept {
 	return invoke<double, double>(static_cast<double (*)(double)>(std::erf), x);
@@ -168,7 +171,7 @@ val<float> erff(const val<float>& x) noexcept {
 	return invoke<float, float>(static_cast<float (*)(float)>(::erff), x);
 }
 val<float> erfc(const val<float>& x) noexcept {
-	return invoke<float, float>(static_cast<float (*)(float)>(std::erfc), x);
+	return invoke<float, float>(static_cast<float (*)(float)>(::erfcf), x);
 }
 val<double> erfc(const val<double>& x) noexcept {
 	return invoke<double, double>(static_cast<double (*)(double)>(std::erfc), x);
@@ -178,7 +181,7 @@ val<float> erfcf(const val<float>& x) noexcept {
 	return invoke<float, float>(static_cast<float (*)(float)>(::erfcf), x);
 }
 val<float> tgamma(const val<float>& x) noexcept {
-	return invoke<float, float>(static_cast<float (*)(float)>(std::tgamma), x);
+	return invoke<float, float>(static_cast<float (*)(float)>(::tgammaf), x);
 }
 val<double> tgamma(const val<double>& x) noexcept {
 	return invoke<double, double>(static_cast<double (*)(double)>(std::tgamma), x);
@@ -188,7 +191,7 @@ val<float> tgammaf(const val<float>& x) noexcept {
 	return invoke<float, float>(static_cast<float (*)(float)>(::tgammaf), x);
 }
 val<float> lgamma(const val<float>& x) noexcept {
-	return invoke<float, float>(static_cast<float (*)(float)>(std::lgamma), x);
+	return invoke<float, float>(static_cast<float (*)(float)>(::lgammaf), x);
 }
 val<double> lgamma(const val<double>& x) noexcept {
 	return invoke<double, double>(static_cast<double (*)(double)>(std::lgamma), x);
@@ -271,7 +274,8 @@ val<float> rint(const val<float>& x) noexcept {
 	return invoke<float, float>(static_cast<float (*)(float)>(std::rint), x);
 }
 val<float> rintf(const val<float>& x) noexcept {
-	return invoke<float, float>(static_cast<float (*)(float)>(std::rintf), x);
+	// the overload that the intrinsic is registered with, like `rint`: `std::rintf` is another function
+	return invoke<float, float>(static_cast<float (*)(float)>(std::rint), x);
 }
 val<double> rint(const val<double>& x) noexcept {
 	return invoke<double, double>(static_cast<double (*)(double)>(std::rint), x);
@@ -298,7 +302,7 @@ val<long long> llrintf(const val<float>& x) noexcept {
 	return invoke<long long, float>(static_cast<long long (*)(float)>(::llrintf), x);
 }
 val<float> frexp(const val<float>& x, const val<int*>& exp) noexcept {
-	return invoke<float, float, int*>(static_cast<float (*)(float, int*)>(std::frexp), x, exp);
+	return invoke<float, float, int*>(static_cast<float (*)(float, int*)>(::frexpf), x, exp);
 }
 
 val<float> frexpf(const val<float>& x, const val<int*>& exp) noexcept {
@@ -309,7 +313,7 @@ val<double> frexp(const val<double>& x, const val<int*>& exp) noexcept {
 }
 
 val<float> ldexp(const val<float>& x, const val<int>& exp) noexcept {
-	return invoke<float, float, int>(static_cast<float (*)(float, int)>(std::ldexp), x, exp);
+	return invoke<float, float, int>(static_cast<float (*)(float, int)>(::ldexpf), x, exp);
 }
 
 val<float> ldexpf(const val<float>& x, const val<int>& exp) noexcept {
@@ -320,7 +324,7 @@ val<double> ldexp(const val<double>& x, const val<int>& exp) noexcept {
 }
 
 val<float> modf(const val<float>& x, const val<float*>& intpart) noexcept {
-	return invoke<float, float, float*>(static_cast<float (*)(float, float*)>(std::modf), x, intpart);
+	return invoke<float, float, float*>(static_cast<float (*)(float, float*)>(::modff), x, intpart);
 }
 
 val<float> modff(const val<float>& x, const val<float*>& intpart) noexcept {
@@ -331,7 +335,7 @@ val<double> modf(const val<double>& x, const val<double*>& intpart) noexcept {
 }
 
 val<float> scalbn(const val<float>& x, const val<int>& exp) noexcept {
-	return invoke<float, float, int>(static_cast<float (*)(float, int)>(std::scalbn), x, exp);
+	return invoke<float, float, int>(static_cast<float (*)(float, int)>(::scalbnf), x, exp);
 }
 val<float> scalbnf(const val<float>& x, const val<int>& exp) noexcept {
 	return invoke<float, float, int>(static_cast<float (*)(float, int)>(::scalbnf), x, exp);
@@ -348,7 +352,7 @@ val<float> scalblnf(const val<float>& x, const val<long>& exp) noexcept {
 	return invoke<float, float, long>(static_cast<float (*)(float, long)>(::scalblnf), x, exp);
 }
 val<float> scalbln(const val<float>& x, const val<long>& exp) noexcept {
-	return invoke<float, float, long>(static_cast<float (*)(float, long)>(std::scalbln), x, exp);
+	return invoke<float, float, long>(static_cast<float (*)(float, long)>(::scalblnf), x, exp);
 }
 
 val<int> ilogb(const val<double>& x) noexcept {
@@ -358,7 +362,7 @@ val<int> ilogbf(const val<float>& x) noexcept {
 	return invoke<int, float>(static_cast<int (*)(float)>(::ilogbf), x);
 }
 val<int> ilogb(const val<float>& x) noexcept {
-	return invoke<int, float>(static_cast<int (*)(float)>(std::ilogb), x);
+	return invoke<int, float>(static_cast<int (*)(float)>(::ilogbf), x);
 }
 
 val<double> logb(const val<double>& x) noexcept {
@@ -368,11 +372,11 @@ val<float> logbf(const val<float>& x) noexcept {
 	return invoke<float, float>(static_cast<float (*)(float)>(::logbf), x);
 }
 val<float> logb(const val<float>& x) noexcept {
-	return invoke<float, float>(static_cast<float (*)(float)>(std::logb), x);
+	return invoke<float, float>(static_cast<float (*)(float)>(::logbf), x);
 }
 
 val<float> nextafter(const val<float>& from, const val<float>& to) noexcept {
-	return invoke<float, float, float>(static_cast<float (*)(float, float)>(std::nextafter), from, to);
+	return invoke<float, float, float>(static_cast<float (*)(float, float)>(::nextafterf), from, to);
 }
 val<double> nextafter(const val<double>& from, const val<double>& to) noexcept {
 	return invoke<double, double, double>(static_cast<double (*)(double, double)>(std::nextafter), from, to);
@@ -382,7 +386,7 @@ val<float> nextafterf(const val<float>& from, const val<float>& to) noexcept {
 	return invoke<float, float, float>(static_cast<float (*)(float, float)>(::nextafterf), from, to);
 }
 val<float> nexttoward(const val<float>& from, const val<long double>& to) noexcept {
-	return invoke<float, float, long double>(static_cast<float (*)(float, long double)>(std::nexttoward), from, to);
+	return invoke<float, float, long double>(static_cast<float (*)(float, long double)>(::nexttowardf), from, to);
 }
 val<double> nexttoward(const val<double>& from, const val<long double>& to) noexcept {
 	return invoke<double, double, long double>(static_cast<double (*)(double, long double)>(std::nexttoward), from, to);
@@ -436,7 +440,7 @@ val<float> log10f(const val<float>& x) noexcept {
 }
 
 val<float> expm1(const val<float>& x) noexcept {
-	return invoke<float, float>(static_cast<float (*)(float)>(std::expm1), x);
+	return invoke<float, float>(static_cast<float (*)(float)>(::expm1f), x);
 }
 val<double> expm1(const val<double>& x) noexcept {
 	return invoke<double, double>(static_cast<double (*)(double)>(std::expm1), x);
@@ -447,7 +451,7 @@ val<float> expm1f(const val<float>& x) noexcept {
 }
 
 val<float> log1p(const val<float>& x) noexcept {
-	return invoke<float, float>(static_cast<float (*)(float)>(std::log1p), x);
+	return invoke<float, float>(static_cast<float (*)(float)>(::log1pf), x);
 }
 val<double> log1p(const val<double>& x) noexcept {
 	return invoke<double, double>(static_cast<double (*)(double)>(std::log1p), x);
@@ -480,7 +484,7 @@ val<float> sqrtf(const val<float>& x) noexcept {
 }
 
 val<float> cbrt(const val<float>& x) noexcept {
-	return invoke<float, float>(static_cast<float (*)(float)>(std::cbrt), x);
+	return invoke<float, float>(static_cast<float (*)(float)>(::cbrtf), x);
 }
 val<double> cbrt(const val<double>& x) noexcept {
 	return invoke<double, double>(static_cast<double (*)(double)>(std::cbrt), x);
@@ -491,7 +495,7 @@ val<float> cbrtf(const val<float>& x) noexcept {
 }
 
 val<float> hypot(const val<float>& x, const val<float>& y) noexcept {
-	return invoke<float, float, float>(static_cast<float (*)(float, float)>(std::hypot), x, y);
+	return invoke<float, float, float>(static_cast<float (*)(float, float)>(::hypotf), x, y);
 }
 val<double> hypot(const val<double>& x, const val<double>& y) noexcept {
 	return invoke<double, double, double>(static_cast<double (*)(double, double)>(std::hypot), x, y);
@@ -513,7 +517,7 @@ val<double> remainder(const val<double>& x, const val<double>& y) noexcept {
 }
 
 val<float> remainder(const val<float>& x, const val<float>& y) noexcept {
-	return invoke<float, float, float>(static_cast<float (*)(float, float)>(std::remainder), x, y);
+	return invoke<float, float, float>(static_cast<float (*)(float, float)>(::remainderf), x, y);
 }
 val<float> remainderf(const val<float>& x, const val<float>& y) noexcept {
 	return invoke<float, float, float>(static_cast<float (*)(float, float)>(::remainderf), x, y);
@@ -536,7 +540,7 @@ val<double> fma(const val<double>& x, const val<double>& y, const val<double>& z
 }
 
 val<float> fma(const val<float>& x, const val<float>& y, const val<float>& z) noexcept {
-	return invoke<float, float, float, float>(static_cast<float (*)(float, float, float)>(std::fmaf), x, y, z);
+	return invoke<float, float, float, float>(static_cast<float (*)(float, float, float)>(std::fma), x, y, z);
 }
 val<float> fmaf(const val<float>& x, const val<float>& y, const val<float>& z) noexcept {
 	return invoke<float, float, float, float>(static_cast<float (*)(float, float, float)>(::fmaf), x, y, z);
@@ -580,7 +584,7 @@ val<double> fdim(const val<double>& x, const val<double>& y) noexcept {
 }
 
 val<float> fdim(const val<float>& x, const val<float>& y) noexcept {
-	return invoke<float, float, float>(static_cast<float (*)(float, float)>(std::fdim), x, y);
+	return invoke<float, float, float>(static_cast<float (*)(float, float)>(::fdimf), x, y);
 }
 val<float> fdimf(const val<float>& x, const val<float>& y) noexcept {
 	return invoke<float, float, float>(static_cast<float (*)(float, float)>(::fdimf), x, y);
@@ -600,59 +604,59 @@ val<double> exp2(const val<double>& x) noexcept {
 	return invoke<double, double>(static_cast<double (*)(double)>(std::exp2), x);
 }
 val<float> exp2(const val<float>& x) noexcept {
-	return invoke<float, float>(static_cast<float (*)(float)>(std::exp2f), x);
+	return invoke<float, float>(static_cast<float (*)(float)>(std::exp2), x);
 }
 val<float> exp2f(const val<float>& x) noexcept {
 	return invoke<float, float>(static_cast<float (*)(float)>(::exp2f), x);
 }
 // Classification functions
 val<int> fpclassify(const val<double>& x) noexcept {
-	return invoke<int, double>(static_cast<int (*)(double)>(std::fpclassify), x);
+	return invoke<int, double>(&nautilus_std_rt_fpclassify, x);
 }
 
 val<bool> isfinite(const val<double>& x) noexcept {
-	return invoke<bool, double>(static_cast<bool (*)(double)>(std::isfinite), x);
+	return invoke<bool, double>(&nautilus_std_rt_isfinite, x);
 }
 
 val<bool> isinf(const val<double>& x) noexcept {
-	return invoke<bool, double>(static_cast<bool (*)(double)>(std::isinf), x);
+	return invoke<bool, double>(&nautilus_std_rt_isinf, x);
 }
 
 val<bool> isnan(const val<double>& x) noexcept {
-	return invoke<bool, double>(static_cast<bool (*)(double)>(std::isnan), x);
+	return invoke<bool, double>(&nautilus_std_rt_isnan, x);
 }
 
 val<bool> isnormal(const val<double>& x) noexcept {
-	return invoke<bool, double>(static_cast<bool (*)(double)>(std::isnormal), x);
+	return invoke<bool, double>(&nautilus_std_rt_isnormal, x);
 }
 
 val<bool> signbit(const val<double>& x) noexcept {
-	return invoke<bool, double>(static_cast<bool (*)(double)>(std::signbit), x);
+	return invoke<bool, double>(&nautilus_std_rt_signbit, x);
 }
 
 // Comparison functions
 val<bool> isgreater(const val<double>& x, const val<double>& y) noexcept {
-	return invoke<bool, double, double>(static_cast<bool (*)(double, double)>(std::isgreater), x, y);
+	return invoke<bool, double, double>(&nautilus_std_rt_isgreater, x, y);
 }
 
 val<bool> isgreaterequal(const val<double>& x, const val<double>& y) noexcept {
-	return invoke<bool, double, double>(static_cast<bool (*)(double, double)>(std::isgreaterequal), x, y);
+	return invoke<bool, double, double>(&nautilus_std_rt_isgreaterequal, x, y);
 }
 
 val<bool> isless(const val<double>& x, const val<double>& y) noexcept {
-	return invoke<bool, double, double>(static_cast<bool (*)(double, double)>(std::isless), x, y);
+	return invoke<bool, double, double>(&nautilus_std_rt_isless, x, y);
 }
 
 val<bool> islessequal(const val<double>& x, const val<double>& y) noexcept {
-	return invoke<bool, double, double>(static_cast<bool (*)(double, double)>(std::islessequal), x, y);
+	return invoke<bool, double, double>(&nautilus_std_rt_islessequal, x, y);
 }
 
 val<bool> islessgreater(const val<double>& x, const val<double>& y) noexcept {
-	return invoke<bool, double, double>(static_cast<bool (*)(double, double)>(std::islessgreater), x, y);
+	return invoke<bool, double, double>(&nautilus_std_rt_islessgreater, x, y);
 }
 
 val<bool> isunordered(const val<double>& x, const val<double>& y) noexcept {
-	return invoke<bool, double, double>(static_cast<bool (*)(double, double)>(std::isunordered), x, y);
+	return invoke<bool, double, double>(&nautilus_std_rt_isunordered, x, y);
 }
 
 } // namespace nautilus
@@ -667,14 +671,15 @@ struct MathIntrinsicRegistrar {
 		constexpr uint32_t pure =
 		    AttrNoArgRead | AttrNoArgWrite | AttrNoOtherRead | AttrNoOtherWrite | AttrNoUnwind | AttrWillReturn;
 #define NAUTILUS_REGISTER_MATH1(fn)                                                                                    \
-	registerIntrinsicFor("std." #fn "_f32", static_cast<float (*)(float)>(&std::fn), pure);                            \
-	registerIntrinsicFor("std." #fn "_f64", static_cast<double (*)(double)>(&std::fn), pure)
+	registerIntrinsicFor("std." #fn "_f32", static_cast<float (*)(float)>(&std::fn), pure, Owner::Plugin, #fn "f");    \
+	registerIntrinsicFor("std." #fn "_f64", static_cast<double (*)(double)>(&std::fn), pure, Owner::Plugin, #fn)
 #define NAUTILUS_REGISTER_MATH2(fn)                                                                                    \
-	registerIntrinsicFor("std." #fn "_f32", static_cast<float (*)(float, float)>(&std::fn), pure);                     \
-	registerIntrinsicFor("std." #fn "_f64", static_cast<double (*)(double, double)>(&std::fn), pure)
+	registerIntrinsicFor("std." #fn "_f32", static_cast<float (*)(float, float)>(&std::fn), pure, Owner::Plugin,       \
+	                     #fn "f");                                                                                     \
+	registerIntrinsicFor("std." #fn "_f64", static_cast<double (*)(double, double)>(&std::fn), pure, Owner::Plugin, #fn)
 #define NAUTILUS_REGISTER_MATH_INT(fn, R)                                                                              \
-	registerIntrinsicFor("std." #fn "_f32", static_cast<R (*)(float)>(&std::fn), pure);                                \
-	registerIntrinsicFor("std." #fn "_f64", static_cast<R (*)(double)>(&std::fn), pure)
+	registerIntrinsicFor("std." #fn "_f32", static_cast<R (*)(float)>(&std::fn), pure, Owner::Plugin, #fn "f");        \
+	registerIntrinsicFor("std." #fn "_f64", static_cast<R (*)(double)>(&std::fn), pure, Owner::Plugin, #fn)
 		NAUTILUS_REGISTER_MATH1(fabs);
 		NAUTILUS_REGISTER_MATH1(sin);
 		NAUTILUS_REGISTER_MATH1(cos);
@@ -700,14 +705,20 @@ struct MathIntrinsicRegistrar {
 		NAUTILUS_REGISTER_MATH2(atan2);
 		NAUTILUS_REGISTER_MATH2(pow);
 		NAUTILUS_REGISTER_MATH2(copysign);
-		registerIntrinsicFor("std.fma_f32", static_cast<float (*)(float, float, float)>(&std::fma), pure);
-		registerIntrinsicFor("std.fma_f64", static_cast<double (*)(double, double, double)>(&std::fma), pure);
+		NAUTILUS_REGISTER_MATH2(fmod);
+		NAUTILUS_REGISTER_MATH2(fmin);
+		NAUTILUS_REGISTER_MATH2(fmax);
+		registerIntrinsicFor("std.fma_f32", static_cast<float (*)(float, float, float)>(&std::fma), pure, Owner::Plugin,
+		                     "fmaf");
+		registerIntrinsicFor("std.fma_f64", static_cast<double (*)(double, double, double)>(&std::fma), pure,
+		                     Owner::Plugin, "fma");
 		NAUTILUS_REGISTER_MATH_INT(lround, long);
 		NAUTILUS_REGISTER_MATH_INT(llround, long long);
 		NAUTILUS_REGISTER_MATH_INT(lrint, long);
 		NAUTILUS_REGISTER_MATH_INT(llrint, long long);
-		registerIntrinsicFor("std.abs_i32", static_cast<int32_t (*)(int32_t)>(&std::abs), pure);
-		registerIntrinsicFor("std.abs_i64", static_cast<int64_t (*)(int64_t)>(&std::abs), pure);
+		registerIntrinsicFor("std.abs_i32", static_cast<int32_t (*)(int32_t)>(&std::abs), pure, Owner::Plugin, "abs");
+		registerIntrinsicFor("std.abs_i64", static_cast<int64_t (*)(int64_t)>(&std::abs), pure, Owner::Plugin,
+		                     sizeof(long) == sizeof(int64_t) ? "labs" : "llabs");
 #undef NAUTILUS_REGISTER_MATH_INT
 #undef NAUTILUS_REGISTER_MATH2
 #undef NAUTILUS_REGISTER_MATH1

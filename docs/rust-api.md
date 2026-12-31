@@ -40,7 +40,7 @@ nautilus-jit = { git = "https://github.com/nebulastream/nautilus", features = ["
 | `bundled` | builds `libnautilus-c`, with CMake, Ninja, and Clang or GCC as in the [README](../README.md). The first build takes minutes |
 | `mlir` | with `bundled`: includes the MLIR backend, which downloads MLIR |
 | `macros` | the [attribute macro](#native-looking-functions) |
-| `std`, `builtin`, `simd`, `specialization`, `gpu`, `profiling`, `cache`, `plugins` | the [plugins](#plugins), one by one or all |
+| `std`, `builtin`, `simd`, `specialization`, `gpu`, `profiling`, `cache`, `aot`, `plugins` | the [plugins](#plugins), one by one or all |
 
 Without `bundled`, set `NAUTILUS_C_LIBRARY_DIR` to a directory with a `libnautilus-c` of the same version, as built by
 
@@ -307,6 +307,7 @@ names it.
 | `gpu` ([docs](gpu.md)) | `parallel_for`, `parallel_reduce`, `FunctionRef::launch`, `DeviceBuffer` |
 | `profiling` ([docs](profiling.md)) | `Counters`, `Sampler` |
 | `cache` ([docs](cache-plugin.md)) | `EngineBuilder::cached` and `cache_directory`: engines that compile equal modules once |
+| `aot` ([docs](aot.md)) | `Executable::emit_object`: an object for a linker and a C header, for a program without Rust and without the library. A module that calls Rust functions with `invoke` cannot be compiled this way, because a linker does not know their names |
 
 `has_intrinsic` tells whether the library has a function of a plugin, and `unsafe intrinsic` calls one that has no wrapper.
 The types of the C++ standard library that `std` wraps have no counterpart, and the plugins

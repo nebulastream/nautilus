@@ -103,6 +103,15 @@ public:
 	               const nirbackend::CancellationToken* cancellation = nullptr);
 
 	/**
+	 * @brief The passes of a compile of @p module with @p backendName, on a copy: for a plugin that generates code on
+	 * its own. @p resources gets what of this process the result refers to (see `Executable::setResources`).
+	 */
+	[[nodiscard]] static std::shared_ptr<const nir::Module>
+	runPasses(const std::shared_ptr<const nir::Module>& module, const std::string& backendName,
+	          const engine::ModuleOptions& moduleOptions, const DumpHandler& dumpHandler,
+	          std::vector<std::shared_ptr<const void>>& resources);
+
+	/**
 	 * @brief Links the first payload of @p artifact that @p backendName can use into this process, or says why it can
 	 * use none. @p module is the module of the artifact's image.
 	 */

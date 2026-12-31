@@ -48,6 +48,10 @@ const math = {
 	atan2: Math.atan2,
 	// 1 where JavaScript has NaN and C has not
 	pow: (x, y) => (x === 1 || (x === -1 && Math.abs(y) === Infinity) ? 1 : x ** y),
+	fmod: (x, y) => x % y,
+	// unlike those of `Math`, these ignore a NaN if the other argument is a number
+	fmin: (x, y) => (Number.isNaN(x) ? y : Number.isNaN(y) ? x : Math.min(x, y)),
+	fmax: (x, y) => (Number.isNaN(x) ? y : Number.isNaN(y) ? x : Math.max(x, y)),
 	copysign: (x, y) => (y < 0 || Object.is(y, -0) ? -Math.abs(x) : Math.abs(x)),
 	lround: (x) => toLong(roundAway(x)),
 	llround: (x) => toLong(roundAway(x)),

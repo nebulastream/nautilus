@@ -22,6 +22,9 @@ if (!memory64 && file.endsWith('wide.wasm')) {
 /// The functions that `Math` need not compute to the last bit.
 const inexact = /^std\.(a?(sin|cos|tan)h?|atan2|exp2?|log(2|10)?|pow)_f/;
 
+/// C lets these return either zero for 0 and -0.
+const eitherZero = /^std\.f(min|max)_f/;
+
 const { functions } = await instantiate(readFileSync(file));
 let differences = 0;
 for (const line of readFileSync(expectedFile, 'utf8').trimEnd().split('\n')) {
@@ -39,7 +42,8 @@ for (const line of readFileSync(expectedFile, 'utf8').trimEnd().split('\n')) {
 		const Float = type === 'f32' ? Float32Array : Float64Array;
 		const [got] = new Float(words.buffer), [expected] = new Float(after.buffer);
 		const tolerance = inexact.test(name) ? Math.abs(expected) * (type === 'f32' ? 1e-6 : 1e-14) : 0;
-		if (Object.is(got, expected) || Math.abs(got - expected) <= tolerance && (got !== 0 || tolerance > 0)) {
+		if (Object.is(got, expected) || Math.abs(got - expected) <= tolerance &&
+			(got !== 0 || tolerance > 0 || eitherZero.test(name))) {
 			words[0] = after[0];
 		}
 	}

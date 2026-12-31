@@ -6,34 +6,8 @@
 
 #include "AsmJitBitIntrinsics.hpp"
 #include "nautilus/compiler/backends/asmjit/intrinsics/AsmJitBackendIntrinsic.hpp"
+#include "rt/StdRuntime.hpp"
 #include <cstdint>
-
-// Defined in bit.cpp
-extern "C" {
-uint8_t countl_zero_u8_impl(uint8_t) noexcept;
-uint16_t countl_zero_u16_impl(uint16_t) noexcept;
-uint32_t countl_zero_u32_impl(uint32_t) noexcept;
-uint64_t countl_zero_u64_impl(uint64_t) noexcept;
-
-uint8_t countr_zero_u8_impl(uint8_t) noexcept;
-uint16_t countr_zero_u16_impl(uint16_t) noexcept;
-uint32_t countr_zero_u32_impl(uint32_t) noexcept;
-uint64_t countr_zero_u64_impl(uint64_t) noexcept;
-
-uint8_t popcount_u8_impl(uint8_t) noexcept;
-uint16_t popcount_u16_impl(uint16_t) noexcept;
-uint32_t popcount_u32_impl(uint32_t) noexcept;
-uint64_t popcount_u64_impl(uint64_t) noexcept;
-
-uint32_t rotl_u32_impl(uint32_t, uint32_t) noexcept;
-uint64_t rotl_u64_impl(uint64_t, uint64_t) noexcept;
-uint32_t rotr_u32_impl(uint32_t, uint32_t) noexcept;
-uint64_t rotr_u64_impl(uint64_t, uint64_t) noexcept;
-
-uint16_t byteswap_u16_impl(uint16_t) noexcept;
-uint32_t byteswap_u32_impl(uint32_t) noexcept;
-uint64_t byteswap_u64_impl(uint64_t) noexcept;
-}
 
 namespace nautilus::compiler::asmjit {
 namespace {
@@ -250,30 +224,30 @@ public:
 		const auto add = [&](auto* function, AsmJitIntrinsicFunction handler, uint32_t immediateOperands = 0) {
 			manager.addIntrinsic(reinterpret_cast<void*>(function), std::move(handler), immediateOperands);
 		};
-		add(&countl_zero_u8_impl, handleCountLeadingZeros<8>);
-		add(&countl_zero_u16_impl, handleCountLeadingZeros<16>);
-		add(&countl_zero_u32_impl, handleCountLeadingZeros<32>);
-		add(&countl_zero_u64_impl, handleCountLeadingZeros<64>);
+		add(&nautilus_std_rt_countl_zero_u8, handleCountLeadingZeros<8>);
+		add(&nautilus_std_rt_countl_zero_u16, handleCountLeadingZeros<16>);
+		add(&nautilus_std_rt_countl_zero_u32, handleCountLeadingZeros<32>);
+		add(&nautilus_std_rt_countl_zero_u64, handleCountLeadingZeros<64>);
 
-		add(&countr_zero_u8_impl, handleCountTrailingZeros<8>);
-		add(&countr_zero_u16_impl, handleCountTrailingZeros<16>);
-		add(&countr_zero_u32_impl, handleCountTrailingZeros<32>);
-		add(&countr_zero_u64_impl, handleCountTrailingZeros<64>);
+		add(&nautilus_std_rt_countr_zero_u8, handleCountTrailingZeros<8>);
+		add(&nautilus_std_rt_countr_zero_u16, handleCountTrailingZeros<16>);
+		add(&nautilus_std_rt_countr_zero_u32, handleCountTrailingZeros<32>);
+		add(&nautilus_std_rt_countr_zero_u64, handleCountTrailingZeros<64>);
 
-		add(&popcount_u8_impl, handlePopcount<8>);
-		add(&popcount_u16_impl, handlePopcount<16>);
-		add(&popcount_u32_impl, handlePopcount<32>);
-		add(&popcount_u64_impl, handlePopcount<64>);
+		add(&nautilus_std_rt_popcount_u8, handlePopcount<8>);
+		add(&nautilus_std_rt_popcount_u16, handlePopcount<16>);
+		add(&nautilus_std_rt_popcount_u32, handlePopcount<32>);
+		add(&nautilus_std_rt_popcount_u64, handlePopcount<64>);
 
 		constexpr uint32_t amount = 1u << 1;
-		add(&rotl_u32_impl, handleRotate<32, true>, amount);
-		add(&rotl_u64_impl, handleRotate<64, true>, amount);
-		add(&rotr_u32_impl, handleRotate<32, false>, amount);
-		add(&rotr_u64_impl, handleRotate<64, false>, amount);
+		add(&nautilus_std_rt_rotl_u32, handleRotate<32, true>, amount);
+		add(&nautilus_std_rt_rotl_u64, handleRotate<64, true>, amount);
+		add(&nautilus_std_rt_rotr_u32, handleRotate<32, false>, amount);
+		add(&nautilus_std_rt_rotr_u64, handleRotate<64, false>, amount);
 
-		add(&byteswap_u16_impl, handleByteswap<16>);
-		add(&byteswap_u32_impl, handleByteswap<32>);
-		add(&byteswap_u64_impl, handleByteswap<64>);
+		add(&nautilus_std_rt_byteswap_u16, handleByteswap<16>);
+		add(&nautilus_std_rt_byteswap_u32, handleByteswap<32>);
+		add(&nautilus_std_rt_byteswap_u64, handleByteswap<64>);
 	}
 };
 

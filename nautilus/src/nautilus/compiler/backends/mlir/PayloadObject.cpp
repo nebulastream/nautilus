@@ -193,6 +193,12 @@ const std::unordered_map<std::string, void*>& systemSymbols() {
 		      "__popcountsi2"}) {
 			table.emplace(function, nullptr);
 		}
+#if defined(__APPLE__)
+		for (const char* function : {"bzero", "__bzero", "__exp10", "__exp10f", "__sincos_stret", "__sincosf_stret",
+		                             "memset_pattern4", "memset_pattern8", "memset_pattern16"}) {
+			table.emplace(function, nullptr);
+		}
+#endif
 		return table;
 	}();
 	return symbols;
@@ -277,6 +283,10 @@ PayloadObjectInfo inspectPayloadObject(std::span<const uint8_t> object) {
 		return {e.message, {}, {}};
 	}
 	return info;
+}
+
+bool isSystemSymbol(const std::string& name) {
+	return systemSymbols().contains(name);
 }
 
 void* systemSymbolAddress(const std::string& name) {

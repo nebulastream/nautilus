@@ -176,6 +176,7 @@ What host code needs besides the intrinsics is in a header of the plugin, which 
 | `nautilus/c/gpu.h` | the devices of the [GPU plugin](gpu.md) and their memory |
 | `nautilus/c/profiling.h` | [hardware counters and the sampler](profiling.md) |
 | `nautilus/c/cache.h` | engines with the [caches](cache-plugin.md) |
+| `nautilus/c/aot.h` | [compiling into an object for the linker](#compiling-ahead-of-time) |
 
 ## Names and runtime bindings
 
@@ -242,6 +243,28 @@ another process if every address in it has a name; `nautilus_image_inspect` tell
 bindings to provide. The namer that `nautilus_executable_save` takes names what has no name yet.
 [Engine and modules](engine.md) describes images in more detail. `nautilus_engine_load` also takes artifacts (images
 with native code), which only the C++ API writes; it may compile the image instead of using the native code.
+
+## Compiling ahead of time
+
+<!-- example-context
+#include <nautilus/c/engine.h>
+extern NautilusExecutableRef executable;
+-->
+
+```c
+#include <nautilus/c/aot.h>
+
+NautilusBytes object;
+NautilusString header;
+if (nautilus_executable_emit_object(executable, NULL, &object, &header) == NAUTILUS_OK) {
+	/* write both to files, compile a program with the header and link it with the object and nautilus-rt */
+	nautilus_bytes_dispose(object);
+	nautilus_string_dispose(header);
+}
+```
+
+This is in the plugin `aot`. `nautilus_ir_emit_object` does it for a module of `nautilus/c/ir.h` that is not compiled. What the module refers to must
+have names that the linker finds. [Compiling ahead of time](aot.md) describes the options and the limits.
 
 ## The intermediate representation
 

@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 /// The plugins with C functions of their own, and one of these functions.
-const PLUGINS: [(&str, &str); 5] = [
+const PLUGINS: [(&str, &str); 6] = [
     ("simd", "nautilus_simd_vector_bytes"),
     ("specialization", "nautilus_specialized_create"),
     ("gpu", "nautilus_gpu_device_is_available"),
     ("profiling", "nautilus_counters_create"),
     ("cache", "nautilus_engine_create_cached"),
+    ("aot", "nautilus_executable_emit_object"),
 ];
 
 fn main() {

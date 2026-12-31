@@ -30,10 +30,14 @@ fi
 
 merge_base=$(git merge-base "$base" HEAD)
 # Only what the build compiles: for any other file clang-tidy borrows the command of a neighbor, and reports the errors
-# of compiling, say, the AArch64 lowering for x86.
+# of compiling, say, the AArch64 lowering for x86. A test of nautilus_add_aot_library() includes headers that the build
+# generates (in `<name>-aot`): it is skipped in a build directory that is only configured.
 mapfile -t files < <(git diff --name-only --diff-filter=d "$merge_base" -- '*.cpp' | python3 -c '
-import json, os, sys
-built = {os.path.realpath(entry["file"]) for entry in json.load(open(sys.argv[1]))}
+import glob, json, os, re, sys
+def headers_missing(entry):
+    folders = re.findall(r"-(?:I|isystem) ?(\S+-aot)(?=\s|$)", entry["command"])
+    return any(not glob.glob(os.path.join(folder, "*.h")) for folder in folders)
+built = {os.path.realpath(entry["file"]) for entry in json.load(open(sys.argv[1])) if not headers_missing(entry)}
 for line in sys.stdin:
     name = line.strip()
     if "third_party/" not in name and os.path.realpath(name) in built:

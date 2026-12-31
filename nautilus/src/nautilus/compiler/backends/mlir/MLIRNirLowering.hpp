@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nautilus/compiler/backends/mlir/ExceptionPersonality.hpp"
+#include "nautilus/compiler/backends/mlir/SymbolPolicy.hpp"
 #include "nautilus/compiler/backends/mlir/intrinsics/MLIRBackendIntrinsic.hpp"
 #include "nautilus/compiler/backends/nir/NirBackend.hpp"
 #include "nautilus/nir/Artifact.hpp"
@@ -48,16 +49,9 @@ struct MLIRNirModule {
 	::mlir::OwningOpRef<::mlir::ModuleOp> module;
 	std::vector<std::string> proxySymbols;
 	std::vector<void*> proxyAddresses;
-	/// Of a persistable lowering: what the external symbols of the module refer to. `proxySymbols` is empty then.
+	/// Of a lowering with a symbol policy: what the external symbols of the module refer to. `proxySymbols` is empty
+	/// then.
 	std::vector<nir::PayloadImport> imports;
-};
-
-/// How the lowering refers to what lies outside the module.
-enum class NirLinkage {
-	/// Host addresses as constants, for code that this process compiles and runs.
-	InProcess,
-	/// Every reference is an external symbol that the import table describes (07 §2.1), for a native payload.
-	Persistable,
 };
 
 constexpr const char* PAYLOAD_THROW_ARITH = "nautilus_rt_throw_arith";
@@ -80,10 +74,13 @@ struct NirDebugInfo {
 /// `arith`, memory and pointers to `llvm`), with the checks of D10 and the saturating casts of D11 spelled out.
 /// `intrinsics` may be null. With `debug`, every operation carries a location in the text form and, in a function
 /// traced inside `region()`s, the nesting of the region (the module's debug sections, 13 §4.9). Verifies the result
-/// once. Throws if the module cannot be lowered. A `Persistable` lowering needs a module without imports.
+/// once. Throws if the module cannot be lowered.
+/// Without `symbols`, what lies outside the module is a host address, for code that this process compiles and runs.
+/// With it, every such reference is an external symbol with the name that the policy gives it, and `imports` of the
+/// result describes the symbols (07 §2.1); the module must have no imports of other modules.
 MLIRNirModule lowerNirToMLIR(::mlir::MLIRContext& context, const nir::Module& module,
                              const nirbackend::HostEnvironment& host, const engine::Options& options,
                              const MLIRIntrinsicManager* intrinsics, const NirDebugInfo* debug = nullptr,
-                             NirLinkage linkage = NirLinkage::InProcess);
+                             const SymbolPolicy* symbols = nullptr);
 
 } // namespace nautilus::compiler::mlir

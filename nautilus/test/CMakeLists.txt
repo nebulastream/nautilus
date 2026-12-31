@@ -13,6 +13,13 @@ add_library(nautilus-test-harness STATIC common/Golden.cpp common/LlvmIr.cpp com
 target_include_directories(nautilus-test-harness PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/common
         ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_link_libraries(nautilus-test-harness PUBLIC nautilus Catch2::Catch2WithMain)
+if (ENABLE_AOT_PLUGIN)
+    # the stage `aot`, and the driver of the linker for it
+    target_link_libraries(nautilus-test-harness PRIVATE nautilus-aot)
+    target_compile_definitions(nautilus-test-harness PRIVATE NAUTILUS_TEST_WITH_AOT
+            NAUTILUS_TEST_C_COMPILER="${CMAKE_C_COMPILER}")
+endif ()
+target_link_libraries(nautilus-test-harness PUBLIC ${CMAKE_DL_LIBS})
 if (ENABLE_LOGGING)
     target_link_libraries(nautilus-test-harness PUBLIC spdlog::spdlog)
 endif ()
@@ -83,6 +90,7 @@ endif ()
 add_subdirectory(val-tests)
 add_subdirectory(api-compat)
 add_subdirectory(nir-tests)
+add_subdirectory(rt-tests)
 add_subdirectory(extension-tests)
 add_subdirectory(pass-tests)
 add_subdirectory(compile-fail)

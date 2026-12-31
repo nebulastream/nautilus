@@ -15,11 +15,13 @@
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <functional>
+#include <map>
 #include <stdexcept>
 
 // payloads are ELF only
 #if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 #include "nautilus/compiler/backends/mlir/PayloadObject.hpp"
+#include "nautilus/compiler/backends/mlir/SymbolPolicy.hpp"
 
 namespace nautilus::engine {
 namespace {
@@ -408,6 +410,54 @@ TEST_CASE("Artifacts: any bytes in place of the object are read safely", "[artif
 		}
 		changed[i] = object[i];
 	}
+}
+
+// The names are in the code of every stored payload and in the documentation (07 §2.1).
+TEST_CASE("Artifacts: the symbols of the loader policy", "[artifact][payload]") {
+	using Use = compiler::mlir::SymbolReference::Use;
+	const auto& policy = compiler::mlir::loaderSymbolPolicy();
+	const nir::Module module;
+	CHECK(policy.external(module, {nir::ImportClass::Pointer, 3, Use::Call}) == "__nautilus_ptr_3");
+	CHECK(policy.external(module, {nir::ImportClass::Pointer, 3, Use::Call, 2}) == "__nautilus_ptr_3.2");
+	CHECK(policy.external(module, {nir::ImportClass::Pointer, 3, Use::Address}) == "__nautilus_ptr_3.addr");
+	CHECK(policy.external(module, {nir::ImportClass::Binding, 0, Use::Address}) == "__nautilus_bind_0.addr");
+	CHECK(policy.external(module, {nir::ImportClass::Data, 1, Use::Address}) == "__nautilus_data_1.addr");
+	CHECK(policy.external(module, {nir::ImportClass::Intrinsic, 12, Use::Call}) == "__nautilus_intr_12");
+	CHECK_THROWS_AS(policy.external(module, {nir::ImportClass::RuntimeHelper, 0, Use::Call}), std::logic_error);
+	CHECK(std::string(policy.personality()) == "nautilus_rt_personality");
+}
+
+TEST_CASE("Artifacts: a payload refers to the outside by the names of the loader policy", "[artifact][payload]") {
+	int64_t value = 0;
+	RuntimeBindings bindings;
+	auto state = bindings.bind<int64_t>("state", &value);
+	NautilusEngine engine(optionsFor("tbc"));
+	auto module = engine.createModule();
+	module.setRuntimeBindings(bindings);
+	module.registerFunction<val<int64_t>(val<int64_t>)>("f", [state](val<int64_t> x) -> val<int64_t> {
+		const auto table = constData(std::array<int64_t, 4> {5, 7, 11, 13});
+		*state.get() += table[x];
+		return throwsPastGuard(x) / *state.get();
+	});
+	const auto saved = saveArtifact(module.compile());
+	INFO(saved.ineligibleReason);
+	REQUIRE(saved.hasPayload());
+
+	const auto payload = nir::readArtifact(saved.bytes).artifact->payloads.at(0);
+	std::map<std::string, nir::ImportClass> imports;
+	for (const auto& import : payload.imports) {
+		CAPTURE(import.symbol);
+		CHECK(imports.emplace(import.symbol, import.cls).second);
+		if (import.cls == nir::ImportClass::Pointer) {
+			CHECK(import.symbol.starts_with("__nautilus_ptr_" + std::to_string(import.index)));
+		}
+	}
+	CHECK(imports.contains("__nautilus_ptr_0"));
+	CHECK(imports.at("__nautilus_bind_0.addr") == nir::ImportClass::Binding);
+	CHECK(imports.at("__nautilus_data_0.addr") == nir::ImportClass::Data);
+	CHECK(imports.at("nautilus_rt_throw_arith") == nir::ImportClass::RuntimeHelper);
+	CHECK(imports.at("nautilus_rt_personality") == nir::ImportClass::RuntimeHelper);
+	CHECK(compiler::mlir::inspectPayloadObject(payload.object).functions == std::vector<std::string> {"f"});
 }
 
 } // namespace nautilus::engine

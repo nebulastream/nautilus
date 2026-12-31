@@ -1,6 +1,7 @@
 #include "nautilus/compiler/CompilationPipeline.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Executable.hpp"
+#include "nautilus/Symbols.hpp"
 #include "nautilus/common/Deterministic.hpp"
 #include "nautilus/compiler/CompilationUnit.hpp"
 #include "nautilus/compiler/DumpHandler.hpp"
@@ -660,6 +661,16 @@ nirbackend::PayloadResult CompilationPipeline::compilePayload(const std::shared_
 	                                      nirbackend::hostEnvironmentFor(nullptr, moduleOptions)});
 }
 
+std::shared_ptr<const nir::Module> CompilationPipeline::runPasses(const std::shared_ptr<const nir::Module>& module,
+                                                                  const std::string& backendName,
+                                                                  const engine::ModuleOptions& moduleOptions,
+                                                                  const DumpHandler& dumpHandler,
+                                                                  std::vector<std::shared_ptr<const void>>& resources) {
+	auto unit = std::make_shared<CompilationUnit>();
+	unit->module = module;
+	return runLoweringPasses(unit, backendName, moduleOptions, nullptr, dumpHandler, false, resources)->module;
+}
+
 nirbackend::LoadedPayload CompilationPipeline::loadPayload(const std::shared_ptr<const nir::Module>& module,
                                                            const nir::Artifact& artifact,
                                                            const std::string& backendName,
@@ -689,6 +700,13 @@ nirbackend::PayloadResult CompilationPipeline::compilePayload(const std::shared_
                                                               CompilationStatistics*,
                                                               const nirbackend::CancellationToken*) {
 	return {nullptr, "compiler"};
+}
+
+std::shared_ptr<const nir::Module> CompilationPipeline::runPasses(const std::shared_ptr<const nir::Module>&,
+                                                                  const std::string&, const engine::ModuleOptions&,
+                                                                  const DumpHandler&,
+                                                                  std::vector<std::shared_ptr<const void>>&) {
+	throw RuntimeException("Jit not initialised");
 }
 
 nirbackend::LoadedPayload CompilationPipeline::loadPayload(const std::shared_ptr<const nir::Module>&,

@@ -14,4 +14,7 @@ void setAdapterThunks(engine::details::ImportDeclaration& import);
 /// their signature are left out. The imports of the result are those of the module.
 SealedModule makeCallable(std::shared_ptr<const nir::Module> module);
 
+/// Makes the adapters of @p module internal, so that nothing outside of it sees them.
+void hideAdapters(nir::Module& module);
+
 } // namespace nautilus::capi

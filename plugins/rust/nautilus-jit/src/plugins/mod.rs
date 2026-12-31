@@ -3,6 +3,8 @@ use crate::context::{current, reject, value};
 use crate::error::string_ref;
 use crate::sys;
 
+#[cfg(feature = "aot")]
+pub mod aot;
 #[cfg(feature = "builtin")]
 pub mod builtin;
 #[cfg(feature = "cache")]

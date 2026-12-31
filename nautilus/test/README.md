@@ -26,6 +26,7 @@ PROGRAM_TEST("expression-tests/addFive", addFive) {
 | `mlir`, `cpp`, `tbc`, `tbc-jit`, `asmjit` | the body, on each backend of the build, with every dump written and the IR verified after every pass |
 | `image` | the body, on the module that `loadModule` makes of what `saveModule` wrote, on another engine; saving it again gives the same bytes |
 | `artifact` | where the build has native payloads (`mlir` on Linux): the body, on what `loadModule` makes of what `saveArtifact` wrote; a payload has to be linked, not compiled again |
+| `aot` | on the same builds, with the plugin `aot`: the body, on the object that `aot::emit` makes, linked into a shared library by the system's linker. A program that cannot be compiled ahead of time must be refused with `NAUT-A003` (with `mlir.enableIntrinsics=false` also `NAUT-A005`), and runs from its module |
 | `llvm-ir` | with `-DENABLE_LLVM_IR_TEST=ON`: the LLVM IR is `data/<category>/llvm-ir/<name>.ll`, if there is such a file; `<name>.no-intrinsics.ll` is the one with `mlir.enableIntrinsics=false` |
 
 A bug that is in one backend fails one section, and a bug in the tracer fails all but `interpreter`: the first failing

@@ -26,7 +26,7 @@
 //! | Calls | [`invoke`], [`FunctionRef::call`], [`import`], [`symbol`] |
 //! | Compiling | [`Engine`], [`Module`], [`Executable`], [`Function`], [`DirectFunction`], [`Options`] |
 //! | Saving | [`Image`], [`Symbols`], [`Binding`] |
-//! | Plugins of Nautilus | the modules `simd`, `specialization`, `gpu` and `profiling`, and methods of [`Val`] and [`Ptr`] with `std` and `builtin` |
+//! | Plugins of Nautilus | the modules `simd`, `specialization`, `gpu`, `profiling` and `aot`, and methods of [`Val`] and [`Ptr`] with `std` and `builtin` |
 //!
 //! Host code that is not staged runs while the function is built. A Rust `for` over a fixed range unrolls the loop, and a
 //! Rust `if` on a host value decides what is compiled.

@@ -98,10 +98,10 @@ class Lowering {
 public:
 	Lowering(M::MLIRContext& context, const nir::Module& module, const nirbackend::HostEnvironment& host,
 	         const engine::Options& options, const MLIRIntrinsicManager* intrinsics, const NirDebugInfo* debug,
-	         NirLinkage linkage)
-	    : ctx_(context), m_(module), host_(host), intrinsics_(intrinsics), debug_(debug),
-	      persistable_(linkage == NirLinkage::Persistable), builderOwner_(std::make_unique<M::OpBuilder>(&context)),
-	      builder_(*builderOwner_), loc_(M::UnknownLoc::get(&context)) {
+	         const SymbolPolicy* symbols)
+	    : ctx_(context), m_(module), host_(host), intrinsics_(intrinsics), debug_(debug), symbols_(symbols),
+	      builderOwner_(std::make_unique<M::OpBuilder>(&context)), builder_(*builderOwner_),
+	      loc_(M::UnknownLoc::get(&context)) {
 		if (debug_ != nullptr) {
 			prepareDebugInfo();
 		}
@@ -155,8 +155,9 @@ private:
 	const nirbackend::HostEnvironment& host_;
 	const MLIRIntrinsicManager* intrinsics_;
 	const NirDebugInfo* debug_;
-	/// The code is a native payload: no address of this process may appear in it (07 §2.1).
-	const bool persistable_;
+	/// The names of what lies outside the module, if no address of this process may appear in the code (07 §2.1). Null
+	/// for code that this process runs, which has the addresses as constants.
+	const SymbolPolicy* const symbols_;
 	std::unique_ptr<M::OpBuilder> builderOwner_;
 	M::OpBuilder& builder_;
 	M::Location loc_;
@@ -447,34 +448,13 @@ private:
 		return M::LLVM::IntToPtrOp::create(builder_, loc_, ptrType(), M::ValueRange(constInt));
 	}
 
-	static std::string importName(nir::ImportClass cls, uint32_t index) {
-		const char* prefix = "";
-		switch (cls) {
-		case nir::ImportClass::Pointer:
-			prefix = "__nautilus_ptr_";
-			break;
-		case nir::ImportClass::Binding:
-			prefix = "__nautilus_bind_";
-			break;
-		case nir::ImportClass::Data:
-			prefix = "__nautilus_data_";
-			break;
-		case nir::ImportClass::Intrinsic:
-			prefix = "__nautilus_intr_";
-			break;
-		default:
-			throw RuntimeException("mlir: an import class without an index");
-		}
-		return prefix + std::to_string(index);
-	}
-
-	/// The address of an entry of the tables of the module: `address` as a constant, or for a payload an external
-	/// symbol that the loader binds (07 §2.1).
+	/// The address of an entry of the tables of the module: `address` as a constant, or an external symbol with the
+	/// name that the policy gives it.
 	M::Value importedAddress(nir::ImportClass cls, uint32_t index, const void* address) {
-		if (!persistable_) {
+		if (symbols_ == nullptr) {
 			return pointerConstant(address);
 		}
-		const auto name = importName(cls, index) + ".addr";
+		const auto name = symbols_->external(m_, {cls, index, SymbolReference::Use::Address});
 		auto global = module_.lookupSymbol<M::LLVM::GlobalOp>(name);
 		if (!global) {
 			M::OpBuilder::InsertionGuard guard(builder_);
@@ -504,8 +484,12 @@ private:
 
 	// ---- functions and externals ----------------------------------------------------------------------------
 
-	static std::string functionSymbol(const nir::Module& m, uint32_t f) {
-		return std::string(m.name(m.functions[f].nameId));
+	std::string functionName(uint32_t f) const {
+		return std::string(m_.name(m_.functions[f].nameId));
+	}
+
+	std::string functionSymbol(uint32_t f) const {
+		return symbols_ != nullptr ? symbols_->function(m_, f) : functionName(f);
 	}
 
 	void declareFunction(uint32_t f) {
@@ -515,10 +499,9 @@ private:
 		// the line of the `func` header, so that the DISubprogram of the function has one (a line of 0 means "none")
 		M::Location location = loc_;
 		if (debug_ != nullptr) {
-			location =
-			    M::NameLoc::get(builder_.getStringAttr(functionSymbol(m_, f)), fileLine(debug_->lines->function[f]));
+			location = M::NameLoc::get(builder_.getStringAttr(functionName(f)), fileLine(debug_->lines->function[f]));
 		}
-		auto function = M::func::FuncOp::create(builder_, location, functionSymbol(m_, f), type);
+		auto function = M::func::FuncOp::create(builder_, location, functionSymbol(f), type);
 		// the type of the C prototype: where the ABI has the caller extend a narrow argument, say so, so that the
 		// callee does not extend it again; the result is extended by the callee.
 		for (uint32_t p = 0; p < sig.paramCount; ++p) {
@@ -591,13 +574,15 @@ private:
 		return name;
 	}
 
-	/// The symbol of entry `index` in a payload, called with one signature and set of guarantees. Another combination
-	/// of the same entry is a declaration of its own, so it needs a symbol of its own; the import table resolves both.
-	std::string payloadCalleeName(nir::ImportClass cls, uint32_t index) {
-		const auto base = importName(cls, index);
-		auto name = base;
-		for (uint32_t n = 1; module_.lookupSymbol(name) != nullptr; ++n) {
-			name = base + "." + std::to_string(n);
+	/// The symbol that the policy gives entry `index`, called with one signature and set of guarantees. Another
+	/// combination of the same entry is a declaration of its own, so it needs a symbol of its own; the import table
+	/// resolves both.
+	std::string importedCalleeName(nir::ImportClass cls, uint32_t index) {
+		SymbolReference reference {cls, index, SymbolReference::Use::Call};
+		auto name = symbols_->external(m_, reference);
+		while (module_.lookupSymbol(name) != nullptr) {
+			++reference.declaration;
+			name = symbols_->external(m_, reference);
 		}
 		imports_.push_back({name, cls, index});
 		return name;
@@ -608,7 +593,7 @@ private:
 	std::string declareExternal(void* address, uint32_t signatureIndex, uint32_t attrs, uint32_t calleeIndex,
 	                            nir::ImportClass cls, uint32_t index) {
 		ExternalKey key {address, signatureIndex, attrs & nir::GUARANTEE_MASK};
-		if (persistable_) {
+		if (symbols_ != nullptr) {
 			// the identity is the table entry: two entries may have one address in this process and two in the next
 			key.address = reinterpret_cast<void*>((uintptr_t {static_cast<uint8_t>(cls)} << 32) + index);
 		}
@@ -616,7 +601,8 @@ private:
 			return it->second;
 		}
 		const auto& sig = m_.signatures[signatureIndex];
-		const auto name = persistable_ ? payloadCalleeName(cls, index) : externalName(address, key, calleeIndex);
+		const auto name =
+		    symbols_ != nullptr ? importedCalleeName(cls, index) : externalName(address, key, calleeIndex);
 		externalNames_.emplace(key, name);
 
 		M::OpBuilder::InsertionGuard guard(builder_);
@@ -647,7 +633,7 @@ private:
 		if (!passthrough.empty()) {
 			function->setDiscardableAttr("passthrough", M::ArrayAttr::get(&ctx_, passthrough));
 		}
-		if (!persistable_) {
+		if (symbols_ == nullptr) {
 			proxySymbols_.push_back(name);
 			proxyAddresses_.push_back(address);
 		}
@@ -661,7 +647,7 @@ private:
 	}
 
 	void declarePersonality() {
-		const char* name = persistable_ ? PAYLOAD_PERSONALITY : "__gxx_personality_v0";
+		const char* name = symbols_ != nullptr ? symbols_->personality() : "__gxx_personality_v0";
 		if (!personalitySet_) {
 			functions_[f_]->setDiscardableAttr("personality", M::FlatSymbolRefAttr::get(&ctx_, name));
 			personalitySet_ = true;
@@ -671,7 +657,7 @@ private:
 			builder_.setInsertionPointToStart(module_.getBody());
 			auto personalityType = M::LLVM::LLVMFunctionType::get(builder_.getI32Type(), {}, true);
 			M::LLVM::LLVMFuncOp::create(builder_, module_.getLoc(), name, personalityType);
-			if (persistable_) {
+			if (symbols_ != nullptr) {
 				imports_.push_back({name, nir::ImportClass::RuntimeHelper, 0});
 			}
 		}
@@ -789,7 +775,7 @@ private:
 	/// rethrows from it, so that this code only ever sees a native exception.
 	M::Value emitImportedCall(const nir::CalleeRecord& callee, const nir::SignatureRecord& sig,
 	                          llvm::ArrayRef<M::Value> args, uint32_t unwind) {
-		if (persistable_) {
+		if (symbols_ != nullptr) {
 			throw RuntimeException("mlir: a payload is compiled from a self-contained module, this one has imports");
 		}
 		if (host_.imports == nullptr) {
@@ -927,7 +913,7 @@ private:
 			return lowerFuncAddr(id, inst);
 		case N::BindAddr: {
 			void* address = host_.bindingAddress ? host_.bindingAddress(m_, inst.a) : nullptr;
-			if (address == nullptr && !persistable_) {
+			if (address == nullptr && symbols_ == nullptr) {
 				throw RuntimeException("mlir: the host supplies no address for binding #b" + std::to_string(inst.a));
 			}
 			bind(id, importedAddress(nir::ImportClass::Binding, inst.a, address));
@@ -944,7 +930,7 @@ private:
 				return;
 			}
 			bind(id, importedAddress(nir::ImportClass::Pointer, inst.a,
-			                         persistable_ ? nullptr : nirbackend::resolvePointer(m_, inst.a, host_)));
+			                         symbols_ != nullptr ? nullptr : nirbackend::resolvePointer(m_, inst.a, host_)));
 			return;
 		}
 		case N::Br: {
@@ -1113,7 +1099,7 @@ private:
 			function.setPrivate();
 			function->setDiscardableAttr("passthrough", M::ArrayAttr::get(&ctx_, {M::StringAttr::get(&ctx_, "noreturn"),
 			                                                                      M::StringAttr::get(&ctx_, "cold")}));
-			if (persistable_) {
+			if (symbols_ != nullptr) {
 				imports_.push_back({name, nir::ImportClass::RuntimeHelper, 0});
 			} else {
 				proxySymbols_.push_back(name);
@@ -1391,7 +1377,7 @@ private:
 
 	/// Expands the call with the handler registered for the native function at `address`, if there is one.
 	bool tryHandler(uint32_t id, void* address, llvm::ArrayRef<M::Value> args, llvm::ArrayRef<M::Type> results) {
-		if (intrinsics_ == nullptr) {
+		if (intrinsics_ == nullptr || address == nullptr) {
 			return false;
 		}
 		const auto* handler = intrinsics_->getIntrinsic(address);
@@ -1408,6 +1394,17 @@ private:
 		return true;
 	}
 
+	/// The native function of a `pointers` entry, by whose address a handler is found. Null for a name that this
+	/// process does not know, if the code refers to it by a symbol: then no handler here is for it.
+	void* calleeAddress(uint32_t index) const {
+		const auto& pointer = m_.pointers.at(index);
+		if (symbols_ != nullptr && pointer.mode == static_cast<uint8_t>(nir::PointerMode::PortableByName) &&
+		    (!host_.resolveSymbol || host_.resolveSymbol(m_.name(pointer.nameId)) == nullptr)) {
+			return nullptr;
+		}
+		return nirbackend::resolvePointer(m_, index, host_);
+	}
+
 	void lowerCall(uint32_t id, const nir::Inst& inst) {
 		const auto& callee = m_.callees.at(inst.a);
 		const auto& sig = m_.signatures[callee.signature];
@@ -1419,10 +1416,10 @@ private:
 		std::string symbol;
 		switch (static_cast<CalleeKind>(callee.kind)) {
 		case CalleeKind::Internal:
-			symbol = functionSymbol(m_, callee.target);
+			symbol = functionSymbol(callee.target);
 			break;
 		case CalleeKind::External: {
-			void* address = nirbackend::resolvePointer(m_, callee.target, host_);
+			void* address = calleeAddress(callee.target);
 			// a handler registered by the address of a native function expands calls of it, whether or not the
 			// extension registry knows the function as an intrinsic
 			if (tryHandler(id, address, args, results)) {
@@ -1463,13 +1460,14 @@ private:
 		const auto& callee = m_.callees.at(inst.a);
 		switch (static_cast<CalleeKind>(callee.kind)) {
 		case CalleeKind::External:
-			bind(id, importedAddress(nir::ImportClass::Pointer, callee.target,
-			                         persistable_ ? nullptr : nirbackend::resolvePointer(m_, callee.target, host_)));
+			bind(id,
+			     importedAddress(nir::ImportClass::Pointer, callee.target,
+			                     symbols_ != nullptr ? nullptr : nirbackend::resolvePointer(m_, callee.target, host_)));
 			return;
 		case CalleeKind::Internal: {
 			// the function is a func.func of this module: `func.constant` of it, behind a helper function so that
 			// convert-func-to-llvm turns it into the address of the llvm.func
-			const auto name = functionSymbol(m_, callee.target);
+			const auto name = functionSymbol(callee.target);
 			auto functionType = functions_[callee.target].getFunctionType();
 			const auto helper = "__nautilus_fptr_" + name;
 			if (!module_.lookupSymbol<M::func::FuncOp>(helper)) {
@@ -1580,8 +1578,9 @@ private:
 
 MLIRNirModule lowerNirToMLIR(M::MLIRContext& context, const nir::Module& module,
                              const nirbackend::HostEnvironment& host, const engine::Options& options,
-                             const MLIRIntrinsicManager* intrinsics, const NirDebugInfo* debug, NirLinkage linkage) {
-	return Lowering(context, module, host, options, intrinsics, debug, linkage).run();
+                             const MLIRIntrinsicManager* intrinsics, const NirDebugInfo* debug,
+                             const SymbolPolicy* symbols) {
+	return Lowering(context, module, host, options, intrinsics, debug, symbols).run();
 }
 
 } // namespace nautilus::compiler::mlir

@@ -15,6 +15,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 | `profiling` | in-process perf counters and sampling (Linux) |
 | `rust` | not a library but a cargo workspace: the Rust API on `libnautilus-c` (`docs/rust-api.md`; `ENABLE_RUST_PLUGIN`, off by default) |
 | `cache` | finds the code of a module again, in memory and on disk (`docs/cache-plugin.md`; `ENABLE_CACHE_PLUGIN`, off by default, on in the presets) |
+| `aot` | compiles modules ahead of time into objects and C headers for programs that link `nautilus-rt` only (`docs/aot.md`): the library, `nautilus_add_aot_library()`, and the tool `nautilus-aot` (target `nautilus-aot-tool`) |
 | `wasm` | WebAssembly modules from compiled modules (`docs/wasm.md`; `ENABLE_WASM_PLUGIN`, off by default, on in the presets) |
 | `lint` | clang-tidy checks of the C++ code of users, no runtime library (`plugins/lint/README.md`; `ENABLE_LINT_PLUGIN`, off by default, needs `libclang-<version>-dev`) |
 | `wasm/engine` | the build of Nautilus itself for WebAssembly: the backend `wasm`, and a JavaScript API on the C API (`docs/wasm-engine.md`; with Emscripten only) |

@@ -15,12 +15,11 @@ struct int128_data {
 
 // The runtime helpers, which define the semantics (04 §3.3). They take the addresses of 128-bit operands, and the
 // address of a 128-bit result as the first parameter; the result does not alias an operand.
+// Division and remainder are in the library `nautilus-builtin-rt` (src/rt/).
 void int128_make_impl(int128_data* out, uint64_t low, int64_t high);
 void int128_add_impl(int128_data* out, const int128_data* a, const int128_data* b);
 void int128_sub_impl(int128_data* out, const int128_data* a, const int128_data* b);
 void int128_mul_impl(int128_data* out, const int128_data* a, const int128_data* b);
-void int128_div_impl(int128_data* out, const int128_data* a, const int128_data* b);
-void int128_rem_impl(int128_data* out, const int128_data* a, const int128_data* b);
 void int128_and_impl(int128_data* out, const int128_data* a, const int128_data* b);
 void int128_or_impl(int128_data* out, const int128_data* a, const int128_data* b);
 void int128_xor_impl(int128_data* out, const int128_data* a, const int128_data* b);

@@ -1,8 +1,15 @@
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_vector.hpp>
 #include <cmath>
+#include <nautilus/Engine.hpp>
+#include <nautilus/config.hpp>
+#include <nautilus/link/ModuleRegistry.hpp>
+#include <nautilus/nir/Module.hpp>
+#include <nautilus/std/cmath.h>
 #include <string>
+#include <vector>
 
 using namespace nautilus;
 
@@ -22,7 +29,8 @@ TEST_CASE("the math intrinsics are registered without a backend", "[std][intrins
 			CHECK((info->attrs & ext::AttrNoUnwind) != 0);
 		}
 	}
-	for (auto name : {"std.pow_f64", "std.atan2_f32", "std.copysign_f64"}) {
+	for (auto name :
+	     {"std.pow_f64", "std.atan2_f32", "std.copysign_f64", "std.fmod_f32", "std.fmin_f64", "std.fmax_f32"}) {
 		auto id = registry.findIntrinsic(name);
 		REQUIRE(id.has_value());
 		CHECK(registry.intrinsic(*id)->signature.size() == 3);
@@ -36,6 +44,50 @@ TEST_CASE("the math intrinsics are registered without a backend", "[std][intrins
 	CHECK(registry.findIntrinsic("std.abs_i32").has_value());
 	CHECK(registry.findIntrinsic("std.abs_i64").has_value());
 }
+
+// without tracing a function is interpreted and has no NIR whose callees could be looked at
+#ifdef ENABLE_TRACING
+namespace {
+
+/// The names of the registered intrinsics whose fallback `function`, compiled alone, calls.
+template <class Function>
+std::vector<std::string> intrinsicsCalledBy(Function function) {
+	static int counter = 0;
+	const auto name = "std.test.math" + std::to_string(counter++);
+	engine::NautilusEngine engine;
+	auto module = engine.createModule(name);
+	module.registerFunction("f", function);
+	auto compiled = module.compile();
+	const auto nir = engine.moduleRegistry()->find(name)->module();
+	const auto& registry = ext::ExtensionRegistry::instance();
+	std::vector<std::string> names;
+	for (const auto& pointer : nir->pointers) {
+		if (const auto id = registry.findIntrinsicByFallback(reinterpret_cast<const void*>(pointer.address))) {
+			names.push_back(registry.intrinsic(*id)->name);
+		}
+	}
+	return names;
+}
+
+} // namespace
+
+// A backend finds the lowering of a call by the address of the callee, and the optimizer its attributes. A wrapper that
+// invokes another function than the one the intrinsic is registered with (`std::fmaf` and
+// `std::fma(float, float, float)` are two functions with libstdc++) is therefore an ordinary call of the C library.
+TEST_CASE("the float wrappers of the registered math functions call the registered fallback", "[std][intrinsic]") {
+	using Catch::Matchers::VectorContains;
+	CHECK_THAT(intrinsicsCalledBy(+[](val<float> x, val<float> y, val<float> z) { return fma(x, y, z); }),
+	           VectorContains(std::string("std.fma_f32")));
+	CHECK_THAT(intrinsicsCalledBy(+[](val<double> x, val<double> y, val<double> z) { return fma(x, y, z); }),
+	           VectorContains(std::string("std.fma_f64")));
+	CHECK_THAT(intrinsicsCalledBy(+[](val<float> x) { return exp2(x); }), VectorContains(std::string("std.exp2_f32")));
+	CHECK_THAT(intrinsicsCalledBy(+[](val<double> x) { return exp2(x); }), VectorContains(std::string("std.exp2_f64")));
+	CHECK_THAT(intrinsicsCalledBy(+[](val<float> x) { return rint(x); }), VectorContains(std::string("std.rint_f32")));
+	CHECK_THAT(intrinsicsCalledBy(+[](val<float> x) { return rintf(x); }), VectorContains(std::string("std.rint_f32")));
+	CHECK_THAT(intrinsicsCalledBy(+[](val<float> x) { return sin(x); }), VectorContains(std::string("std.sin_f32")));
+}
+
+#endif
 
 TEST_CASE("the atomic intrinsics are registered and conservative", "[std][intrinsic]") {
 	auto& registry = ext::ExtensionRegistry::instance();

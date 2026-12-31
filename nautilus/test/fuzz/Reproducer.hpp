@@ -226,9 +226,11 @@ inline void attachReproducer(const std::string& backend, std::string config, con
 	if (reproducerPrefix().empty()) {
 		return;
 	}
-	// the save/load mode checks the same kernel once more under a label of its own
-	if (const auto suffix = config.find("+save-load"); suffix != std::string::npos) {
-		config.resize(suffix);
+	// the save/load and the ahead-of-time mode check the same kernel once more under a label of their own
+	for (const char* mode : {"+save-load", "+aot"}) {
+		if (const auto suffix = config.find(mode); suffix != std::string::npos) {
+			config.resize(suffix);
+		}
 	}
 	const auto it = currentReproducers().find(backend + "|" + config);
 	if (it == currentReproducers().end()) {

@@ -1,6 +1,5 @@
 #include "nautilus/compiler/backends/nir/NirRuntime.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
-#include "nautilus/exceptions/ArithmeticException.hpp"
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -8,16 +7,12 @@
 
 namespace nautilus::compiler::nirbackend {
 
-void nautilus_rt_throw_arith() {
-	throw ArithmeticException("integer division or remainder by zero, or the minimum divided by -1");
-}
-
 void* throwArithThunk() {
 	return reinterpret_cast<void*>(&captureThrowingCall<void>);
 }
 
 void* throwArithTarget() {
-	return reinterpret_cast<void*>(&nautilus_rt_throw_arith);
+	return reinterpret_cast<void*>(&::nautilus_rt_throw_arith);
 }
 
 std::unordered_set<std::string> functionsNeedingCapture(const nir::Module& module) {
@@ -61,14 +56,6 @@ std::unordered_set<std::string> functionsNeedingCapture(const nir::Module& modul
 		}
 	}
 	return names;
-}
-
-float nautilus_rt_fmod_f32(float a, float b) {
-	return std::fmod(a, b);
-}
-
-double nautilus_rt_fmod_f64(double a, double b) {
-	return std::fmod(a, b);
 }
 
 namespace {

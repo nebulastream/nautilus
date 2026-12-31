@@ -1,0 +1,7 @@
+nir 1.0
+pointer #p0 = address local 4096 raw
+func export @address : () -> ptr {
+^b0():
+  %0 = ptr.const #p0
+  ret %0
+}

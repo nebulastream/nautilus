@@ -10,7 +10,12 @@
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/conversion/Conversion.hpp"
 #include "nautilus/nir/Printer.hpp"
+#include <cstdlib>
 #include <regex>
+#include <sstream>
+#endif
+#ifdef NAUTILUS_TEST_WITH_AOT
+#include "LinkAheadOfTime.hpp"
 #endif
 
 namespace nautilus::testing {
@@ -115,6 +120,36 @@ engine::CompiledModule reloadSaved(const engine::CompiledModule& compiled, engin
 	}
 	return loaded;
 }
+
+#ifdef NAUTILUS_TEST_WITH_AOT
+void nameEveryAddress(engine::NautilusEngine& engine) {
+	testing::nameEveryAddress(engine);
+}
+
+void* linkAheadOfTime(const engine::CompiledModule& compiled, std::shared_ptr<void>& library) {
+	aot::Emitted emitted;
+	try {
+		emitted = aot::emit(compiled);
+	} catch (const aot::EmitError& e) {
+		// A value that depends on this process. Every address has a name here, so that the other codes would be
+		// mistakes. An intrinsic for which the backend has code needs no link name, unless that code is switched off.
+		const auto& options = compiled.getState()->compileOptions;
+		const bool calls = options != nullptr && !options->getOptionOrDefault("mlir.enableIntrinsics", true);
+		for (const auto& diagnostic : e.diagnostics()) {
+			INFO(e.what());
+			REQUIRE((diagnostic.code == "NAUT-A003" || (calls && diagnostic.code == "NAUT-A005")));
+		}
+		return nullptr;
+	}
+	const LinkedModule linked(emitted);
+	library = linked.library();
+	return linked.function("execute");
+}
+#else
+void* linkAheadOfTime(const engine::CompiledModule&, std::shared_ptr<void>&) {
+	throw std::logic_error("this build has no aot plugin");
+}
+#endif
 
 struct EvaluatedProgram::State {
 	explicit State(nir::Module ssa) : module(std::move(ssa)), evaluator(module) {
@@ -225,7 +260,8 @@ constexpr bool HAS_PAYLOADS =
     false;
 #endif
 
-/// The stages `image` and `artifact`: the functions run from what `saveModule` and `saveArtifact` wrote.
+/// The stages `image`, `artifact` and `aot`: the functions run from what `saveModule`, `saveArtifact` and `aot::emit`
+/// made.
 void runSavedStages(const std::function<void(Stage&)>& body, const ProgramOptions& options) {
 	const auto runsOn = [&](const std::string& backend) {
 		return std::find(options.notOn.begin(), options.notOn.end(), backend) == options.notOn.end();
@@ -267,6 +303,14 @@ void runSavedStages(const std::function<void(Stage&)>& body, const ProgramOption
 			Stage stage("artifact", engine, loader, true);
 			body(stage);
 		}
+#ifdef NAUTILUS_TEST_WITH_AOT
+		SECTION("aot") {
+			auto engine = engineFor(backend);
+			details::nameEveryAddress(engine);
+			auto stage = Stage::aheadOfTime(engine);
+			body(stage);
+		}
+#endif
 	}
 }
 

@@ -32,14 +32,16 @@ TRACING_UNIT = "nautilus-tracing-unit-tests"
 VALUE = "nautilus-value-tests"
 COMMON = "nautilus-common-tests"
 NIR = "nautilus-nir-tests"
+RT = "nautilus-rt-tests"
+AOT = ["nautilus-aot-tests", "nautilus-aot-linked-tests"]
 EXTENSION = "nautilus-extension-tests"
 C_API = "nautilus-c-api-tests"
 API_COMPAT = "nautilus-api-compat-tests"
 PLUGINS = {
     "c-api": [C_API],
-    "std": ["nautilus-std-tests"],
+    "std": ["nautilus-std-tests", "nautilus-std-aot-linked-tests"],
     "simd": ["nautilus-simd-tests", "nautilus-simd-nir-tests"],
-    "builtin": ["nautilus-builtin-tests"],
+    "builtin": ["nautilus-builtin-tests", "nautilus-builtin-aot-linked-tests"],
     "specialization": ["nautilus-specialization-tests"],
     "inlining": ["nautilus-inlining-tests"],
     "profiling": ["nautilus-profiling-tests"],
@@ -49,6 +51,7 @@ PLUGINS = {
     "wasm": ["nautilus-wasm-tests", "nautilus-wasm-plugin-tests", "nautilus-nir-wasm",
              "nautilus-wasm-example"],
     "lint": ["nautilus-lint-tests"],
+    "aot": [*AOT, "nautilus-aot-tool-tests"],
 }
 # targets that a default (`dev`) configure does not build
 OPTIONAL = {
@@ -56,14 +59,17 @@ OPTIONAL = {
     "nautilus-gpu-source-tests", "nautilus-gpu-tracing-tests", "nautilus-gpu-codegen-tests",
     "nautilus-gpu-fuzz-replay", "nautilus-gpu-benchmark", "nautilus-api-compat-gpu-tests",
     "nautilus-cache-gpu-tests", "nautilus-lint-tests", "nautilus-simd-llvm-ir-test", "nautilus-inlining-llvm-ir-test",
+    "nautilus-std-aot-linked-tests", "nautilus-builtin-aot-linked-tests", "nautilus-aot-linked-tests",
+    "nautilus-aot-tool-tests",
 }
-ALL = sorted({EXECUTION, PROGRAM, TRACING_UNIT, VALUE, COMMON, NIR, EXTENSION}
+ALL = sorted({EXECUTION, PROGRAM, TRACING_UNIT, VALUE, COMMON, NIR, RT, EXTENSION}
              | {t for ts in PLUGINS.values() for t in ts if t not in OPTIONAL})
 
 FORMAT_CHECK = "./format.sh"
 DOC_CHECK = "python3 tools/doc-check/doc-check.py"
 RUST_TEST = "ctest --test-dir build/<ENABLE_RUST_PLUGIN=ON> -R nautilus-rust-tests --output-on-failure  # docs/rust-api.md"
 WASM_TEST = "cmake --preset wasm && cmake --build --preset wasm && ctest --preset wasm  # docs/wasm-engine.md"
+PACKAGE_TEST = "ctest --test-dir build/<preset> -R package-consumer --output-on-failure"
 RUST_BINDINGS = "plugins/rust/bindgen/generate.sh --check"
 PLAYGROUND_TEST = "npm --prefix tools/playground/server test"
 DOC_EXAMPLES = "cmake --build build/dev --target nautilus-doc-examples"
@@ -103,6 +109,8 @@ RULES = [
     (r"^nautilus/src/nautilus/link/", [EXECUTION], []),
     (r"^nautilus/src/nautilus/common/", [COMMON, EXECUTION], []),
     (r"^nautilus/src/nautilus/(exceptions/|logging\.)", [COMMON, EXECUTION], []),
+    # nautilus-rt: the helpers and the exception types that link without the core
+    (r"^nautilus/src/nautilus/(rt/|exceptions/)", [RT, EXECUTION], []),
     (r"^nautilus/src/nautilus/extensions/", [EXTENSION, EXECUTION], []),
     (r"^nautilus/src/nautilus/api/", [VALUE, EXECUTION], []),
     (r"^nautilus/src/", [EXECUTION, PROGRAM], []),
@@ -114,6 +122,11 @@ RULES = [
     (r"^nautilus/test/common/", ALL, []),
     (r"^nautilus/test/nir-tests/compat/", [EXECUTION], []),
     (r"^nautilus/test/nir-tests/(?!compat/)", [NIR], []),
+    (r"^nautilus/test/rt-tests/", [RT], []),
+    (r"^nautilus/(include/nautilus|src/nautilus)/rt/", AOT, []),
+    (r"^nautilus/src/nautilus/compiler/backends/mlir/", AOT, []),
+    # the stage `aot`
+    (r"^plugins/aot/(src|include|tool)/", [PROGRAM], []),
     (r"^nautilus/src/nautilus/(persist/|compiler/ModuleCache|compiler/TieredCompiler)", ["nautilus-cache-tests"], []),
     (r"^nautilus/test/extension-tests/", [EXTENSION], []),
     (r"^nautilus/test/api-compat/", [API_COMPAT], []),
@@ -126,6 +139,8 @@ RULES = [
     (r"^plugins/simd/test/(data/|VectorLLVMIR)", ["nautilus-simd-llvm-ir-test"], []),
     (r"^plugins/inlining/test/(data/|LLVMIR)", ["nautilus-inlining-llvm-ir-test"], []),
     # tools and vendored code
+    (r"^(plugins/aot/(src|cmake|tool)/|cmake/NautilusPluginRuntime)", [*AOT, "nautilus-aot-tool-tests"], [PACKAGE_TEST]),
+    (r"^(nautilus/test/package/|cmake/nautilusConfig)", [], [PACKAGE_TEST]),
     (r"^tools/nir-opt/", ["nautilus-nir-opt", NIR], []),
     (r"^tools/nir-run/", ["nautilus-nir-run", NIR], []),
     (r"^tools/playground/server/.*\.(ts|json)$", [], [PLAYGROUND_TEST]),
@@ -223,8 +238,11 @@ def self_test():
         (["nautilus/src/nautilus/compiler/TieredCompiler.cpp"], [EXECUTION, PROGRAM, "nautilus-cache-tests"], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/link/ModuleRegistry.cpp"], [EXECUTION, PROGRAM], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/common/Arena.cpp"], [COMMON, EXECUTION, PROGRAM], [FORMAT_CHECK]),
+        (["nautilus/src/nautilus/rt/Runtime.cpp"], [*AOT, EXECUTION, PROGRAM, RT], [FORMAT_CHECK]),
+        (["plugins/aot/src/Emit.cpp"], [*AOT, PROGRAM, "nautilus-aot-tool-tests"], [FORMAT_CHECK, PACKAGE_TEST]),
+        (["nautilus/test/rt-tests/RtTest.cpp"], [RT], [FORMAT_CHECK]),
         (["nautilus/include/nautilus/val.hpp"], ALL, [FORMAT_CHECK]),
-        (["plugins/std/src/string.cpp"], ["nautilus-std-tests"], [FORMAT_CHECK]),
+        (["plugins/std/src/string.cpp"], ["nautilus-std-aot-linked-tests", "nautilus-std-tests"], [FORMAT_CHECK]),
         (["plugins/simd/include/nautilus/simd.hpp"], ["nautilus-simd-nir-tests", "nautilus-simd-tests"], [FORMAT_CHECK]),
         (["plugins/cache/src/Cache.cpp"], ["nautilus-cache-tests", "nautilus-cache-gpu-tests"], [FORMAT_CHECK]),
         (["plugins/wasm/src/WasmLowering.cpp"], ["nautilus-nir-wasm", "nautilus-wasm-example", "nautilus-wasm-plugin-tests",
@@ -243,6 +261,7 @@ def self_test():
         (["docs/getting-started.md"], [], [DOC_EXAMPLES]),
         (["docs/plans/nautilus-0.4/00-overview.md"], [], []),
         (["tools/doc-check/doc-check.py"], [], [DOC_CHECK]),
+        (["plugins/aot/tool/main.cpp"], [*AOT, PROGRAM, "nautilus-aot-tool-tests"], [FORMAT_CHECK, PACKAGE_TEST]),
         (["tools/nir-opt/main.cpp"], ["nautilus-nir-opt", NIR], [FORMAT_CHECK]),
         (["third_party/xxhash/xxhash.h"], [NIR], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/brand_new_dir/x.cpp"], [EXECUTION, PROGRAM], [FORMAT_CHECK]),

@@ -6,6 +6,7 @@ Every problem that Nautilus finds in a program or a module has a stable code. Th
 |---|---|---|
 | [`NAUT-T`](#tracing-naut-t) | tracing a function | an exception, or an entry of the compilation statistics |
 | [`NAUT-G`](#device-code-naut-g) | compiling a kernel (GPU plugin) | `gpu::GPUCompileError` |
+| [`NAUT-A`](#ahead-of-time-naut-a) | compiling a module ahead of time (`aot::emit`) | `aot::EmitError`, which has every finding |
 | [`NIR-V`](#verifier-nir-v) | the verifier of the intermediate representation | an exception when a compilation with `tracing.verifyNir=true` or a module of the C API is wrong; the output of `nautilus-nir-opt` |
 | [`NIR-L`](#images-nir-l) | loading a saved module | `ImageError`; with a cache, the module is compiled again |
 | [`NIR-P`](#text-nir-p) | reading the text form | the output of `nautilus-nir-opt` and `nautilus-nir-run` |
@@ -57,6 +58,24 @@ The message names the function and, if it was recorded, the source line. See [gp
 | `NAUT-G007` | uses what Metal does not have: `double`, 64-bit atomics, more than 30 pointer parameters, some mathematical functions | Use `float` and 32-bit atomics; pass a pointer to a struct. |
 | `NAUT-G008` | on Metal, a pointer variable points to device memory on one path and to shared memory on another | Use two variables. |
 | `NAUT-G009` | on Metal, a kernel uses a host address | Pass it as an argument. |
+
+## Ahead of time (`NAUT-A`)
+
+`aot::emit` of the [plugin `aot`](aot.md) makes an object that another program links. It refuses what is valid only in the
+process that traced the module, or what a linker has no name for. `EmitError::diagnostics()` has every finding with a
+hint, and the message names the function and, if it was recorded, the source line.
+
+| Code | Meaning: the module ... | Fix |
+|---|---|---|
+| `NAUT-A001` | uses the address of a function or an object that has no name, since the engine has no namer. | Give the function external linkage, export the symbols of the generating program (`-rdynamic`, in CMake `ENABLE_EXPORTS`) and install `aot::linkSymbolNamer()` and `dlSymbolResolver()` before the first compile. Or name it with a `SymbolTable`, and define that symbol in the application. |
+| `NAUT-A002` | uses the address of a function or an object that the namer of the engine does not know. Typically `invoke` of a `static` function or a lambda. The module has a build id and an offset for it, which only a loader understands. | As for `NAUT-A001`. |
+| `NAUT-A003` | contains a value that is an address of this process: a pointer that was cast to an integer, or one that a plugin puts into the code. | Pass the value as a parameter. |
+| `NAUT-A004` | has a name that cannot be a symbol, an exported function that cannot be declared in C, or one with the name of a function that the module calls or of a library function. | Use the mangled or `extern "C"` name; register the function under another name, or set `EmitOptions::prefix`. |
+| `NAUT-A005` | calls an intrinsic for which the backend has no code of its own; its function has no link name. | Register it with one (`IntrinsicInfo::linkName`), or call a function with external linkage instead. |
+| `NAUT-A006` | exports a function that takes or returns a value of an extension type, such as a vector. | Pass it by pointer. |
+| `NAUT-A007` | has no NIR, since it runs interpreted; or this build has no `mlir` backend, or makes no objects on this platform. | Compile with `engine.compilation=true`, with a build that has `mlir`, on Linux or Apple silicon. |
+| `NAUT-A008` | is compiled with `mlir.inline_invoke_calls`: the inlining plugin would copy code of this process into the object. | Compile it without the option. |
+| `NAUT-A009` | takes the address of a function that uses a runtime binding, directly or in what it calls. The binding is a parameter of the function, which a call through the address does not pass. | Set `EmitOptions::bindings` to `Symbols`, or pass the function what it needs. |
 
 ## Verifier (`NIR-V`)
 

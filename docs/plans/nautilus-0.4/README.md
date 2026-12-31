@@ -165,6 +165,7 @@ Details and rationale: [02-nir.md](02-nir.md).
 | 18 | [Rust API](18-rust-api.md) | Implemented: a Rust crate on the C API, as a plugin: `Val<T>`, `Var<T>`, control flow with closures, `invoke` of Rust functions, safe slices, an optional macro for native syntax, the plugins | 09 |
 | 19 | [Code quality after the cut-over](19-code-quality.md) | Plan: what an audit of every component found, and the order of the work: gates and hygiene, one source of truth for the encoding of NIR, for names, options and errors, then the split of the large files, then plugins and tests | all |
 | 20 | [Function tiering](20-function-tiering.md) | Implemented: functions are promoted one by one when they are hot (`engine.tiered.promotion=hot`, the default), from a slice of the module; specialized variants for the integer arguments that steer a function, with guards in the handles | 11, 03, the specialization plugin |
+| 21 | [Ahead-of-time compilation](21-aot.md) | Proposal, outside the 0.4.0 release plan: a traced module as a relocatable object and a C header that link without the engine; link-symbol policy on the payload lowering, bindings as a context argument, `nautilus-rt`, `NAUT-A` diagnostics, the generator pattern for builds | 07, 05 |
 | — | [Validation of 0.4.0](validation-0.4.0.md) | The release criteria of §6: what holds, what is open and what it needs | — |
 | — | [P0 baseline](p0-baseline.md) | Measurements behind this design | design study (closed #562) |
 

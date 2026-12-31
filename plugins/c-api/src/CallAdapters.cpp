@@ -180,4 +180,13 @@ SealedModule makeCallable(std::shared_ptr<const nir::Module> module) {
 	return result;
 }
 
+void hideAdapters(nir::Module& module) {
+	const auto adapters = findAdapters(module);
+	for (auto& function : module.functions) {
+		if (adapters.contains(std::string(module.name(function.nameId)))) {
+			function.visibility = static_cast<uint8_t>(nir::Visibility::Internal);
+		}
+	}
+}
+
 } // namespace nautilus::capi

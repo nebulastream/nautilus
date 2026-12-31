@@ -32,6 +32,9 @@ From a static initializer: the first engine, parse or image load freezes the reg
       with it loads and runs on the fallbacks, except in the signature of an exported function (`NIR-L017`).
 - [ ] `TypeInfo::regClass`: `MultiPart` with `parts` 64-bit words, which the expansions work on, or a slot type (`Vector`, …)
       whose values are addresses after legalization.
+- [ ] An intrinsic that can stay a call has a `linkName`, and its fallback is `extern "C"`, called `nautilus_<plugin>_rt_*`
+      and in the library that `nautilus_plugin_runtime()` makes; without one, code that calls it cannot be compiled ahead
+      of time (`NAUT-A005`).
 - [ ] `ExtOpInfo::sig` states the operand and result types; `shape` the fields that hold them.
 - [ ] The **native fallback defines the semantics**. (An operation without one, nor an `expand`, needs a required pass at
       `legalization` that replaces it where a target lacks it, and `ExtOpInfo::legalizedByPass`; see `simd.legalize`.) It has the pointer convention: `void f(R* out, const A* a, int64_t b)`,
