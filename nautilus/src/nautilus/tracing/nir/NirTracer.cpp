@@ -59,6 +59,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	copyTags_.clear();
 	checkOperands_ = options.getOptionOrDefault("tracing.checkOperands", true);
 	shortCircuit_ = options.getOptionOrDefault("tracing.shortCircuit", false);
+	requireExplicit_ = options.getOptionOrDefault("tracing.requireExplicitControlFlow", false);
 	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);
 	loops_.clear();
 	diagnosticsMode_ = diagnosticsMode(options);
@@ -108,7 +109,8 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		entryBlock_ = 0;
 		parent_ = nullptr;
 		kind_ = ScopeKind::Function;
-		optimistic_ = false;
+		// without implicit branches no scope runs again, so none needs snapshots
+		optimistic_ = requireExplicit_;
 		loops_.clear();
 		try {
 			runScope(wrapperFunc);
@@ -251,7 +253,7 @@ void NirTracer::runScope(std::function<void()>& body) {
 	unwindEnabled_ = session_->unwindPaused_;
 	unwindThrown_ = false;
 	restart_ = false;
-	if (optimistic_) {
+	if (optimistic_ && !session_->requireExplicit_) {
 		checkpoint_ = state->trace.checkpoint(entryBlock_);
 	}
 #if defined(__clang__)
@@ -281,7 +283,7 @@ void NirTracer::runScope(std::function<void()>& body) {
 		if (parent_ == nullptr) {
 			endPass();
 		}
-		if (optimistic_ && session_->forceRestarts_) {
+		if (checkpoint_ && session_->forceRestarts_) {
 			restart_ = true; // the test mode: every optimistic scope starts over once, to exercise the rollback
 		}
 		if (restart_) {
@@ -331,6 +333,11 @@ Snapshot NirTracer::recordSnapshot(bool force) {
 		return {};
 	}
 	++session_->stats_.snapshots;
+	if (session_->requireExplicit_) {
+		// the key of a construct, see `rejectImplicitLoop`. Nothing merges, so the condition that is alive here is a
+		// new value in every iteration of a native loop: with the alive values the key would never repeat
+		return {state->tagRecorder.createTag(), hashStaticVector(staticVars)};
+	}
 	return {state->tagRecorder.createTag(), hashStaticVector(staticVars) ^ aliveVars.hash()};
 }
 
@@ -803,6 +810,9 @@ bool NirTracer::traceBool(TypedValueRef value, double probability) {
 		++session_->stats_.pausedOperations;
 		// in passive mode, return false to guarantee loop termination
 		return false;
+	}
+	if (session_->requireExplicit_) [[unlikely]] {
+		failImplicitBranch();
 	}
 	if (optimistic_) {
 		// an implicit branch in a scope that records without snapshots: the scope starts over with them (01 §5.2)
