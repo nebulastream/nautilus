@@ -161,8 +161,8 @@ private:
 		result_ = TypedValueRef(0, type);
 		return result_;
 	}
-	/// Counts what a native loop that never ends would do again and again: `while (true) { If(c, [&] { Return(x); }); }`
-	/// ends by an exit in an arm, which does not run here.
+	/// Counts what a native loop that never ends would do again and again: `while (true) { If(c, [&] { Return(x); });
+	/// }` ends by an exit in an arm, which does not run here.
 	void decide() {
 		if (++decisions_ > MAX_DECISIONS) {
 			throw RuntimeException("the right operand of a && or || that is skipped (tracing.shortCircuit) runs a "
