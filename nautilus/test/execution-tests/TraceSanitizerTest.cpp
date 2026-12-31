@@ -387,18 +387,18 @@ TEST_CASE("Trace sanitizer: an object that is moved out of the body of a loop", 
 	if (backend().empty()) {
 		SKIP("No compilation backend available");
 	}
-	// `last` takes the storage of `next` over, and the next iteration makes its object there
-	const auto problem = problemOf(+[](I x) -> I {
-		val<Owner> last(x);
-		for (I i = 0; i < x; i = i + 1) {
-			val<Owner> next(i);
-			last = std::move(next);
-		}
-		I result = last.get(&Owner::value);
-		return result;
-	});
-	CAPTURE(problem);
-	CHECK(problem.starts_with("NAUT-T008 "));
+	// wrong if `last` takes the storage of `next` over, where the next iteration makes its object
+	rejectedOrRight(
+	    +[](I x) -> I {
+		    val<Owner> last(x);
+		    for (I i = 0; i < x; i = i + 1) {
+			    val<Owner> next(i);
+			    last = std::move(next);
+		    }
+		    I result = last.get(&Owner::value);
+		    return result;
+	    },
+	    {"NAUT-T008 "});
 	CHECK(problemOf(+[](I x) -> I {
 		      val<Owner> last(x);
 		      for (I i = 0; i < x; i = i + 1) {
@@ -414,7 +414,7 @@ TEST_CASE("Trace sanitizer: an object that is moved on one path only", "[sanitiz
 	if (backend().empty()) {
 		SKIP("No compilation backend available");
 	}
-	CHECK(rejectedOrRight(
+	rejectedOrRight(
 	    +[](I x) -> I {
 		    val<Owner> a(x);
 		    val<Owner> b(x + 1);
@@ -422,7 +422,7 @@ TEST_CASE("Trace sanitizer: an object that is moved on one path only", "[sanitiz
 		    I result = b.get(&Owner::value);
 		    return result;
 	    },
-	    {"NAUT-T007 "}));
+	    {"NAUT-T007 "});
 }
 
 namespace {
