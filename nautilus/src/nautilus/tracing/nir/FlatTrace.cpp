@@ -207,6 +207,7 @@ void FlatTrace::reset(nir::Module& module) {
 	predLog_.clear();
 	tagLog_.clear();
 	tags.clear();
+	passedConstants_.clear();
 	recs.push_back(nir::Inst {});
 	meta.push_back({});
 	createBlock();
@@ -253,6 +254,7 @@ uint32_t FlatTrace::recordAhead() {
 			return id;
 		}
 		if ((flags & RecConstant) != 0) {
+			passConstant(id);
 			++cursor_;
 		} else {
 			setCurrentBlock(recs[id].a);
@@ -267,6 +269,11 @@ uint32_t FlatTrace::operationAhead() {
 		return nir::NONE;
 	}
 	return id;
+}
+
+bool FlatTrace::atReturn(nir::Ref value) {
+	const auto id = recordAhead();
+	return id != nir::NONE && recs[id].op == static_cast<uint16_t>(nir::Op::Ret) && recs[id].a == value;
 }
 
 bool FlatTrace::atBranch() {
@@ -304,6 +311,7 @@ TypedValueRef FlatTrace::consumeOperation() {
 			break;
 		}
 		if ((flags & RecConstant) != 0) {
+			passConstant(first);
 			++cursor;
 			continue;
 		}
@@ -321,12 +329,42 @@ TypedValueRef FlatTrace::consumeOperation() {
 			outOfBounds(cursor);
 		}
 		flags = meta[ids[cursor]].flags;
-	} while ((flags & (RecGroup | RecJump)) == 0);
+	} while ((flags & (RecGroup | RecJump | RecConstant)) == 0);
 	cursor_ = cursor;
 	if ((flags & RecJump) != 0) {
 		setCurrentBlock(recs[ids[cursor]].a);
 	}
 	return result;
+}
+
+void FlatTrace::passConstant(uint32_t id) {
+	const auto& record = recs[id];
+	if (record.op == static_cast<uint16_t>(nir::Op::Var)) {
+		passedConstants_.emplace_back(id, record.a);
+	} else {
+		passedConstants_.emplace_back(record.a, record.b);
+	}
+}
+
+bool FlatTrace::hasConstants(uint32_t id, const OperandConstants& constants) const {
+	const auto& record = recs[id];
+	const auto matches = [&](nir::Ref recorded, nir::Ref constant) {
+		if (constant == nir::NONE || recorded == constant) {
+			return true;
+		}
+		if (nir::isConstRef(recorded) || recorded >= meta.size() || (meta[recorded].flags & RecConstant) == 0) {
+			return false;
+		}
+		// the paths have different constants here, each of which writes its own to the variable
+		const auto passed = std::find_if(passedConstants_.rbegin(), passedConstants_.rend(),
+		                                 [&](const auto& written) { return written.first == recorded; });
+		return passed == passedConstants_.rend() // this path merged here, and wrote its own too
+		       || passed->second == constant;
+	};
+	if (record.op == static_cast<uint16_t>(nir::Op::Cast)) {
+		return matches(record.a, constants.b); // the offset of a pointer, which is converted first
+	}
+	return matches(record.a, constants.a) && matches(record.b, constants.b);
 }
 
 bool FlatTrace::checkTag(const Snapshot& snapshot, const OperandConstants& constants) {

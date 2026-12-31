@@ -53,6 +53,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"tracing.nirAttributesFile", OptionType::String, "", false, {}},
 	    {"tracing.continueAfterMerge", OptionType::Bool, "true", false, {}},
 	    {"tracing.checkOperands", OptionType::Bool, "true", false, {}},
+	    {"tracing.maxPathSplits", OptionType::Int, "4", false, {}},
 	    {"tracing.shortCircuit", OptionType::Bool, "false", false, {}},
 	    {"tracing.requireExplicitControlFlow", OptionType::Bool, "false", false, {}},
 	    {"tracing.unwindPausedPasses", OptionType::Bool, "false", false, {}},

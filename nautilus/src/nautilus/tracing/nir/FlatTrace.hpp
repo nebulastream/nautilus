@@ -226,13 +226,24 @@ public:
 	[[nodiscard]] bool atOperation() {
 		return operationAhead() != nir::NONE;
 	}
+	/// The record the cursor is at, passing through jumps, `NONE` if the path ends there.
+	[[nodiscard]] uint32_t recordAhead();
 	/// The first record of that operation, `NONE` if the cursor is not at one.
 	[[nodiscard]] uint32_t operationAhead();
 	/// Whether the cursor is at the `condbr` of a branch that native control flow made (not at the one of a `&&` or
 	/// `||`, which no pass decides). Passes through jumps.
 	[[nodiscard]] bool atBranch();
+	/// Whether the cursor is at a return of @p value, `NONE` for one without a value. Passes through jumps.
+	[[nodiscard]] bool atReturn(nir::Ref value);
 	/// The result of the operation under the cursor, then steps over it.
 	TypedValueRef consumeOperation();
+	/// Whether the operation @p id, which is ahead of a pass that follows the recording after a merge, was recorded
+	/// with the operands @p constants, as far as they are constants.
+	[[nodiscard]] bool hasConstants(uint32_t id, const OperandConstants& constants) const;
+	/// Forgets the constants that a merge wrote to variables on the path that was followed so far.
+	void forgetPassedConstants() {
+		passedConstants_.clear();
+	}
 
 	/// A tagged snapshot that exists means the same operation was reached again: the tail of the other path merges
 	/// with the current block and the recording returns false. True if the snapshot is new.
@@ -324,12 +335,18 @@ public:
 		uint32_t falseArm = 0;
 		uint32_t pass = 0;
 		uint8_t taken = 0;
+		uint8_t visits = 0; ///< how often a comparing pass got here
 		bool falseExplored = false;
 		/// Its true side led back to it.
 		bool loops = false;
 		/// The branch of a `&&` (`SHORT_CIRCUIT_AND`) or `||` (`SHORT_CIRCUIT_OR`) that skips the right operand. Both
 		/// of its sides are recorded by the pass that made it, so no pass decides it and `PathExplorer` never sees it.
 		uint8_t shortCircuit = 0;
+		/// Where the branch is: its call stack and the hash of the static values (`NirTracer::siteOf`).
+		const Tag* tag = nullptr;
+		uint64_t statics = 0;
+		/// Its site if the paths through its two sides are kept apart (`NirTracer::conflict`), otherwise 0.
+		uint64_t splitSite = 0;
 	};
 	static constexpr uint8_t SHORT_CIRCUIT_AND = 1, SHORT_CIRCUIT_OR = 2;
 	std::vector<CondInfo> conds;
@@ -360,12 +377,15 @@ private:
 	void passConstants() {
 		const auto& ops = blocks[currentBlock_].ops;
 		while (cursor_ < ops.size() && (meta[ops[cursor_]].flags & RecConstant) != 0) {
+			passConstant(ops[cursor_]);
 			++cursor_;
 		}
 	}
+	/// The variables that a merge made of constants (`RecConstant`) and what the followed path wrote to them.
+	std::vector<std::pair<nir::Ref, nir::Ref>> passedConstants_;
+	__attribute__((noinline)) void passConstant(uint32_t id);
 	/// The record the cursor is at after it passed the jumps and the constants, `NONE` at the end of an unfinished
 	/// block.
-	[[nodiscard]] uint32_t recordAhead();
 	[[noreturn]] __attribute__((noinline)) static void blockOutOfBounds(uint32_t index);
 	uint32_t appendTo(uint32_t block, const nir::Inst& inst, uint8_t flags);
 	/// `appendTo` if a table has no room for the record. Called last there, so that the common case is a leaf function.

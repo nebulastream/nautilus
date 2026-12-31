@@ -98,6 +98,7 @@ inline bool NirTracer::isFollowing() {
 
 inline bool NirTracer::continueAfterMerge() {
 	if (state->explorer.continueAfterMerge(state->trace.recs.size())) {
+		state->trace.forgetPassedConstants();
 		enterPhase(Phase::Follow);
 		return true;
 	}
@@ -106,15 +107,18 @@ inline bool NirTracer::continueAfterMerge() {
 }
 
 template <typename Operands>
-inline TypedValueRef& NirTracer::follow(Operands&& operands) {
+inline TypedValueRef& NirTracer::follow(Operands&& operands, const OperandConstants& constants) {
 	if (state->explorer.mode() != PathExplorer::Mode::Continue) {
 		return follow();
 	}
 	const auto id = state->trace.operationAhead();
 	if (id != nir::NONE && session_->checkOperands_) {
-		const auto recorded = state->trace.meta[id].operands;
-		if (recorded != 0 && recorded != operands()) [[unlikely]] {
-			checkOperands(id, operands());
+		if (!checkOperands(id, operands())) [[unlikely]] {
+			return dummyRef_;
+		}
+		if (!state->trace.hasConstants(id, constants)) [[unlikely]] {
+			conflict(id);
+			return dummyRef_;
 		}
 	}
 	return followTo(id);
@@ -130,10 +134,12 @@ inline TypedValueRef& NirTracer::follow() {
 }
 
 inline TypedValueRef& NirTracer::followTo(uint32_t operation) {
-	if (!state->explorer.spend() || operation == nir::NONE) {
-		// nothing to flip on the way, or the body left the recording: host state that no static_val tracks differs
-		// between the paths that merged. The pass ends here, as it would have at the merge.
-		pauseAndUnwind();
+	if (!state->explorer.spend()) {
+		pauseAndUnwind(); // nothing to flip on the way: the pass ends here, as it would have at the merge
+		return dummyRef_;
+	}
+	if (operation == nir::NONE) {
+		conflict(state->trace.recordAhead()); // the body left the recording
 		return dummyRef_;
 	}
 	++session_->stats_.replayedOperations;
@@ -149,7 +155,7 @@ inline TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&
 		return dummyRef_;
 	}
 	if (isFollowing()) {
-		return follow(operands);
+		return follow(operands, constants);
 	}
 	auto tag = recordSnapshot();
 	auto& trace = state->trace;
@@ -165,11 +171,22 @@ inline TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&
 	}
 	// in its own block the operation is reached by a loop that never ends, which checkTag reports
 	if (session_->checkOperands_ && trace.meta[existing].block != trace.currentBlock()) {
-		checkOperands(existing, operands());
+		if (!checkOperands(existing, operands())) {
+			return dummyRef_;
+		}
+		checkConstants(existing, constants);
 	}
 	trace.checkTag(tag, constants); // merges
 	// already explored from here
-	return continueAfterMerge() ? follow(operands) : dummyRef_;
+	return continueAfterMerge() ? follow(operands, constants) : dummyRef_;
+}
+
+inline void NirTracer::checkConstants(uint32_t operation, const OperandConstants& constants) {
+	const auto& recorded = state->trace.recs[operation];
+	if ((constants.a != nir::NONE && constants.a != recorded.a) ||
+	    (constants.b != nir::NONE && constants.b != recorded.b)) [[unlikely]] {
+		state->explorer.compareMore();
+	}
 }
 
 inline void NirTracer::noteSource(uint32_t first) {

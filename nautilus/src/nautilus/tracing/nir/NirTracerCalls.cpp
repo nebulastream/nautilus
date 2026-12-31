@@ -137,7 +137,10 @@ TypedValueRef& NirTracer::traceImportedCall(std::string_view moduleName, std::st
 		return dummyRef_;
 	}
 	return traceOperation(
-	    [&] { return operandsOf(arguments); },
+	    [&] {
+		    const std::hash<std::string_view> hash;
+		    return mixOperand(mixOperand(operandsOf(arguments), hash(moduleName)), hash(functionName));
+	    },
 	    [&](Snapshot& tag) -> TypedValueRef& {
 		    const auto first = state->trace.nextId();
 		    const auto callee = importedCallee(moduleName, functionName, resultType, arguments, fnAttrs);
@@ -349,7 +352,7 @@ TypedValueRef& NirTracer::traceNautilusCall(const NautilusFunctionDefinition* de
 		return dummyRef_;
 	}
 	const auto function = nautilusFunctionIndex(definition, fwrapper, fnAttrs, false);
-	return traceOperation([&] { return operandsOf(arguments); },
+	return traceOperation([&] { return operandsOf(arguments, nullptr, function); },
 	                      [&](Snapshot& tag) -> TypedValueRef& {
 		                      const auto first = state->trace.nextId();
 		                      return recordCallRecord(first, tag, internalCallee(function), false, resultType,
@@ -366,7 +369,7 @@ TypedValueRef& NirTracer::traceNautilusCallWithExceptionHandling(const NautilusF
 		return dummyRef_;
 	}
 	const auto function = nautilusFunctionIndex(definition, fwrapper, fnAttrs, false);
-	return traceOperation([&] { return operandsOf(arguments); },
+	return traceOperation([&] { return operandsOf(arguments, nullptr, function); },
 	                      [&](Snapshot& tag) -> TypedValueRef& {
 		                      const auto first = state->trace.nextId();
 		                      return recordCallRecord(first, tag, internalCallee(function), true, resultType, arguments,
@@ -381,7 +384,7 @@ TypedValueRef& NirTracer::traceNautilusFunctionPtr(const NautilusFunctionDefinit
 		return dummyRef_;
 	}
 	const auto function = nautilusFunctionIndex(definition, fwrapper, {}, true);
-	return traceOperation([] { return 0u; },
+	return traceOperation([&] { return mixOperand(static_cast<uint32_t>(NOp::FuncAddr), function); },
 	                      [&](Snapshot& tag) -> TypedValueRef& {
 		                      const auto first = state->trace.nextId();
 		                      const auto id = emit(NOp::FuncAddr, TypeId::Ptr, 0, internalCallee(function));

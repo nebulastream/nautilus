@@ -58,6 +58,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	recordCopySites_ = options.getOptionOrDefault("dump.copySites", false);
 	copyTags_.clear();
 	checkOperands_ = options.getOptionOrDefault("tracing.checkOperands", true);
+	maxPathSplits_ = static_cast<uint32_t>(std::max(0, options.getOptionOrDefault("tracing.maxPathSplits", 4)));
 	shortCircuit_ = options.getOptionOrDefault("tracing.shortCircuit", false);
 	requireExplicit_ = options.getOptionOrDefault("tracing.requireExplicitControlFlow", false);
 	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);
@@ -96,31 +97,55 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 
 		static thread_local FlatTrace flatTrace(session.module);
 		auto& trace = flatTrace;
-		trace.reset(session.module);
-		TagRecorder tr(arena, ++lastRecorder_);
-		// kept by the thread: its tables survive from one function to the next
-		static thread_local PathExplorer explorer;
-		explorer.reset(continueAfterMerge_, checkOperands_);
-		state.emplace(TraceScope {tr, trace, explorer, options});
+		splitSites_.clear();
+		careful_ = false;
+		for (;;) {
+			outcome_ = Outcome::Traced;
+			trace.reset(session.module);
+			TagRecorder tr(arena, ++lastRecorder_);
+			// kept by the thread: its tables survive from one function to the next
+			static thread_local PathExplorer explorer;
+			explorer.reset(continueAfterMerge_, checkOperands_, careful_);
+			state.emplace(TraceScope {tr, trace, explorer, options});
 
-		if (regionState_) {
-			regionState_->tagRecorders.clear();
+			if (regionState_) {
+				regionState_->tagRecorders.clear();
+			}
+			entryBlock_ = 0;
+			parent_ = nullptr;
+			kind_ = ScopeKind::Function;
+			// without implicit branches no scope runs again, so none needs snapshots
+			optimistic_ = requireExplicit_;
+			loops_.clear();
+			try {
+				runScope(wrapperFunc);
+			} catch (const ConstantLoopError&) {
+				state.reset();
+				fail(makeDiagnostic(
+				    "NAUT-T001", "constant loop",
+				    "an operation was reached again with the same call stack and the same static values, "
+				    "so the loop it is in has a condition that does not depend on a val",
+				    "use a val loop variable, or static_val to unroll", nullptr, trace.lastMerge().getTag()));
+			}
+			if (careful_ && splitSites_.empty() && outcome_ == Outcome::Traced) {
+				outcome_ = Outcome::Conflict; // the careful trace did not come across the difference again
+			}
+			if (outcome_ != Outcome::Split) {
+				break;
+			}
+			copyTags_.clear();
+			operationTags_.clear();
+			hotTag_ = nullptr;
 		}
-		entryBlock_ = 0;
-		parent_ = nullptr;
-		kind_ = ScopeKind::Function;
-		// without implicit branches no scope runs again, so none needs snapshots
-		optimistic_ = requireExplicit_;
-		loops_.clear();
-		try {
-			runScope(wrapperFunc);
-		} catch (const ConstantLoopError&) {
+		if (outcome_ == Outcome::Conflict) {
 			state.reset();
-			fail(makeDiagnostic("NAUT-T001", "constant loop",
-			                    "an operation was reached again with the same call stack and the same static values, "
-			                    "so the loop it is in has a condition that does not depend on a val",
-			                    "use a val loop variable, or static_val to unroll", nullptr,
-			                    trace.lastMerge().getTag()));
+			fail(makeDiagnostic(
+			    "NAUT-T006", "paths differ after they merged",
+			    "two paths reach the same operation with different operands or go on differently from there, and the "
+			    "trace has room for one of them only",
+			    "use select(c, x, y) or copy into a val (`val<T> v = c ? x : y`) instead of using `c ? x : y` or "
+			    "a reference to it as an operand; do not let a traced branch or loop change plain C++ state, or keep "
+			    "that state in a static_val"));
 		}
 
 		state.reset();
@@ -188,6 +213,8 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 void NirTracer::resume() {
 	staticVars.clear();
 	aliveVars.reset();
+	sides_.clear();
+	sidesHash_ = 0;
 	if (parent_ != nullptr) {
 		activeDestructors = parent_->activeDestructors;
 	} else {
@@ -262,9 +289,10 @@ void NirTracer::runScope(std::function<void()>& body) {
 #if defined(__clang__)
 #pragma clang loop unroll(disable)
 #endif
-	while (explorer.startPass(state->trace.conds)) {
+	while (explorer.startPass(state->trace.conds, state->trace.recs.size())) {
 		traceIteration = traceIteration + 1;
 		state->trace.setCurrentBlock(entryBlock_);
+		state->trace.forgetPassedConstants();
 		resume();
 		++session_->stats_.iterations;
 		if (parent_ == nullptr) {
@@ -285,6 +313,9 @@ void NirTracer::runScope(std::function<void()>& body) {
 		}
 		if (parent_ == nullptr) {
 			endPass();
+		}
+		if (session_->outcome_ != Outcome::Traced) {
+			break; // what was recorded is of no use
 		}
 		if (checkpoint_ && session_->forceRestarts_) {
 			restart_ = true; // the test mode: every optimistic scope starts over once, to exercise the rollback
@@ -341,20 +372,68 @@ Snapshot NirTracer::recordSnapshot(bool force) {
 		// new value in every iteration of a native loop: with the alive values the key would never repeat
 		return {state->tagRecorder.createTag(), hashStaticVector(staticVars)};
 	}
-	return {state->tagRecorder.createTag(), hashStaticVector(staticVars) ^ aliveVars.hash()};
+	return {state->tagRecorder.createTag(), hashStaticVector(staticVars) ^ aliveVars.hash() ^ sidesHash_};
 }
 
-void NirTracer::checkOperands(uint32_t operation, uint32_t operands) {
+bool NirTracer::checkOperands(uint32_t operation, uint32_t operands) {
 	const auto& recorded = state->trace.meta[operation];
 	if (recorded.operands == operands || recorded.operands == 0 || operands == 0 || !session_->checkOperands_) {
+		return true;
+	}
+	conflict(operation);
+	return false;
+}
+
+uint64_t NirTracer::siteOf(const Tag* tag, uint64_t statics) {
+	uint64_t hash = statics;
+	for (const auto address : tag->addresses()) {
+		hash = (hash ^ address) * 0x9E3779B97F4A7C15ull;
+		hash ^= hash >> 32;
+	}
+	return hash | 1; // 0 is no site
+}
+
+void NirTracer::conflict(uint32_t operation) {
+	auto& session = *session_;
+	if (session.checkOperands_ && session.outcome_ == Outcome::Traced) {
+		session.outcome_ = Outcome::Conflict;
+		if (session.splitSites_.size() < session.maxPathSplits_) {
+			if (!session.careful_) {
+				session.careful_ = true;
+				session.outcome_ = Outcome::Split;
+			} else {
+				const auto& conds = state->trace.conds;
+				const auto cond = state->explorer.separatingBranch(
+				    conds, operation, [&](uint32_t candidate) { return conds[candidate].splitSite == 0; });
+				if (cond != nir::NONE) {
+					session.splitSites_.push_back(siteOf(conds[cond].tag, conds[cond].statics));
+					++session.stats_.pathSplits;
+					session.outcome_ = Outcome::Split;
+				}
+			}
+		}
+	}
+	pauseAndUnwind();
+}
+
+void NirTracer::noteSide(uint32_t cond, bool direction) {
+	const auto site = state->trace.conds[cond].splitSite;
+	if (site == 0) [[likely]] {
 		return;
 	}
-	fail(makeDiagnostic(
-	    "NAUT-T006", "operands differ per path",
-	    "two paths reach the same operation with different operands, and the trace has room for those of "
-	    "one of them only",
-	    "use select(c, x, y) or copy into a val (`val<T> v = c ? x : y`) instead of using `c ? x : y` or "
-	    "a reference to it as an operand; do not let a traced branch change plain C++ state"));
+	const auto hashOf = [](uint64_t branch, bool side) {
+		const uint64_t h = (branch + (side ? 1 : 2)) * 0xD6E8FEB86659FD93ull;
+		return h ^ (h >> 32);
+	};
+	const auto known =
+	    std::find_if(sides_.begin(), sides_.end(), [&](const auto& taken) { return taken.first == site; });
+	if (known == sides_.end()) {
+		sides_.emplace_back(site, direction);
+	} else {
+		sidesHash_ ^= hashOf(site, known->second);
+		known->second = direction;
+	}
+	sidesHash_ ^= hashOf(site, direction);
 }
 
 // ---- recording ---------------------------------------------------------------------------------------------------
@@ -465,7 +544,7 @@ TypedValueRef& NirTracer::traceConstant(Type type, const ConstantLiteral& value)
 		return dummyRef_;
 	}
 	if (isFollowing()) {
-		return follow();
+		return state->explorer.mode() == PathExplorer::Mode::Continue ? followConstant(type, value) : follow();
 	}
 	auto tag = recordSnapshot();
 	auto& trace = state->trace;
@@ -495,6 +574,11 @@ TypedValueRef& NirTracer::traceConstant(Type type, const ConstantLiteral& value)
 	}
 	const auto constant = module.consts.intern(info.id, nir::Provenance::Literal, literalBits(value));
 	if (existing != nir::NONE) {
+		// each path writes its own constant, which is right if the last branch made the difference (`checkConstants`)
+		if (trace.recs[existing].a != constant && session_->checkOperands_ &&
+		    state->explorer.differences(trace.conds, existing).size() > 1) {
+			state->explorer.compareMore();
+		}
 		const auto original = TypedValueRef(trace.meta[existing].result, type);
 		emit(NOp::Assign, TypeId::Void, 0, original.ref, constant);
 		return finish(first, tag, original);
@@ -502,15 +586,35 @@ TypedValueRef& NirTracer::traceConstant(Type type, const ConstantLiteral& value)
 	return record(tag, instruction(NOp::Var, info.id, constant), type);
 }
 
+TypedValueRef& NirTracer::followConstant(Type type, const ConstantLiteral& value) {
+	auto& trace = state->trace;
+	const auto id = trace.operationAhead();
+	const auto info = typeInfo(type);
+	// not the pointers: traced code may make the object that it points to, a new one in every pass
+	if (id != nir::NONE && session_->checkOperands_ && info.id != TypeId::Ptr) {
+		const auto constant = trace.module().consts.intern(info.id, nir::Provenance::Literal, literalBits(value));
+		const auto& recorded = trace.recs[id];
+		const bool same =
+		    recorded.op == static_cast<uint16_t>(NOp::Assign)
+		        ? trace.hasConstants(id, {nir::NONE, constant})
+		        : recorded.op == static_cast<uint16_t>(NOp::Var) && trace.hasConstants(id, {constant, nir::NONE});
+		if (!same) {
+			conflict(id);
+			return dummyRef_;
+		}
+	}
+	return followTo(id);
+}
+
 TypedValueRef NirTracer::constantOperand(Type type, uint64_t bits) {
-	if (paused_ || isFollowing()) {
+	if (paused_ || state->explorer.mode() == PathExplorer::Mode::Replay) {
 		return {nir::CONST_BIT, type}; // some constant: the operation is recorded already
 	}
 	return {state->trace.module().consts.intern(typeInfo(type).id, nir::Provenance::Literal, bits), type};
 }
 
 TypedValueRef& NirTracer::traceAlloca(size_t size, size_t align) {
-	return traceOperation([] { return 0u; },
+	return traceOperation([&] { return mixOperand(mixOperand(static_cast<uint32_t>(NOp::Alloca), size), align); },
 	                      [&, size, align](Snapshot& tag) -> TypedValueRef& {
 		                      auto& trace = state->trace;
 		                      const auto first = trace.nextId();
@@ -748,7 +852,12 @@ void NirTracer::traceReturnOperation(Type resultType, TypedValueRef ref) {
 		                       "function; assign to a val<T> captured by reference instead.");
 	}
 	if (state->explorer.mode() == PathExplorer::Mode::Continue) {
-		pause(); // a pass that went on after a merge reached the end of the function
+		// a pass that went on after a merge reached the end of the function
+		if (session_->checkOperands_ && !state->trace.atReturn(ref.type == Type::v ? nir::NONE : ref.ref)) {
+			conflict(state->trace.recordAhead());
+			return;
+		}
+		pause();
 		return;
 	}
 	if (isFollowing()) {
@@ -795,8 +904,8 @@ void NirTracer::traceAssignment(TypedValueRef target, TypedValueRef source, Type
 			noteSource(first);
 			return;
 		}
-		if (trace.meta[existing].block != trace.currentBlock()) {
-			checkOperands(existing, operands());
+		if (trace.meta[existing].block != trace.currentBlock() && !checkOperands(existing, operands())) {
+			return;
 		}
 		trace.checkTag(tag); // merges
 		if (continueAfterMerge()) {
@@ -836,6 +945,14 @@ bool NirTracer::traceBool(TypedValueRef value, double probability) {
 		trace.blocks[falseBlock].preds.push_back(trace.currentBlock());
 		const auto condIndex = static_cast<uint32_t>(trace.conds.size());
 		trace.conds.push_back({probabilityWord(probability), falseBlock});
+		auto& cond = trace.conds.back();
+		cond.tag = tag.getTag();
+		cond.statics = hashStaticVector(staticVars);
+		if (!session_->splitSites_.empty()) [[unlikely]] {
+			const auto site = siteOf(cond.tag, cond.statics);
+			const auto& sites = session_->splitSites_;
+			cond.splitSite = std::find(sites.begin(), sites.end(), site) != sites.end() ? site : 0;
+		}
 		const auto first = trace.nextId();
 		emit(NOp::CondBr, TypeId::Void, 0, value.ref, trueBlock, condIndex);
 		trace.markOperation(first, &tag, TypedValueRef(0, Type::v));
@@ -843,6 +960,8 @@ bool NirTracer::traceBool(TypedValueRef value, double probability) {
 		trace.meta[first].operands = operandsOf(JMP, value);
 		lastBranchTag_ = tag.getTag();
 		state->explorer.recorded(trace.conds, condIndex);
+		state->explorer.recordsFrom(trace.nextId());
+		noteSide(condIndex, true);
 		trace.setCurrentBlock(trueBlock);
 		return true;
 	}
@@ -850,8 +969,9 @@ bool NirTracer::traceBool(TypedValueRef value, double probability) {
 	if (recording && !continueAfterMerge()) {
 		return false;
 	}
-	if (state->explorer.mode() == PathExplorer::Mode::Continue && trace.atBranch()) {
-		checkOperands(trace.currentRecordId(), operandsOf(JMP, value));
+	if (state->explorer.mode() == PathExplorer::Mode::Continue && trace.atBranch() &&
+	    !checkOperands(trace.currentRecordId(), operandsOf(JMP, value))) {
+		return false;
 	}
 	const auto direction = followBranch(tag);
 	if (!direction) {
@@ -859,6 +979,7 @@ bool NirTracer::traceBool(TypedValueRef value, double probability) {
 		return false;
 	}
 	const auto& branch = trace.currentRecord();
+	noteSide(branch.c, *direction);
 	trace.setCurrentBlock(*direction ? branch.b : trace.conds[branch.c].falseBlock);
 	return *direction;
 }
@@ -1008,6 +1129,7 @@ std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
 		direction = explorer.replay(trace.conds, branch.c);
 	} else {
 		if (!trace.atBranch()) {
+			conflict(trace.recordAhead()); // the body left the recording
 			return std::nullopt;
 		}
 		const auto cond = trace.currentRecord().c;
@@ -1015,17 +1137,20 @@ std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
 			if (!explorer.pass(trace.conds, cond, direction)) {
 				return std::nullopt;
 			}
+		} else if (explorer.staysOnRecording(trace.conds, cond)) {
+			direction = true;
 		} else {
 			// The false side is recorded from here on, so the state has to be the one the branch was recorded in. It is
-			// after a merge, unless host state that no static_val tracks sent the body another way since: then the
-			// branch waits for its replay.
+			// after a merge, unless host state that no static_val tracks sent the body another way since.
 			if (trace.tags.find(tag) != trace.currentRecordId()) {
+				conflict(trace.recordAhead());
 				return std::nullopt;
 			}
 			direction = explorer.flip(trace.conds, cond);
 		}
 	}
 	if (explorer.mode() == PathExplorer::Mode::Record) {
+		explorer.recordsFrom(trace.nextId()); // the branch flipped
 		enterPhase(Phase::Record);
 	}
 	return direction;
@@ -1063,7 +1188,13 @@ TypedValueRef& NirTracer::traceExtOp(uint16_t opcode, uint8_t resultType, std::s
 		throw RuntimeException(fmt::format("NIR trace: '{}' has no result type {}", info->name, resultType));
 	}
 	return traceOperation(
-	    [&] { return operandsOf(inputs, nullptr, opcode); },
+	    [&] {
+		    auto hash = operandsOf(inputs, nullptr, opcode);
+		    for (const auto word : immediates) {
+			    hash = mixOperand(hash, word);
+		    }
+		    return hash;
+	    },
 	    [&](Snapshot& tag) -> TypedValueRef& {
 		    auto& trace = state->trace;
 		    const auto first = trace.nextId();

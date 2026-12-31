@@ -82,9 +82,17 @@ replays the path to the first open branch, flips it and records; where it merges
 What to keep in mind when changing the tracer:
 
 - `isFollowing()` is true in a replay *and* after a merge. A replay cannot miss the recording; a pass after a merge can
-  (host state that no `static_val` tracks), so everything that follows must end the pass instead of throwing then. The
-  exception is `checkOperands` (`NAUT-T006`): a snapshot does not contain operands, so every operation states a hash of
-  its own, which is compared at a merge and in what follows it. A new traced operation passes one to `traceOperation`.
+  (host state that no `static_val` tracks), so everything that follows must end the pass with `conflict()` instead of
+  throwing then. A snapshot does not contain operands, so every operation states a hash of its own, which is compared at a
+  merge and in what follows it (`checkOperands`; constants by `hasConstants`). A new traced operation passes one to
+  `traceOperation`, with everything in it that is not a `val`.
+- `conflict()` ends the pass, and `traceSession` traces the function again: first *carefully* (one flip per pass, so that
+  `PathExplorer::separatingBranch` finds the branch), then with that branch in `splitSites_`, whose directions `noteSide` puts
+  into every snapshot. After that and until nothing differs, comparison passes run (`PathExplorer::startComparison`).
+  Splitting without them would be wrong: it turns a difference that was found into one on a path that no pass follows.
+  `outcome_` says what the ended pass wants; every loop over passes and every scope checks it.
+- A merge with other constants makes variables of them (`processControlFlowMerge`) and is a hint that the state differs:
+  `compareMore` adds a few comparison passes, so that a constant that depends on an earlier branch is found.
 - An open branch is flipped after a merge only if its snapshot is the recorded one. `traceBool` takes both at one
   unconditional call (`branchSnapshot`): the tag holds the address of the call, and a compiler may copy a conditional one.
 - A traced operation handles a merge with `continueAfterMerge()`, never with `pauseAndUnwind()` alone.

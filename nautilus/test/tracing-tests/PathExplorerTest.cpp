@@ -1,7 +1,9 @@
 // The order in which the tracer takes the branches of a scope: `PathExplorer` alone, driven as `NirTracer` drives it
 // (`runScope`, `traceBool`, `followBranch`), with the branches as plain entries of a vector.
 #include "nautilus/tracing/nir/PathExplorer.hpp"
+#include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <utility>
 #include <vector>
 
 using namespace nautilus;
@@ -15,8 +17,8 @@ struct Scope {
 	PathExplorer explorer;
 	std::vector<PathExplorer::CondInfo> conds;
 
-	explicit Scope(bool continueAfterMerge = false, bool checkOperands = false) {
-		explorer.reset(continueAfterMerge, checkOperands);
+	explicit Scope(bool continueAfterMerge = false, bool checkOperands = false, bool careful = false) {
+		explorer.reset(continueAfterMerge, checkOperands, careful);
 	}
 
 	/// A branch that the pass meets for the first time: it is recorded and goes to its true side.
@@ -201,5 +203,76 @@ TEST_CASE("PathExplorer: a pass takes each side of a recorded branch once", "[pa
 		REQUIRE(s.explorer.pass(s.conds, condition, direction));
 		REQUIRE_FALSE(direction);
 		REQUIRE_FALSE(s.explorer.pass(s.conds, condition, direction));
+	}
+}
+
+TEST_CASE("PathExplorer: a careful trace flips one branch per pass, then compares every combination",
+          "[path-explorer]") {
+	Scope s(true, true, true);
+	// two branches in a row, each with an operation behind it: the records 10 and 20
+	REQUIRE(s.startPass());
+	const auto a = s.record();
+	s.explorer.recordsFrom(10);
+	const auto b = s.record();
+	s.explorer.recordsFrom(20);
+
+	REQUIRE(s.startPass());
+	REQUIRE_FALSE(s.replay(a));
+	s.explorer.recordsFrom(30);
+	REQUIRE(s.explorer.continueAfterMerge(10));
+	REQUIRE(s.explorer.staysOnRecording(s.conds, b)); // it stays open
+	REQUIRE(s.explorer.differences(s.conds, 20) == std::vector<uint32_t> {a});
+	REQUIRE(s.explorer.separatingBranch(s.conds, 20, [](uint32_t) { return true; }) == a);
+
+	REQUIRE(s.startPass());
+	REQUIRE(s.replay(a));
+	REQUIRE_FALSE(s.replay(b));
+	s.explorer.recordsFrom(40);
+	REQUIRE(s.explorer.differences(s.conds, 20) == std::vector<uint32_t> {b});
+	REQUIRE(s.explorer.differences(s.conds, 40).empty());
+	// without a direction that differs, the last branch
+	REQUIRE(s.explorer.separatingBranch(s.conds, 40, [](uint32_t) { return true; }) == b);
+	REQUIRE(s.explorer.separatingBranch(s.conds, 40, [&](uint32_t cond) { return cond != b; }) == a);
+
+	std::vector<std::pair<bool, bool>> paths;
+	while (s.startPass()) {
+		REQUIRE(s.explorer.mode() == Mode::Continue);
+		std::pair<bool, bool> path;
+		REQUIRE(s.explorer.pass(s.conds, a, path.first));
+		REQUIRE(s.explorer.pass(s.conds, b, path.second));
+		paths.push_back(path);
+	}
+	REQUIRE(paths == std::vector<std::pair<bool, bool>> {{true, true}, {false, true}, {true, false}, {false, false}});
+}
+
+TEST_CASE("PathExplorer: after a hint, few passes send any two branches different ways", "[path-explorer]") {
+	Scope s(true, true);
+	REQUIRE(s.startPass());
+	std::vector<uint32_t> branches;
+	branches.reserve(20);
+	for (int i = 0; i < 20; ++i) {
+		branches.push_back(s.record());
+	}
+	REQUIRE(s.startPass());
+	for (const auto branch : branches) {
+		const bool direction = s.explorer.mode() == Mode::Replay ? s.replay(branch) : s.flip(branch);
+		REQUIRE_FALSE(direction);
+		REQUIRE(s.explorer.continueAfterMerge(10));
+	}
+	s.explorer.compareMore();
+	std::vector<std::vector<bool>> passes;
+	while (s.startPass()) {
+		auto& pass = passes.emplace_back();
+		for (const auto branch : branches) {
+			bool direction = false;
+			REQUIRE(s.explorer.pass(s.conds, branch, direction));
+			pass.push_back(direction);
+		}
+	}
+	REQUIRE(passes.size() == 6);
+	for (size_t a = 0; a < branches.size(); ++a) {
+		for (size_t b = 0; b < a; ++b) {
+			REQUIRE(std::any_of(passes.begin(), passes.end(), [&](const auto& pass) { return pass[a] != pass[b]; }));
+		}
 	}
 }

@@ -649,18 +649,23 @@ val<int32_t> callScaled(const val<int32_t>& a, const val<int32_t>& b) {
 
 int rejectedBodies = 0;
 
-/// Traces @p body, which picks one of its values with a native branch and does not copy it. It fails with NAUT-T006, or
+/// Traces @p body, which picks one of its values with a native branch and does not copy it. It is right, because the
+/// tracer keeps the paths of that branch apart. If it may not (`tracing.maxPathSplits=0`), it fails with NAUT-T006 or
 /// is right: a compiler may copy the operation that uses the value into both arms, and then each path has its own.
 template <typename Body>
 void checkRejectedOrRight(Body body) {
 	static Body traced = body;
-	const auto run = [](bool check, bool c) {
-		auto engine = testing::makeEngine(
-		    nirBackend(), [&](engine::Options& options) { options.setOption("tracing.checkOperands", check); });
+	const auto run = [](bool check, bool c, int splits = 0) {
+		auto engine = testing::makeEngine(nirBackend(), [&](engine::Options& options) {
+			options.setOption("tracing.checkOperands", check);
+			options.setOption("tracing.maxPathSplits", splits);
+		});
 		auto f = engine.registerFunction(
 		    +[](val<bool> c, val<int32_t> x, val<int32_t> y) -> val<int32_t> { return traced(c, x, y); });
 		return f(c, 10, 20);
 	};
+	CHECK(run(true, true, 4) == body(true, 10, 20));
+	CHECK(run(true, false, 4) == body(false, 10, 20));
 	bool rejected = false;
 	try {
 		const auto whenTrue = run(true, true);
@@ -789,7 +794,9 @@ TEST_CASE("Diagnostics: a trace that failed is not traced further by the destruc
 	}
 	// The destructor of a val of a class is a traced call. The exception of NAUT-T006 runs it on a path that has left
 	// the recording, where it failed again: an exception out of a destructor, which ended the process.
-	auto engine = testing::makeEngine(nirBackend(), [](engine::Options&) {});
+	const int splits = GENERATE(0, 4);
+	auto engine = testing::makeEngine(
+	    nirBackend(), [&](engine::Options& options) { options.setOption("tracing.maxPathSplits", splits); });
 	try {
 		auto f = engine.registerFunction(+[](val<bool> c, val<int64_t> x, val<int64_t> y) -> val<int64_t> {
 			val<Guarded> guarded;
@@ -803,8 +810,86 @@ TEST_CASE("Diagnostics: a trace that failed is not traced further by the destruc
 		CHECK(f(true, 10, 20) == 200);
 		CHECK(f(false, 10, 20) == 210);
 	} catch (const std::exception& e) {
+		CHECK(splits == 0);
 		CHECK_THAT(e.what(), Catch::Matchers::StartsWith("NAUT-T006 "));
 	}
+}
+
+namespace {
+
+/// Every branch sets another bit of a plain C++ variable.
+val<int32_t> fiveBits(val<int32_t> x) {
+	int32_t bits = 0;
+	for (static_val<int32_t> i = 0; i < 5; ++i) {
+		if ((x & (1 << static_cast<int32_t>(i))) != 0) {
+			bits |= 1 << static_cast<int32_t>(i);
+		}
+	}
+	val<int32_t> result = x + 1;
+	return result * bits;
+}
+
+/// A loop changes the variable in every iteration. The branch before it makes the tracer compare more.
+val<int32_t> changedByLoop(val<int32_t> n) {
+	int32_t weight = 1;
+	if (n > 10) {
+		weight = 5;
+	}
+	val<int32_t> result = n + 1;
+	result = result * weight;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		result = result + 1;
+		result = result * weight;
+		weight += 1;
+	}
+	return result;
+}
+
+/// The branches do not change any C++ state.
+val<int32_t> withoutState(val<int32_t> x) {
+	val<int32_t> result = x;
+	if (x > 1) {
+		result = result + 1;
+	}
+	if (x > 2) {
+		result = result * 3;
+	}
+	return result;
+}
+
+int64_t splitsOf(val<int32_t> (*function)(val<int32_t>), int32_t (*expected)(int32_t), int most) {
+	auto engine = testing::makeEngine(
+	    nirBackend(), [&](engine::Options& options) { options.setOption("tracing.maxPathSplits", most); });
+	auto compiled = engine.registerFunction(function);
+	for (int32_t x = 0; x < 40; ++x) {
+		CAPTURE(x);
+		CHECK(compiled(x) == expected(x));
+	}
+	auto stats = compiled.getStatistics();
+	REQUIRE(stats != nullptr);
+	return std::get<int64_t>(*stats->find("tracing.pathSplits"));
+}
+
+} // namespace
+
+TEST_CASE("Diagnostics: paths that differ behind a merge are kept apart (tracing.maxPathSplits)", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	const auto bits = [](int32_t x) {
+		return (x + 1) * (x & 31);
+	};
+	CHECK(splitsOf(fiveBits, bits, 5) == 5);
+	CHECK(splitsOf(withoutState, [](int32_t x) { return x > 2 ? (x + 1) * 3 : x > 1 ? x + 1 : x; }, 4) == 0);
+	// more branches than allowed, and a loop, whose iterations are not a number of paths
+	const auto limitedTo = [](int most) {
+		return [most](engine::Options& options) {
+			options.setOption("tracing.maxPathSplits", most);
+		};
+	};
+	CHECK_THAT(compileError(fiveBits), Catch::Matchers::StartsWith("NAUT-T006 "));
+	CHECK_THAT(compileError(changedByLoop), Catch::Matchers::StartsWith("NAUT-T006 "));
+	CHECK_THAT(compileError(changedByLoop, limitedTo(100)), Catch::Matchers::StartsWith("NAUT-T006 "));
 }
 
 TEST_CASE("Diagnostics: a native ?: that initializes a val is accepted", "[diagnostics]") {
