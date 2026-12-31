@@ -30,47 +30,23 @@ void writeFile(const std::filesystem::path& file, const std::string& content) {
 	std::ofstream(file, std::ios::binary) << content;
 }
 
-namespace {
-
-[[maybe_unused]] std::filesystem::path shortCircuitVariant(const std::filesystem::path& file) {
-	auto variant = file;
-	return variant.replace_filename(file.stem().string() + ".shortcircuit" + file.extension().string());
-}
-
-} // namespace
-
-std::filesystem::path goldenVariant(const std::filesystem::path& file) {
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
-	if (std::filesystem::exists(shortCircuitVariant(file))) {
-		return shortCircuitVariant(file);
-	}
-#endif
-	return file;
-}
-
 void checkGolden(const std::filesystem::path& file, const std::string& actual) {
 	const auto update = goldenUpdate();
-	const auto reference = goldenVariant(file);
-	const bool exists = std::filesystem::exists(reference);
-	if (exists && readFile(reference) == actual) {
+	const bool exists = std::filesystem::exists(file);
+	if (exists && readFile(file) == actual) {
 		return;
 	}
 	if (update == GoldenUpdate::All || (update == GoldenUpdate::Existing && exists)) {
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
-		// the default file is that of the other configuration
-		writeFile(exists ? shortCircuitVariant(file) : file, actual);
-#else
-		writeFile(reference, actual);
-#endif
+		writeFile(file, actual);
 		return;
 	}
-	UNSCOPED_INFO("NAUTILUS_UPDATE_GOLDEN=" << (exists ? "1" : "new") << " writes this file: " << reference.string());
+	UNSCOPED_INFO("NAUTILUS_UPDATE_GOLDEN=" << (exists ? "1" : "new") << " writes this file: " << file.string());
 	REQUIRE(exists);
-	REQUIRE(actual == readFile(reference));
+	REQUIRE(actual == readFile(file));
 }
 
 void checkGoldenIfPresent(const std::filesystem::path& file, const std::string& actual) {
-	if (goldenUpdate() == GoldenUpdate::All || std::filesystem::exists(goldenVariant(file))) {
+	if (goldenUpdate() == GoldenUpdate::All || std::filesystem::exists(file)) {
 		checkGolden(file, actual);
 	}
 }

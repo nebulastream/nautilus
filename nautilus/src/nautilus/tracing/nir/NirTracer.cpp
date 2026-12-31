@@ -137,6 +137,9 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 			session.noteSourceStacks(trace, operationTags_);
 			operationTags_.clear();
 		}
+		if (const auto marker = trace.operandThatIsUsedLater(); marker != 0) [[unlikely]] {
+			failUseAfterOperand(marker, trace);
+		}
 		trace.collapseRegionSeams();
 		stats_.operations += trace.recs.size() - 1;
 		session.emitFunction(index, currentFunction.getName(), trace, exported);

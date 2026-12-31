@@ -166,8 +166,7 @@ val<bool> both = sum && n;     // no branch: both operands are evaluated
 ```
 
 The conversion to a native `bool` is explicit, and every one of them is a branch of the traced code: `if`, the loops,
-`?:` and `static_cast<bool>`. The operators `!`, `&&` and `||` and the conversion to a `val<bool>` record none. (With the
-CMake option `ENABLE_SHORT_CIRCUIT_BOOL`, `&&` and `||` are the operators of C++, which branch.) A `val<T*>` has no
+`?:` and `static_cast<bool>`. The operators `!`, `&&` and `||` and the conversion to a `val<bool>` record none. A `val<T*>` has no
 conversion to `bool`; compare it with `nullptr`.
 
 ## Boolean Values
@@ -194,7 +193,7 @@ val<bool> ne = (x != y);   // true
 
 By default `&&` and `||` of two `val`s evaluate both operands: they are overloads, and the trace holds an `and` or `or`
 of two values. A guard such as `p != nullptr && *p > 3` then loads from the null pointer. With the option
-`tracing.shortCircuit=true`, compiled code skips the right operand as C++ does:
+`tracing.shortCircuit=true` the right operand is skipped as C++ does it, in compiled and in interpreted functions:
 
 <!-- example: given val<int32_t*> p, val<int32_t> n, val<int32_t> total, val<int32_t> limit, val<int32_t> hits -->
 ```cpp
@@ -216,21 +215,23 @@ evaluated whatever the left operand is, and the operator is an `and` or `or` of 
 assignments to variables and control flow in the right operand, or more than a handful of operations, make it a branch.
 `tracing.shortCircuits` in the statistics counts those.
 
-Three things to know:
+The operators are no native branches, so they work with `If`, `While` and `For`, and with
+[`tracing.requireExplicitControlFlow`](control-flow.md#explicit-control-flow).
 
-- **A function that is interpreted evaluates both operands** (`engine.compilation=false`, or a build without
-  `ENABLE_TRACING`): there the overloads are plain C++ functions. Code that has to run interpreted with a right operand
-  that faults uses `if (a) { if (b) { ... } }`.
-- **A plain C++ value on the left is a constant of the trace.** In `enabled && v`, with a `bool enabled`, C++ has
-  evaluated `v` before the operator is called, and its operations are part of the compiled code whatever `enabled` is.
+What to know:
+
 - **The option changes what runs.** A right operand with an effect (a call, an assignment) that ran whatever the left
   operand was is skipped with it. That is why it is off by default.
-
-With the CMake option `ENABLE_SHORT_CIRCUIT_BOOL` the overloads do not exist. `&&` and `||` are then the operators of
-C++: each operand is converted to a native `bool`, which is a branch that the tracer explores with a pass of its own,
-and the result is a native `bool`. They skip the right operand in interpreted functions too. The result has to be used
-as a condition at once: the tracer does not see a `bool` that is kept in a variable, see
-[migration-0.3-to-0.4.md](migration-0.3-to-0.4.md#conditions).
+- **Only operations on `val`s are skipped.** Plain C++ code in the right operand runs in any case: while the function is
+  traced, and in every call of an interpreted one. There, the operations on `val`s in a skipped operand do nothing and
+  give values without a meaning, and a native loop on them is ended at some point.
+- **A plain C++ value on the left is a constant of the trace.** In `enabled && v`, with a `bool enabled`, C++ has
+  evaluated `v` before the operator is called, and its operations run whatever `enabled` is.
+- **A temporary object with a destructor cannot be in the right operand.** C++ destroys it after the operator, also where
+  the compiled code skipped its construction: `p != nullptr && invoke(get, &val<Row>(p)) > 3` fails with
+  [`NAUT-T011`](diagnostics.md) if `Row` has a destructor. Make the object before the condition or in an `If`. One that
+  a function called in the operand makes and destroys is fine.
+- A build without `ENABLE_TRACING` evaluates both operands.
 
 ### Probability Hints
 

@@ -21,6 +21,7 @@ description: Find out why a function written with `val<T>` traces slowly, fails 
    - `NAUT-T004` a value escaping a region or construct body: declare it outside, assign inside.
    - `NAUT-T005` an exit that is not inside an explicit loop, or that leaves a region().
    - `NAUT-T010` a native branch on a `val` with `tracing.requireExplicitControlFlow`: `If`/`While`/`For` or `select`.
+   - `NAUT-T011` a temporary object in the right operand of `&&` or `||` with `tracing.shortCircuit`: make it before.
 4. **Look at the trace** when the codes do not explain it: `dump.after_nir_tracing=true;dump.console=true` prints the
    pre-SSA NIR; `docs/tracing.md` explains how to read it.
 5. **Build the check into a test** under `nautilus/test/execution-tests/` (`TracingDiagnosticsTest.cpp` shows how to read

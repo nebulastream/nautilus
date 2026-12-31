@@ -93,6 +93,9 @@ public:
 	}
 
 	val& operator=(const val& other) {
+		if (tracing::skipsOperand()) [[unlikely]] {
+			return *this;
+		}
 		tracing::traceAssignment(state, other.state, Type::ptr);
 		value = other.value;
 		return *this;

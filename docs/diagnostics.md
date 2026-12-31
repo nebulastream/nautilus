@@ -21,7 +21,7 @@ example:
 NAUT-T001 constant loop at Query.cpp:42: the loop condition does not depend on a val; use a val loop variable, or static_val to unroll
 ```
 
-Errors (`NAUT-T001`, `NAUT-T004` to `NAUT-T007`, `NAUT-T010`) fail the compilation with the text above as the message. Warnings
+Errors (`NAUT-T001`, `NAUT-T004` to `NAUT-T007`, `NAUT-T010`, `NAUT-T011`) fail the compilation with the text above as the message. Warnings
 (`NAUT-T002`, `NAUT-T003`) do not: they are collected in the statistics of the compilation (`diagnostics.count`,
 `diagnostics.<n>.code`, `.message`, `.hint`, `.location`).
 
@@ -43,6 +43,7 @@ Every code has a test that triggers it (`nautilus/test/execution-tests/TracingDi
 | `NAUT-T006` | error | **Operands differ per path.** Two paths of a branch reach the same operation with different operands, and the trace would use those of the first path on both. Typically a native `?:` between two `val`s as an operand (`1 + (c ? x : y)`), a reference to one of them, or a plain C++ variable that a traced branch sets. | `select(c, x, y)`, or a copy: `val<T> v = c ? x : y;`. Track host state with a `static_val`. |
 | `NAUT-T007` | error | **Path leaves its recording.** The traced function did something else than what was recorded for the same path, so the tracer had nothing to follow, and then no branch ended the function: a `while (true)` that only a `Return()` in an arm leaves. | Track C++ state that a traced branch or a loop changes with a `static_val`, or keep it in a `val`. |
 | `NAUT-T010` | error | **Implicit branch.** A `val` was converted to `bool` (a native `if`, `while`, `for` or `?:`) in a module with `tracing.requireExplicitControlFlow=true`. The branch can also be in a library the function calls. An **implicit loop** is a native loop around an explicit construct or a `region()`. | `If`, `While`, `For` (`nautilus/control_flow.hpp`) or `select`; a `static_val` loop variable to unroll; or do not set the option. |
+| `NAUT-T011` | error | **Value of a skipped operand.** With `tracing.shortCircuit=true`, a value made in the right operand of a `&&` or `\|\|` is used after the operator, where it does not exist if the operand was skipped. Typically the destructor of a temporary `val<Class>`, which C++ runs at the end of the full expression; or a `val` outside the operand that the operand initialized. | Make the object before the `&&` or `\|\|`, or in an `If` on the left operand. |
 
 ## Device code (`NAUT-G`)
 

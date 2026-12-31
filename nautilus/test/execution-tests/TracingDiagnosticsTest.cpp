@@ -496,10 +496,17 @@ int implicitBranchLine = 0;
 	return r;
 }
 
-/// `&&` of two vals is an operation, except with ENABLE_SHORT_CIRCUIT_BOOL, where it is a native branch.
+/// `&&` of two vals is an operation, not a native branch.
 [[maybe_unused]] val<int64_t> logicalAnd(val<int64_t> x) {
 	val<int64_t> r = 0;
 	If(x > 0 && x < 10, [&] { r = 1; });
+	return r;
+}
+
+/// The load must not happen for a null pointer.
+[[maybe_unused]] val<int64_t> guardedLoad(val<int64_t*> p) {
+	val<int64_t> r = 0;
+	If(p != nullptr && *p > 3, [&] { r = 1; });
 	return r;
 }
 
@@ -570,14 +577,17 @@ TEST_CASE("Diagnostics: NAUT-T010 an implicit branch where only explicit control
 		CHECK(compiled(10) == 0 + 1 + 3 + 30 + 100);
 		CHECK(compiled(51) == -1);
 	}
-	SECTION("a logical operator is a branch only where it is built in") {
-		const auto message = compileError(logicalAnd, strict);
-		INFO(message);
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
-		CHECK(message.find("NAUT-T010 implicit branch at ") == 0);
-#else
-		CHECK(message.empty());
-#endif
+	SECTION("a logical operator is no branch, with and without tracing.shortCircuit") {
+		CHECK(compileError(logicalAnd, strict).empty());
+		auto engine = testing::makeEngine(nirBackend(), [&](Options& options) {
+			strict(options);
+			options.setOption("tracing.shortCircuit", true);
+		});
+		auto compiled = engine.registerFunction(guardedLoad);
+		int64_t large = 9, small = 1;
+		CHECK(compiled(nullptr) == 0);
+		CHECK(compiled(&small) == 0);
+		CHECK(compiled(&large) == 1);
 	}
 	SECTION("it is an option of the module, and the engine works on after the error") {
 		auto engine = testing::makeEngine(nirBackend());
@@ -586,6 +596,81 @@ TEST_CASE("Diagnostics: NAUT-T010 an implicit branch where only explicit control
 		module.registerFunction<val<int64_t>(val<int64_t>)>("f", implicitIf);
 		CHECK_THROWS_AS(module.compile(), RuntimeException);
 		CHECK(engine.registerFunction(implicitIf)(1) == 2);
+	}
+}
+
+namespace {
+
+struct Destructed {
+	int64_t value;
+	explicit Destructed(int64_t* p) : value(*p) {
+	}
+	~Destructed() {
+		value = 0;
+	}
+};
+int64_t valueOf(Destructed* object) {
+	return object->value;
+}
+
+int skippedOperandLine = 0;
+
+/// The destructor of the temporary runs after the operator, also where the operand with the object was skipped.
+[[maybe_unused]] val<int64_t> temporaryInOperand(val<int64_t*> p) {
+	skippedOperandLine = __LINE__ + 1;
+	val<bool> r = p != nullptr && invoke(valueOf, &val<Destructed>(p)) > 3;
+	return static_cast<val<int64_t>>(r);
+}
+
+[[maybe_unused]] val<bool> objectInCallee(val<int64_t*> p) {
+	const auto large = [&]() -> val<bool> {
+		val<Destructed> object(p);
+		return invoke(valueOf, &object) > 3;
+	};
+	val<bool> r = p != nullptr && large();
+	return r;
+}
+
+[[maybe_unused]] val<bool> temporaryInIf(val<int64_t*> p) {
+	val<bool> r = false;
+	If(p != nullptr, [&] { r = invoke(valueOf, &val<Destructed>(p)) > 3; });
+	return r;
+}
+
+} // namespace
+
+TEST_CASE("Diagnostics: NAUT-T011 a value of a skipped operand that is used after the operator", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	const auto skips = [](Options& options) {
+		options.setOption("tracing.shortCircuit", true);
+	};
+	// both operands are evaluated by default
+	CHECK_NOTHROW(testing::makeEngine(nirBackend()).registerFunction(temporaryInOperand));
+	auto engine = testing::makeEngine(nirBackend(), skips);
+	std::string message;
+	try {
+		auto compiled = engine.registerFunction(temporaryInOperand);
+	} catch (const RuntimeException& e) {
+		message = e.what();
+	}
+	INFO(message);
+	CHECK(message.find("NAUT-T011 value of a skipped operand") == 0);
+	CHECK(message.find("make the object before the && or ||") != std::string::npos);
+	tracing::SourceLocationResolver resolver;
+	if (resolver.resolve(reinterpret_cast<uint64_t>(__builtin_return_address(0)) - 1).line != 0) {
+		CHECK(message.find("TracingDiagnosticsTest.cpp:" + std::to_string(skippedOperandLine) + ":") !=
+		      std::string::npos);
+	}
+
+	// an object that is destroyed in the operand is skipped with it
+	int64_t large = 9, small = 1;
+	for (auto* function : {objectInCallee, temporaryInIf}) {
+		auto compiled = engine.registerFunction(function);
+		CHECK_FALSE(compiled(nullptr));
+		CHECK_FALSE(compiled(&small));
+		CHECK(compiled(&large));
 	}
 }
 

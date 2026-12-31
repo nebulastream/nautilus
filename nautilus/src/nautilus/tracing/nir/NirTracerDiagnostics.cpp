@@ -53,6 +53,16 @@ void NirTracer::failConstantLoop(const Tag* tag) const {
 	                    "use a val loop variable, or static_val to unroll", nullptr, tag));
 }
 
+void NirTracer::failUseAfterOperand(uint32_t marker, const FlatTrace& trace) const {
+	const Snapshot key = trace.tags.keyOf(marker);
+	fail(makeDiagnostic(
+	    "NAUT-T011", "value of a skipped operand",
+	    "a value made in the right operand of a && or || is used after the operator, by the destructor of "
+	    "a temporary object for example, but tracing.shortCircuit skips that operand where the left one "
+	    "decides",
+	    "make the object before the && or ||, or in an If on the left operand", nullptr, key.getTag()));
+}
+
 void NirTracer::rejectImplicitLoop(const Snapshot& key) const {
 	if (!session_->requireExplicit_ || state->trace.tags.find(key) == nir::NONE) {
 		return;

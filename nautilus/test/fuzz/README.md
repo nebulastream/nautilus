@@ -122,7 +122,7 @@ of this type selection; the enum domain keeps its own fixed shape (see
   `val<bool>` `&&`/`||`/`!` operator under test, and the result is selected
   back to 0/1 as `T` (the comparisons' convention). Operands are evaluated
   *before* the bool op on both sides, so even a short-circuiting `&&`
-  lowering (`ENABLE_SHORT_CIRCUIT_BOOL`) cannot skip a `Store` side effect.
+  lowering (`tracing.shortCircuit`) cannot skip a `Store` side effect.
 * **Runtime calls** (`Call`, both domains): a real `nautilus::invoke()` of a
   pure native helper, selected by the node's imm from a small typed registry
   of nine callees (`Callees.hpp`). The native oracle calls the *identical

@@ -14,6 +14,7 @@
 #include <initializer_list>
 #include <iosfwd>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace nautilus {
@@ -23,6 +24,19 @@ namespace nautilus::tracing {
 
 inline bool inTracer() {
 	return detail::activeTracer != nullptr;
+}
+
+namespace detail {
+/// Whether `&&` and `||` skip their right operand in the function that is interpreted on this thread
+/// (`tracing.shortCircuit` of its module).
+inline constinit thread_local bool shortCircuitInterpreted = false;
+/// Set while the active tracer is the one of an OperandSkip.
+inline constinit thread_local bool skippingOperand = false;
+} // namespace detail
+
+/// Whether an interpreted function is in an operand of `&&` or `||` that is skipped (OperandSkip).
+inline bool skipsOperand() {
+	return detail::skippingOperand;
 }
 
 /// Get the active TracingInterface for the current thread, or nullptr if not tracing.
@@ -87,6 +101,57 @@ struct ActiveTracerGuard {
 	ActiveTracerGuard& operator=(ActiveTracerGuard&&) = delete;
 };
 
+/// Skips the right operand of a `&&` or `||` of vals in a function that is interpreted with `tracing.shortCircuit`. The
+/// operators are overloads, so C++ evaluates the operand; but a `val` that finds a tracer hands its operations to it
+/// instead of doing them. While the operand is skipped the active tracer is one that ignores them: nothing is loaded,
+/// stored, called or assigned. Native code runs, as it does while a function is traced.
+///
+/// Begun when the left operand is evaluated, ended by the operator, or by the destructor if the right operand throws.
+/// Does nothing while a function is traced, or inside of an operand that is skipped already.
+class OperandSkip {
+public:
+	explicit OperandSkip(bool skip) : active_(skip && detail::shortCircuitInterpreted && !inTracer()) {
+		if (active_) [[unlikely]] {
+			begin();
+		}
+	}
+	~OperandSkip() {
+		end();
+	}
+	OperandSkip(const OperandSkip&) = delete;
+	OperandSkip& operator=(const OperandSkip&) = delete;
+
+	/// Returns whether the operand was skipped.
+	bool end() {
+		if (!active_) {
+			return false;
+		}
+		active_ = false;
+		detail::skippingOperand = false;
+		setActiveTracer(nullptr);
+		return true;
+	}
+
+private:
+	static void begin();
+	bool active_;
+};
+
+/// While it lives, the function that is interpreted on this thread skips operands, or does not.
+class InterpretedShortCircuit {
+public:
+	explicit InterpretedShortCircuit(bool skips) : outer_(std::exchange(detail::shortCircuitInterpreted, skips)) {
+	}
+	~InterpretedShortCircuit() {
+		detail::shortCircuitInterpreted = outer_;
+	}
+	InterpretedShortCircuit(const InterpretedShortCircuit&) = delete;
+	InterpretedShortCircuit& operator=(const InterpretedShortCircuit&) = delete;
+
+private:
+	const bool outer_;
+};
+
 TypedValueRef& traceBinaryOp(Op op, Type resultType, TypedValueRef left, TypedValueRef right);
 TypedValueRef& traceUnaryOp(Op op, Type resultType, TypedValueRef input);
 TypedValueRef& traceTernaryOp(Op op, Type resultType, TypedValueRef first, TypedValueRef second, TypedValueRef third);
@@ -135,6 +200,11 @@ TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align);
 TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry);
 
 /// An assignment and a copy of a `val<T>`. Both also run outside a trace, where they only test for a tracer.
+///
+/// An assignment operator returns early in a skipped operand of `&&` or `||` (`skipsOperand()`), and otherwise writes
+/// the value of the `val` after this call, traced or not. Do not make that write depend on whether the assignment was
+/// traced: the arms of `if (c) { r = a; } else { r = b; }` are then the same call with another argument, GCC merges
+/// them, and the tracer sees two paths reach one operation with different operands (NAUT-T006).
 inline void traceAssignment(TypedValueRef target, TypedValueRef source, Type resultType) {
 	if (inTracer()) {
 		detail::recordAssignment(target, source, resultType);

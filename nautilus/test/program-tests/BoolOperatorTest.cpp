@@ -15,8 +15,7 @@
 #include <utility>
 
 // Every operator of val<bool>, with val, const and literal operands. Most kernels are templates on the operand types:
-// called with plain values they are the reference, called with vals they are what is tested. The tests hold with and
-// without ENABLE_SHORT_CIRCUIT_BOOL, whose `&&` and `||` are branches and have a plain bool as result.
+// called with plain values they are the reference, called with vals they are what is tested.
 
 // The reference applies operators to plain bools on purpose.
 #if defined(__clang__)
@@ -70,10 +69,8 @@ SAME_TYPE(>>, bool, int);
 SAME_TYPE(&, bool, int);
 SAME_TYPE(|, int64_t, bool);
 SAME_TYPE(^, bool, uint32_t);
-#ifndef ENABLE_SHORT_CIRCUIT_BOOL
 SAME_TYPE(&&, bool, bool);
 SAME_TYPE(||, bool, bool);
-#endif
 #undef SAME_TYPES
 #undef SAME_TYPE
 
@@ -99,20 +96,6 @@ constexpr size_t SLOTS = 64;
 
 /// Applies EXPR to raw bools or vals and stores the result in the next slot.
 #define STORE(EXPR) out[slot++] = (EXPR)
-
-/// Stores the result of an expression with `&&` or `||`. With ENABLE_SHORT_CIRCUIT_BOOL it is a plain bool that the
-/// tracer does not see: it has to be used as a condition, because the paths of a bool that is stored are merged.
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
-#define STORE_LOGICAL(EXPR)                                                                                            \
-	if (EXPR) {                                                                                                        \
-		out[slot] = true;                                                                                              \
-	} else {                                                                                                           \
-		out[slot] = false;                                                                                             \
-	}                                                                                                                  \
-	++slot
-#else
-#define STORE_LOGICAL(EXPR) STORE(EXPR)
-#endif
 
 template <typename Bool, typename Out>
 void comparisonKernel(Bool a, Bool b, Out out) {
@@ -193,27 +176,27 @@ void logicalKernel(Bool a, Bool b, Out out) {
 	const Bool ca = a;
 	const Bool cb = b;
 	int slot = 0;
-	STORE_LOGICAL(a && b);
-	STORE_LOGICAL(a || b);
-	STORE_LOGICAL(ca && cb);
-	STORE_LOGICAL(ca || cb);
-	STORE_LOGICAL(a && true);
-	STORE_LOGICAL(a && false);
-	STORE_LOGICAL(a || true);
-	STORE_LOGICAL(a || false);
-	STORE_LOGICAL(true && b);
-	STORE_LOGICAL(false && b);
-	STORE_LOGICAL(true || b);
-	STORE_LOGICAL(false || b);
-	STORE_LOGICAL(true && cb);
-	STORE_LOGICAL(ca || false);
-	STORE_LOGICAL(a && a);
-	STORE_LOGICAL(a || a);
-	STORE_LOGICAL(!a && b);
-	STORE_LOGICAL(a || !b);
-	STORE_LOGICAL(!(a && b));
-	STORE_LOGICAL(!(ca || cb));
-	STORE_LOGICAL((a || b) && !(a && b));
+	STORE(a && b);
+	STORE(a || b);
+	STORE(ca && cb);
+	STORE(ca || cb);
+	STORE(a && true);
+	STORE(a && false);
+	STORE(a || true);
+	STORE(a || false);
+	STORE(true && b);
+	STORE(false && b);
+	STORE(true || b);
+	STORE(false || b);
+	STORE(true && cb);
+	STORE(ca || false);
+	STORE(a && a);
+	STORE(a || a);
+	STORE(!a && b);
+	STORE(a || !b);
+	STORE(!(a && b));
+	STORE(!(ca || cb));
+	STORE((a || b) && !(a && b));
 	STORE(a);
 	STORE(b);
 }
@@ -378,7 +361,6 @@ void assignmentKernel(Bool a, Bool b, Int i, Out out) {
 	STORE(b);
 }
 
-#undef STORE_LOGICAL
 #undef STORE
 
 template <typename T>
