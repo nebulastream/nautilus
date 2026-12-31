@@ -79,7 +79,8 @@ val<int64_t> keptObject(val<bool> first, val<int64_t*> p) {
 	if (first && consume(std::move(object)) > 3) {
 		return 1;
 	}
-	r = invoke(valueOf, &object); // only if it was not moved
+	// where the operand is skipped nothing was moved, which is what is tested
+	r = invoke(valueOf, &object); // NOLINT(bugprone-use-after-move)
 	return r;
 }
 
