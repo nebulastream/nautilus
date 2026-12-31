@@ -192,7 +192,7 @@ private:
 	/// optimistic scope (explicit constructs, 01 §5.2) records its operations without one, which is a snapshot with no
 	/// tag; @p force takes it anyway, for the constructs and regions that are memo keys.
 	Snapshot recordSnapshot(bool force = false);
-	/// The two cases of an optimistic scope, out of the way of the others.
+	/// The rare cases of an optimistic scope: an operation behind `untaggedEnd_`, and a construct.
 	Snapshot operationWithoutSnapshot();
 	Snapshot constructSnapshot();
 	void runScope(std::function<void()>& body);
@@ -320,6 +320,8 @@ private:
 	bool restart_ = false;
 	bool forcedRestartDone_ = false;
 	std::optional<FlatTrace::Checkpoint> checkpoint_;
+	/// The record behind which an operation of an optimistic scope asks `operationWithoutSnapshot`.
+	uint32_t untaggedEnd_ = MAX_UNTAGGED;
 	/// The loops that are being traced, innermost last (on the session's tracer): where `Break` and `Continue` go.
 	struct LoopFrame {
 		uint32_t exitBlock;
