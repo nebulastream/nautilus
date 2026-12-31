@@ -106,7 +106,9 @@ public:
 		if (withParameter) {
 			context = addParameter(fn);
 			// what the function reads through the new parameter
-			fn.record.attrs &= ~static_cast<uint32_t>(uses_.needed[f] ? nir::AttrNoArgRead : 0);
+			if (uses_.needed[f]) {
+				fn.record.attrs &= ~static_cast<uint32_t>(nir::AttrNoArgRead);
+			}
 		}
 		std::map<uint32_t, uint32_t> addresses; // binding index to the uid of the loaded address
 		std::vector<Ref> replaced(fn.nextUid, NONE);
