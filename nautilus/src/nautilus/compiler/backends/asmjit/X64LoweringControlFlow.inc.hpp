@@ -262,11 +262,19 @@ void emitJump(uint32_t target) {
 	}
 }
 
+/// Whether a branch to block `b` leads to a label that is bound: not if the block, or the one that it jumps to, was
+/// left out.
+bool isEmitted(uint32_t b) const {
+	return f_->threaded[f_->resolved[b]] == 0;
+}
+
 /// A loop's back edge normally jumps to the header, which tests the exit condition and branches into the body: two
 /// jumps per iteration, one of them taken. When the header holds nothing but that test (a compare feeding its
 /// `condbr`, no arguments on either edge), the test is repeated at the end of the back edge instead, jumping
 /// straight into the body (taken) or out of the loop. The header still handles the first entry. The compare reads
 /// the header's argument registers, which the edge's copies have just written.
+/// The header may have been lowered to conditional moves (`tryConvertIf`): the blocks it branched to do not exist
+/// then, and the back edge has to enter it.
 bool tryRotateLoop(uint32_t header) {
 	auto& f = F();
 	if (!branchFusion_ || !loopRotation_ || header >= f.block || f.inlined) {
@@ -293,6 +301,9 @@ bool tryRotateLoop(uint32_t header) {
 		return false;
 	}
 	if (f.threading.empty()) {
+		if (!isEmitted(br.b) || !isEmitted(list[2])) {
+			return false;
+		}
 		const auto cond = emitFlags(cmpId);
 		cc.j(cond, f.labels[f.resolved[br.b]]);
 		cc.jmp(f.labels[f.resolved[list[2]]]);
@@ -317,7 +328,7 @@ bool rotateThreadedLoop(uint32_t header, uint32_t cmpId, const nir::Inst& br) {
 	const auto copies = [](const auto& exit) {
 		return !exit.writes.empty() || !exit.args.empty();
 	};
-	if (copies(exits[0]) && copies(exits[1])) {
+	if ((copies(exits[0]) && copies(exits[1])) || !isEmitted(exits[0].target) || !isEmitted(exits[1].target)) {
 		return false;
 	}
 	const uint32_t jumps = copies(exits[0]) ? 1 : 0;
