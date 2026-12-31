@@ -191,7 +191,7 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 		// memoized replay: the body was fully explored when it was first reached, so it is skipped
 		if (!skipRecordedScope()) {
 			if (state->explorer.mode() == PathExplorer::Mode::Continue) {
-				pauseAndUnwind(); // see `follow`
+				leaveRecording("a region()");
 				return;
 			}
 			throw RuntimeException("Invalid region() " + attributes.toString() + describeCurrentFunction() +

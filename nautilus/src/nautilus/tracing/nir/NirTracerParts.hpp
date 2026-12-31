@@ -104,13 +104,32 @@ inline bool NirTracer::continueAfterMerge() {
 	return true;
 }
 
+inline void NirTracer::compareConstant(uint32_t operation, bool isSecond, const FollowedConstant& current) {
+	const auto& record = state->trace.recs[operation];
+	const auto ref = isSecond ? record.b : record.a;
+	const auto& constants = state->trace.module().consts;
+	if (ref != nir::NONE && nir::isConstRef(ref) && nir::constIndexOf(ref) < constants.size()) {
+		const auto& recorded = constants.record(ref);
+		if (recorded.bits != current.bits || recorded.type != static_cast<uint8_t>(typeInfo(current.type).id))
+		    [[unlikely]] {
+			constantDiffers(operation, isSecond);
+		}
+	}
+}
+
 template <typename Operands>
-inline TypedValueRef& NirTracer::follow(Operands&& operands) {
+inline TypedValueRef& NirTracer::follow(Operands&& operands, const OperandConstants& constants) {
 	if (state->explorer.mode() != PathExplorer::Mode::Continue) {
 		return follow();
 	}
 	const auto id = state->trace.operationAhead();
 	if (id != nir::NONE && session_->checkOperands_) {
+		if (constants.a != nir::NONE) {
+			compareConstant(id, false, followedConstants_[nir::constIndexOf(constants.a) & 1]);
+		}
+		if (constants.b != nir::NONE) {
+			compareConstant(id, true, followedConstants_[nir::constIndexOf(constants.b) & 1]);
+		}
 		const auto recorded = state->trace.meta[id].operands;
 		if (recorded != 0 && recorded != operands()) [[unlikely]] {
 			checkOperands(id, operands());
@@ -145,7 +164,7 @@ inline TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&
 		return dummyRef_;
 	}
 	if (isFollowing()) {
-		return follow(operands);
+		return follow(operands, constants);
 	}
 	auto tag = recordSnapshot();
 	auto& trace = state->trace;

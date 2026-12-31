@@ -15,6 +15,7 @@
 #include "nautilus/tracing/nir/FlatTrace.hpp"
 #include "nautilus/tracing/nir/PathExplorer.hpp"
 #include "nautilus/tracing/tag/TagRecorder.hpp"
+#include <array>
 #include <chrono>
 #include <deque>
 #include <list>
@@ -147,12 +148,30 @@ private:
 	TypedValueRef& follow();
 	/// The same, and compares @p operands (a function that returns their hash) with the recorded ones after a merge.
 	template <typename Operands>
-	__attribute__((always_inline)) inline TypedValueRef& follow(Operands&& operands);
+	__attribute__((always_inline)) inline TypedValueRef& follow(Operands&& operands,
+	                                                            const OperandConstants& constants = {});
 	/// Takes @p operation, which is the next one of the recording, after a merge; NONE ends the pass.
 	TypedValueRef& followTo(uint32_t operation);
 	/// Fails (NAUT-T006) if @p operation was recorded with other operands than those with the hash @p operands: the
 	/// merge would drop the ones of this path.
 	void checkOperands(uint32_t operation, uint32_t operands);
+	/// The constant operands that a pass which follows the recording made last, for `follow` to compare: the hash of
+	/// the operands leaves constants out. The index in the reference that `constantOperand` returns then is that of the
+	/// slot.
+	struct FollowedConstant {
+		uint64_t bits;
+		Type type;
+	};
+	std::array<FollowedConstant, 2> followedConstants_ {};
+	uint32_t constantSlot_ = 0;
+	TypedValueRef recordedConstant(Type type, uint64_t bits);
+	/// Compares the constant @p current with the first or second operand of the recorded @p operation. A constant of
+	/// the recording that a merge turned into a variable takes the value of each path, and is not compared.
+	void compareConstant(uint32_t operation, bool isSecond, const FollowedConstant& current);
+	void constantDiffers(uint32_t operation, bool isSecond);
+	/// A pass that goes on after a merge reached @p what where the recorded path did something else, so the merge was
+	/// wrong: fails (NAUT-T007), or without `tracing.checkOperands` pauses the pass.
+	void leaveRecording(const char* what);
 	/// The pass reached recorded operations (`FlatTrace::checkTag` merged). True if it follows them from here to the
 	/// next open branch (`PathExplorer`); otherwise the pass is over, and paused.
 	bool continueAfterMerge();

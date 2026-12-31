@@ -226,6 +226,9 @@ public:
 	}
 	/// The first record of that operation, `NONE` if the cursor is not at one.
 	[[nodiscard]] uint32_t operationAhead();
+	/// The record the cursor is at after it passed the jumps and the constants, `NONE` at the end of an unfinished
+	/// block.
+	[[nodiscard]] uint32_t recordAhead();
 	/// Whether the cursor is at the `condbr` of a branch that native control flow made (not at the one of a `&&` or
 	/// `||`, which no pass decides). Passes through jumps.
 	[[nodiscard]] bool atBranch();
@@ -387,9 +390,6 @@ private:
 			++cursor_;
 		}
 	}
-	/// The record the cursor is at after it passed the jumps and the constants, `NONE` at the end of an unfinished
-	/// block.
-	[[nodiscard]] uint32_t recordAhead();
 	[[noreturn]] __attribute__((noinline)) static void blockOutOfBounds(uint32_t index);
 	uint32_t appendTo(uint32_t block, const nir::Inst& inst, uint8_t flags);
 	/// `appendTo` if a table has no room for the record. Called last there, so that the common case is a leaf function.

@@ -466,6 +466,124 @@ void checkAccepted(Body body) {
 
 } // namespace
 
+namespace {
+
+/// A plain C++ flag that a traced branch sets decides what follows the merge at `r + 5`. The operands of what both
+/// paths do are the same, so only a comparison of the operations finds the difference.
+template <typename Use>
+val<int32_t> flagDecides(val<int32_t> x, Use use) {
+	bool flag = false;
+	val<int32_t> r = x;
+	if (x > 10) {
+		flag = true;
+		r = r + 1;
+	}
+	r = r + 5;
+	use(r, flag);
+	return r;
+}
+
+val<int32_t> flagSkipsOperation(val<int32_t> x) {
+	return flagDecides(x, [](val<int32_t>& r, bool flag) {
+		if (flag) {
+			r = r * 2;
+		}
+	});
+}
+val<int32_t> flagAddsOperation(val<int32_t> x) {
+	return flagDecides(x, [](val<int32_t>& r, bool flag) {
+		if (!flag) {
+			r = r * 2;
+		}
+	});
+}
+val<int32_t> flagPicksConstant(val<int32_t> x) {
+	return flagDecides(x, [](val<int32_t>& r, bool flag) { r = r * (flag ? 2 : 3); });
+}
+val<int32_t> flagPicksAssignedConstant(val<int32_t> x) {
+	return flagDecides(x, [](val<int32_t>& r, bool flag) { r = flag ? 2 : 3; });
+}
+val<int32_t> flagAddsBranch(val<int32_t> x) {
+	return flagDecides(x, [](val<int32_t>& r, bool flag) {
+		if (!flag) {
+			if (r > 7) {
+				r = r + 1;
+			}
+		}
+		r = r * 3;
+	});
+}
+val<int32_t> flagAddsRegion(val<int32_t> x) {
+	return flagDecides(x, [](val<int32_t>& r, bool flag) {
+		if (!flag) {
+			region([&] { r = r + 1; });
+		}
+		r = r * 3;
+	});
+}
+val<int32_t> flagChangesTripCount(val<int32_t> x) {
+	return flagDecides(x, [](val<int32_t>& r, bool flag) {
+		for (static_val<int> i = 0; i < (flag ? 4 : 2); ++i) {
+			r = r * 2;
+		}
+	});
+}
+/// The first arm sets the flag, and the loop after the merge ends by a native branch.
+val<int32_t> flagEndsLoopEarly(val<int32_t> x) {
+	return flagDecides(x, [](val<int32_t>& r, bool flag) {
+		while (true) {
+			r = r + 1;
+			if (!flag) {
+				r = r + 7;
+			}
+			if (r > 40) {
+				break;
+			}
+		}
+	});
+}
+/// The same with the state in a static_val, which keeps the paths apart.
+val<int32_t> trackedFlag(val<int32_t> x) {
+	static_val<bool> flag = false;
+	val<int32_t> r = x;
+	if (x > 10) {
+		flag = true;
+		r = r + 1;
+	}
+	r = r + 5;
+	r = r * (flag ? 2 : 3);
+	if (flag) {
+		r = r - 1;
+	}
+	return r;
+}
+
+} // namespace
+
+TEST_CASE("Diagnostics: NAUT-T007 paths that differ after a merge", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	const std::pair<const char*, val<int32_t> (*)(val<int32_t>)> functions[] = {
+	    {"one operation less", flagSkipsOperation},   {"one operation more", flagAddsOperation},
+	    {"another constant", flagPicksConstant},      {"another assigned constant", flagPicksAssignedConstant},
+	    {"one branch more", flagAddsBranch},          {"one region more", flagAddsRegion},
+	    {"another trip count", flagChangesTripCount}, {"in a loop", flagEndsLoopEarly},
+	};
+	for (const auto& [name, function] : functions) {
+		CAPTURE(name);
+		CHECK_THAT(compileError(function), Catch::Matchers::StartsWith("NAUT-T007 path leaves its recording"));
+		// without the check the pass ends where it leaves the recording
+		CHECK(compileError(function, [](Options& options) {
+			      options.setOption("tracing.checkOperands", false);
+		      }).empty());
+	}
+	auto engine = testing::makeEngine(nirBackend(), [](Options&) {});
+	auto tracked = engine.registerFunction(trackedFlag);
+	CHECK(tracked(20) == 51);
+	CHECK(tracked(3) == 24);
+}
+
 TEST_CASE("Diagnostics: NAUT-T006 operands that differ per path", "[diagnostics]") {
 	if (nirBackend().empty()) {
 		SKIP("No compilation backend available");

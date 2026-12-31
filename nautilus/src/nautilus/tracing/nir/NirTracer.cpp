@@ -345,9 +345,7 @@ bool NirTracer::pauseOnWayOut() {
 
 __attribute__((noinline)) TypedValueRef& NirTracer::followNoFurther(uint32_t operation) {
 	if (operation == nir::NONE) {
-		// the body left the recording: host state that no static_val tracks differs between the paths that merged. The
-		// pass ends here, as it would have at the merge.
-		pauseAndUnwind();
+		leaveRecording("an operation");
 		return dummyRef_;
 	}
 	if (stopFollowing()) {
@@ -413,6 +411,31 @@ void NirTracer::endPausedPass() {
 	                    "did not end",
 	                    "track C++ state that a traced branch or a loop changes with a static_val, or keep it in a val",
 	                    nullptr, lastBranchTag_));
+}
+
+__attribute__((noinline)) void NirTracer::constantDiffers(uint32_t operation, bool isSecond) {
+	const auto op = static_cast<NOp>(state->trace.recs[operation].op);
+	// a conversion before the operation: its operand is not the one compared
+	if (op != NOp::Cast && op != NOp::PtrConst && !(op == NOp::Var && isSecond)) {
+		leaveRecording("an operation on another constant");
+	}
+}
+
+void NirTracer::leaveRecording(const char* what) {
+	if (session_->checkOperands_) {
+		fail(makeDiagnostic(
+		    "NAUT-T007", "path leaves its recording",
+		    std::string("two paths reached the same operation in the same state and merged, but this one "
+		                "goes on with ") +
+		        what +
+		        " where the other one recorded something else, so the compiled code would do what the "
+		        "other one did; plain C++ state that the trace does not see differs between them (a "
+		        "bool, a counter, a container, ...)",
+		    "keep the state in a val or a static_val, or read it before the next traced operation", nullptr,
+		    state->tagRecorder.createTag()));
+	}
+	// without the check the pass ends here, as it would have at the merge
+	pauseAndUnwind();
 }
 
 PausedPass NirTracer::finishPass() {
@@ -574,6 +597,12 @@ TypedValueRef& NirTracer::traceConstant(Type type, const ConstantLiteral& value)
 		return dummyRef_;
 	}
 	if (isFollowing()) {
+		if (state->explorer.mode() == PathExplorer::Mode::Continue && session_->checkOperands_) {
+			const auto ahead = state->trace.operationAhead();
+			if (ahead != nir::NONE && typeInfo(type).id != TypeId::Ptr) {
+				compareConstant(ahead, false, {literalBits(value), type});
+			}
+		}
 		return follow();
 	}
 	auto tag = recordSnapshot();
@@ -613,8 +642,18 @@ TypedValueRef& NirTracer::traceConstant(Type type, const ConstantLiteral& value)
 
 TypedValueRef NirTracer::constantOperand(Type type, uint64_t bits) {
 	if (paused_ || isFollowing()) {
-		return {nir::CONST_BIT, type}; // some constant: the operation is recorded already
+		// Some constant: the operation is recorded already. After a merge it compares the constant with the recorded
+		// one
+		// (`follow`), by the slot that the reference names.
+		const uint32_t slot = constantSlot_ ^= 1;
+		followedConstants_[slot] = {bits, type};
+		return {nir::makeConstRef(slot), type};
 	}
+	return recordedConstant(type, bits);
+}
+
+// Out of line, so that a pass that follows the recording saves no registers for it.
+__attribute__((noinline)) TypedValueRef NirTracer::recordedConstant(Type type, uint64_t bits) {
 	return {state->trace.module().consts.intern(typeInfo(type).id, nir::Provenance::Literal, bits), type};
 }
 
@@ -857,7 +896,12 @@ void NirTracer::traceReturnOperation(Type resultType, TypedValueRef ref) {
 		                       "function; assign to a val<T> captured by reference instead.");
 	}
 	if (state->explorer.mode() == PathExplorer::Mode::Continue) {
-		pause(); // a pass that went on after a merge reached the end of the function
+		// a pass that went on after a merge reached the end of the function; the recorded path has to end here too
+		if (const auto ahead = state->trace.recordAhead();
+		    ahead != nir::NONE && state->trace.recs[ahead].op != static_cast<uint16_t>(NOp::Ret)) {
+			leaveRecording("the end of the function");
+		}
+		pause();
 		return;
 	}
 	if (isFollowing()) {
@@ -960,9 +1004,6 @@ bool NirTracer::traceBool(TypedValueRef value, double probability) {
 	}
 	const auto direction = followBranch(tag);
 	if (!direction) {
-		if (!paused_) {
-			pauseAndUnwind(); // the body left the recording
-		}
 		return pausedBranch();
 	}
 	const auto& branch = trace.currentRecord();
@@ -1115,6 +1156,7 @@ std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
 		direction = explorer.replay(trace.conds, branch.c);
 	} else {
 		if (!trace.atBranch()) {
+			leaveRecording("a branch");
 			return std::nullopt;
 		}
 		const auto cond = trace.currentRecord().c;
@@ -1124,7 +1166,15 @@ std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
 				// replay the path to it, and is over otherwise.
 				using Goal = FlatTrace::Goal;
 				const auto block = trace.currentBlock();
-				if (!explorer.seeksOpenBranch() || !trace.findWay(block, endBlock(), Goal::OpenBranch)) {
+				const bool toOpenBranch =
+				    explorer.seeksOpenBranch() && trace.findWay(block, endBlock(), Goal::OpenBranch);
+				if (!toOpenBranch && session_->checkOperands_ && !unwindEnabled_ &&
+				    trace.findWay(block, endBlock(), Goal::End)) {
+					// It takes the way out like a paused pass, but still compares what it does on it. Each side that it
+					// did not take yet comes first, so this ends.
+					return trace.conds[cond].wayOut != 0;
+				}
+				if (!toOpenBranch) {
 					if (pauseOnWayOut()) {
 						return std::nullopt;
 					}
@@ -1137,9 +1187,10 @@ std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
 			}
 		} else {
 			// The false side is recorded from here on, so the state has to be the one the branch was recorded in. It is
-			// after a merge, unless host state that no static_val tracks sent the body another way since: then the
-			// branch waits for its replay.
+			// after a merge, unless host state that no static_val tracks sent the body another way since: without the
+			// check the branch then waits for its replay.
 			if (trace.tags.find(tag) != trace.currentRecordId()) {
+				leaveRecording("a branch in another state");
 				return std::nullopt;
 			}
 			direction = explorer.flip(trace.conds, cond);
