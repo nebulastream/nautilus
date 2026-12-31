@@ -215,9 +215,14 @@ functions.even(10); // true
   `'TYPE_MISMATCH'`, or `'EXCEPTION'` for an integer division by zero. A mistake in a function throws where it is made.
 - An engine owns the functions and buffers it made. `engine.dispose()` frees all of them, `dispose()` on one of them only
   this one, and `using` does it at the end of a block. Nothing is freed by the garbage collector.
-- `Engine.create({'dump.all': true})` takes the [options](options.md). `compiled.ir` is the recorded function as text.
-- Loops over the rows of buffers are [vectorized](vectorization.md): unlike elsewhere, `simd.vectorize` is on.
-  `Engine.create({'simd.vectorize': false})` turns it off, which makes compiling a function with a loop faster.
+- `Engine.create({'dump.all': true})` takes the [options](options.md), and so does the last argument of `compile()` and
+  `compileModule()`, for what they compile. Dumps go to the console: there are no files. `compiled.ir` is the recorded
+  function as text.
+- Loops over the rows of buffers are [vectorized](vectorization.md): unlike elsewhere, `simd.vectorize` is on. That
+  doubles the time to compile a small function with a loop. For one that has few rows or runs once, turn it off:
+  `engine.compile(params, result, build, {'simd.vectorize': false})`.
+- A loop with a call is not vectorized. So in a module with `{exported: false}` functions, small functions are inlined
+  (`ir.inline`), unless `ir.inline` or `simd.vectorize` is `false`.
 
 ## From C and C++
 

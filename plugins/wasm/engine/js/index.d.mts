@@ -241,20 +241,26 @@ export class RecordBuffer<F extends Fields = Fields> extends Buffer implements I
 	[Symbol.iterator](): Iterator<RecordOutput<F>>;
 }
 
+/** Options of docs/options.md, by their names. */
+export type Options = Readonly<Record<string, boolean | number | string>>;
+
 /** Compiles functions, and owns them and its buffers. */
 export class Engine implements Owned {
 	private constructor();
 	/**
-	 * Loads the WebAssembly module, once per program. The options are those of docs/options.md, but `simd.vectorize` is
-	 * on unless you turn it off.
+	 * Loads the WebAssembly module, once per program. Unlike elsewhere, `simd.vectorize` is on unless you turn it off, and
+	 * dumps go to the console.
 	 */
-	static create(options?: Record<string, boolean | number | string>): Promise<Engine>;
+	static create(options?: Options): Promise<Engine>;
 
-	/** `build` runs once, now, and records the function. */
-	compile<const P extends readonly Type[], R extends ResultType>(params: P, result: R, build: Build<P, R>):
-		CompiledFunction<P, R> & Owned & {readonly ir: string};
+	/**
+	 * `build` runs once, now, and records the function. The options are for this function, on top of those of the engine:
+	 * `{'simd.vectorize': false}` compiles a loop faster that has few rows or runs once.
+	 */
+	compile<const P extends readonly Type[], R extends ResultType>(params: P, result: R, build: Build<P, R>,
+		options?: Options): CompiledFunction<P, R> & Owned & {readonly ir: string};
 	/** Several functions, which can call each other. */
-	compileModule(build: (module: ModuleBuilder) => void): CompiledModule;
+	compileModule(build: (module: ModuleBuilder) => void, options?: Options): CompiledModule;
 
 	/** A copy of a typed array. */
 	buffer<A extends TypedArray>(source: A): NumberBuffer<A>;

@@ -58,6 +58,8 @@ const module = engine.compileModule(m => {
 	});
 });
 module.functions.even(2);
+engine.compile(['i32'], 'i32', (f, x) => x.add(1), {'simd.vectorize': false}).dispose();
+engine.compileModule(() => {}, {'ir.inline': true}).dispose();
 log.dispose();
 
 engine.compile(['any', 'i32'], 'f64', (f, list, count) => {
@@ -111,3 +113,5 @@ engine.compile(['ptr'], 'i32', (f, table) => table.load(Row.fields.price));
 engine.compile([], 'ptr', f => f.const('ptr', Int32Array.of(1)));
 
 export {total, matches, zeros, id};
+// @ts-expect-error an option of a type that no option has
+engine.compile(['i32'], 'i32', (f, x) => x, {'simd.vectorize': null});
