@@ -69,7 +69,7 @@ jobs:
             cc: 'clang-21'
             cxx: 'clang++-21'
             flags: '-DENABLE_C_API_SHARED_LIBRARY=ON -DENABLE_C_API_RUST_TEST=ON -DNAUTILUS_C_API_PLUGINS=all -DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON -DENABLE_RUST_PLUGIN=ON'
-            targets: 'nautilus-c nautilus/test/c-api-tests/all plugins/gpu/all dynload_s'
+            targets: 'nautilus-c plugins/c-api/all plugins/gpu/all dynload_s'
           # The iOS-safe closure path: tbc hands out native function
           # pointers via libffi static trampolines instead of dyncall callbacks,
           # so no runtime-executable memory is allocated. Built nowhere else, so
@@ -190,12 +190,16 @@ jobs:
         shell: bash
         run: |
           tools/ci/run-tests.sh build/nautilus
-      # package-consumer installs the build, here with libnautilus-c; the build needs dynload_s for that alone
       - name: test C API
+        if: ${{ (!matrix.targets || contains(matrix.flags, 'ENABLE_C_API_SHARED_LIBRARY=ON')) && !contains(matrix.flags, 'ENABLE_COMPILER=OFF') && !contains(matrix.flags, 'ENABLE_TRACING=OFF') }}
+        shell: bash
+        run: |
+          tools/ci/run-tests.sh build/plugins/c-api/test
+      # installs the build, here with libnautilus-c; the build needs dynload_s for that alone
+      - name: test the installed libnautilus-c
         if: contains(matrix.flags, 'ENABLE_C_API_SHARED_LIBRARY=ON')
         shell: bash
         run: |
-          tools/ci/run-tests.sh build/nautilus/test/c-api-tests
           ctest --test-dir build/nautilus/test -R '^package-consumer$' --no-tests=error --output-on-failure
       - name: test std plugin
         if: ${{ !matrix.targets }}
@@ -286,7 +290,7 @@ jobs:
           NAUTILUS_UI_TESTS: 1
         run: |
           ctest --test-dir build/plugins/rust --output-on-failure --timeout 600
-          export NAUTILUS_C_LIBRARY_DIR="$PWD/build/nautilus" CARGO_TARGET_DIR="$PWD/build/plugins/rust/target"
+          export NAUTILUS_C_LIBRARY_DIR="$PWD/build/plugins/c-api/shared" CARGO_TARGET_DIR="$PWD/build/plugins/rust/target"
           cd plugins/rust
           cargo fmt --check
           for features in "" macros std builtin simd specialization gpu profiling cache macros,plugins; do
@@ -548,6 +552,42 @@ jobs:
         shell: bash
         run: |
           ./build/nautilus/test/fuzz/nautilus-nir-fuzz-replay nautilus/test/fuzz/corpus-nir
+  wasm:
+    runs-on: ubuntu-24.04
+    if: ${{ github.event.action != 'labeled' || github.event.label.name == '0.4' }}
+    name: WebAssembly (C API)
+    env:
+      EMSDK_VERSION: "7.0.5"
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v4
+      - name: get cmake
+        uses: lukka/get-cmake@latest
+      - name: Install Emscripten
+        shell: bash
+        run: |
+          git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          cd "$RUNNER_TEMP/emsdk"
+          ./emsdk install "$EMSDK_VERSION"
+          ./emsdk activate "$EMSDK_VERSION"
+      - name: cmake
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          cmake --preset wasm
+      - name: build
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          cmake --build --preset wasm
+      - name: check the types of the JavaScript API
+        run: npx --yes --package typescript@6.0.3 tsc -p plugins/wasm/engine/test
+      - name: test the C API, the JavaScript API and the .nir programs
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          ctest --preset wasm -j4
+
   latency-corpus:
     runs-on: ubuntu-24.04
     if: ${{ github.event.action != 'labeled' || github.event.label.name == '0.4' }}

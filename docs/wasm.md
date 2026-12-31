@@ -74,8 +74,9 @@ Intrinsics for which WebAssembly has an instruction are not imports (`Options::i
 and `memset`, and of the [std plugin](std-plugin.md) `fabs`, `sqrt`, `ceil`, `floor`, `trunc`, `rint`, `nearbyint`,
 `copysign`, `countl_zero`, `countr_zero`, `popcount`, and `rotl` and `rotr` of 32 and 64 bits.
 
-The [vectors](simd.md) of the SIMD plugin become scalar code, with as many lanes as a vector of the machine that traced the
-code has. A 128-bit integer ([builtin plugin](builtin.md)) is two 64-bit ones, and the operations without an expansion, such
+The [vectors](simd.md) of the SIMD plugin become `v128` instructions. They have as many lanes as a vector of the machine
+that traced the code: one of 32 bytes is two `v128`. JavaScript cannot call an export with vectors in its signature, and a
+function cannot return more than 16 bytes of them. A 128-bit integer ([builtin plugin](builtin.md)) is two 64-bit ones, and the operations without an expansion, such
 as `builtin.i128_mul@1`, are imports that take pointers to 16 bytes.
 
 ## From JavaScript
@@ -159,7 +160,9 @@ and `Module::dataSize`, `dataAlign` and `tableSize` say what the host has to res
   stack slots and a call or a division that may throw, needs the exception handling of WebAssembly 3.0 (`try_table`, `exnref`), and
   `Options::memory64` needs 64-bit memories.
 - CI runs the binaries and the JavaScript library in Node.js 24. Other engines are not tested, nor is linking with the output of Emscripten.
-- No SIMD instructions (`v128`), no threads. `std::atomic` operations of the std plugin are imports.
+- A module that uses vectors needs an engine with 128-bit SIMD.
+- No threads, and vector code must not share its memory with a thread that writes to it: storing a masked or packed vector
+  can write a value back that it read next to it. `std::atomic` operations of the std plugin are imports.
 - `compileImage` takes images, not artifacts (`saveArtifact`).
 
 ## On the command line

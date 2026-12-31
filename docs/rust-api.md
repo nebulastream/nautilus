@@ -47,7 +47,7 @@ Without `bundled`, set `NAUTILUS_C_LIBRARY_DIR` to a directory with a `libnautil
 ```bash
 cmake -S . -B build/rust -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DENABLE_C_API_SHARED_LIBRARY=ON -DNAUTILUS_C_API_PLUGINS=all -DENABLE_GPU_PLUGIN=ON
-cmake --build build/rust --target nautilus-c    # build/rust/nautilus
+cmake --build build/rust --target nautilus-c    # build/rust/plugins/c-api/shared
 ```
 
 The program has to find the library when it starts, too: `cargo run` and `cargo test` take care of it, elsewhere it is up to
@@ -394,7 +394,7 @@ fn main() -> nautilus_jit::Result<()> {
 
 ```bash
 cd plugins/rust
-export NAUTILUS_C_LIBRARY_DIR=$PWD/../../build/rust/nautilus
+export NAUTILUS_C_LIBRARY_DIR=$PWD/../../build/rust/plugins/c-api/shared
 cargo test --workspace --features macros,plugins
 cargo clippy --workspace --all-targets --features macros,plugins
 cargo fmt --check

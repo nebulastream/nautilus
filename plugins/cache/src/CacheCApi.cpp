@@ -1,4 +1,4 @@
-#include "nautilus/api/c/EngineInternal.hpp"
+#include "EngineInternal.hpp"
 #include "nautilus/c/cache.h"
 #include "nautilus/cache/plugin.hpp"
 

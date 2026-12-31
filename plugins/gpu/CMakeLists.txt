@@ -24,8 +24,8 @@ set(GPU_SOURCES
 target_sources(nautilus-gpu PRIVATE ${GPU_SOURCES})
 
 # the C API of the plugin, nautilus/c/gpu.h, for libnautilus-c (NAUTILUS_C_API_PLUGINS)
-if (ENABLE_TRACING)
-    target_sources(nautilus-gpu PRIVATE src/GpuCApi.cpp)
+if (TARGET nautilus-c-api)
+    nautilus_plugin_c_api(nautilus-gpu src/GpuCApi.cpp)
 endif ()
 
 # The CUDA driver and NVRTC are loaded at run time, so the backend builds without a CUDA toolkit.

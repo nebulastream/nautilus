@@ -42,7 +42,7 @@ fn bundled() -> Option<PathBuf> {
 #[cfg(feature = "bundled")]
 fn bundled() -> Option<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    if !root.join("nautilus/include/nautilus/c/engine.h").exists() {
+    if !root.join("plugins/c-api/include/nautilus/c/engine.h").exists() {
         panic!("the feature `bundled` needs the sources of Nautilus around this crate: use a git or path dependency");
     }
     for directory in ["CMakeLists.txt", "nautilus/include", "nautilus/src", "plugins"] {
@@ -68,7 +68,7 @@ fn bundled() -> Option<PathBuf> {
         .define("ENABLE_CACHE_PLUGIN", on("PLUGIN_CACHE"))
         .define("ENABLE_TESTS", "OFF")
         .build();
-    Some(built.join("build/nautilus"))
+    Some(built.join("build/plugins/c-api/shared"))
 }
 
 /// A plugin that is missing would be an unresolved symbol, whose message does not say what to do.

@@ -4,9 +4,12 @@ add_library(nautilus-simd-nir STATIC
         src/vector/VectorOps.cpp
         src/vector/VectorTarget.cpp
         src/vector/Vectorize.cpp
-        src/vector/LegalizeVectors.cpp
-        src/vector/VectorFunctions.cpp
-        src/vector/VectorsInMemory.cpp)
+        src/vector/LegalizeVectors.cpp)
+if (NOT EMSCRIPTEN)
+    # vectors for the interpreter of `tbc`, with a native function for each operation: Nautilus as WebAssembly has none
+    target_sources(nautilus-simd-nir PRIVATE src/vector/VectorFunctions.cpp src/vector/VectorsInMemory.cpp)
+    target_compile_definitions(nautilus-simd-nir PRIVATE NAUTILUS_VECTORS_IN_MEMORY)
+endif ()
 target_include_directories(nautilus-simd-nir PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>)
 target_link_libraries(nautilus-simd-nir PUBLIC nautilus-nir)
 set_target_properties(nautilus-simd-nir PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -35,8 +38,8 @@ target_sources(nautilus-simd PRIVATE ${SIMD_SOURCES})
 
 # the C API of the plugin, nautilus/c/simd.h, for libnautilus-c (NAUTILUS_C_API_PLUGINS), and the operations by name
 # that nautilus_build_extension() takes
-if (ENABLE_TRACING)
-    target_sources(nautilus-simd PRIVATE src/SimdCApi.cpp src/NamedOperations.cpp)
+if (TARGET nautilus-c-api)
+    nautilus_plugin_c_api(nautilus-simd src/SimdCApi.cpp src/NamedOperations.cpp)
 endif ()
 
 target_include_directories(nautilus-simd PUBLIC
@@ -77,7 +80,8 @@ add_library(nautilus-simd-registered INTERFACE)
 target_sources(nautilus-simd-registered INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src/SimdPluginAnchor.cpp)
 target_link_libraries(nautilus-simd-registered INTERFACE nautilus-simd)
 
-if (ENABLE_TESTS)
+# (as WebAssembly, plugins/wasm/engine/test runs those that need no tracing of C++ functions)
+if (ENABLE_TESTS AND NOT EMSCRIPTEN)
     add_subdirectory(test)
 endif ()
 

@@ -417,6 +417,11 @@ nir::Module runRequiredPluginPasses(nir::Module module, const engine::ModuleOpti
 std::shared_ptr<const CompilationUnit> CompilationPipeline::compileToIR(std::list<CompilableFunction>& functions,
                                                                         const engine::ModuleOptions& moduleOptions,
                                                                         CompilationStatistics* statistics) const {
+#ifdef __EMSCRIPTEN__
+	// The tracer identifies an operation by its call stack.
+	throw RuntimeException("C++ functions cannot be traced in WebAssembly, which gives a program no access to its call "
+	                       "stack. Build the function with the C API (docs/wasm-engine.md).");
+#endif
 	const CompilationUnitID compilationId = createCompilationUnitID();
 	const auto dumpHandler = DumpHandler(moduleOptions, compilationId);
 	if (statistics != nullptr && !statistics->containsDirect("compilation.unitId")) {
