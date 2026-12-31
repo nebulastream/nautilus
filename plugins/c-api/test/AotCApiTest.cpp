@@ -31,6 +31,12 @@ Emitted emitted(NautilusExecutableRef executable, const NautilusAotOptions* opti
 	return result;
 }
 
+/// Whether the bytes start like an ELF or a 64-bit Mach-O file.
+bool isObject(std::string_view bytes) {
+	using namespace std::string_view_literals;
+	return bytes.starts_with("\177ELF"sv) || bytes.starts_with("\xcf\xfa\xed\xfe"sv);
+}
+
 /// Whether this build makes objects on this platform.
 bool makesObjects(NautilusExecutableRef executable) {
 	const auto result = emitted(executable);
@@ -60,8 +66,7 @@ TEST_CASE("C API: a module compiled ahead of time", "[c-api][aot]") {
 	}
 
 	const auto plain = emitted(executable.get());
-	CHECK(plain.object.starts_with("\x7f"
-	                               "ELF"));
+	CHECK(isObject(plain.object));
 	CHECK(plain.header.find("int64_t add(int64_t p0);") != std::string::npos);
 	CHECK(plain.header.find("$call") == std::string::npos); // no function that the C API added for itself
 	NautilusAotOptions options {};
@@ -69,6 +74,16 @@ TEST_CASE("C API: a module compiled ahead of time", "[c-api][aot]") {
 	CHECK(emitted(executable.get(), &options).header.find("int64_t mine_add(int64_t p0);") != std::string::npos);
 	options.bindings = 7;
 	CHECK(emitted(executable.get(), &options).status == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	options.bindings = NAUTILUS_AOT_BINDINGS_CONTEXT;
+	options.output = 7;
+	CHECK(emitted(executable.get(), &options).status == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	options.output = NAUTILUS_AOT_OUTPUT_CPP;
+	if (const auto source = emitted(executable.get(), &options); source.status == NAUTILUS_OK) {
+		CHECK(source.object.find("\"mine_add\"") != std::string::npos);
+		CHECK(source.header.find("int64_t mine_add(int64_t p0);") != std::string::npos);
+	} else {
+		CHECK(source.status == NAUTILUS_ERROR_UNAVAILABLE); // without the backend `cpp`
+	}
 }
 
 TEST_CASE("C API: an address without a name cannot be compiled ahead of time", "[c-api][aot]") {
@@ -94,8 +109,7 @@ TEST_CASE("C API: NIR compiled ahead of time", "[c-api][aot]") {
 	NautilusBytes object {};
 	const auto status = nautilus_ir_emit_object(module, nullptr, &object, nullptr);
 	if (status == NAUTILUS_OK) {
-		CHECK(std::string(reinterpret_cast<const char*>(object.data), 4) == "\x7f"
-		                                                                    "ELF");
+		CHECK(isObject({reinterpret_cast<const char*>(object.data), object.length}));
 		nautilus_bytes_dispose(object);
 	} else {
 		CHECK(status == NAUTILUS_ERROR_UNAVAILABLE);
