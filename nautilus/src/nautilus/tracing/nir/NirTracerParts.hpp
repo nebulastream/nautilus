@@ -1,9 +1,9 @@
 #pragma once
 
 // What the parts of the tracer share (NirTracer.cpp, NirTracerCalls.cpp, NirTracerScopes.cpp, NirTracerEmission.cpp,
-// NirTracerDiagnostics.cpp) and ModuleRecorder.cpp, which records through the same members. Not for another file to
-// include. The members that run once per traced operation are
-// defined here, inline: they were in one file with their callers, and a call across files would cost every operation.
+// NirTracerDiagnostics.cpp, NirTracerCheck.cpp) and ModuleRecorder.cpp, which records through the same members. Not for
+// another file to include. The members that run once per traced operation are defined here, inline: they were in one
+// file with their callers, and a call across files would cost every operation.
 
 #include "nautilus/Symbols.hpp"
 #include "nautilus/common/DeclarationChecks.hpp"

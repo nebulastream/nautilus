@@ -16,6 +16,9 @@
   `NAUT-T004`; `reserve` its capacity before.
 - An operation that two paths reach with different operands fails with `NAUT-T006`; it used those of the first path on both.
   This is `1 + (c ? x : y)` with a native `?:` between two `val`s: use `select`, or copy into a `val` first.
+- Traced code whose plain C++ state (a `bool`, a counter, a container) differs between two paths fails with `NAUT-T007`
+  where the tracer sees it; it used what the first path did on both. `tracing.checkPaths=true` finds more of it, also in
+  the arms of `If` and in `region()`, and is meant for tests.
 - Promotions to tier 1 run on a few threads of the engine instead of one per module, and can be started by hand
   (`engine.tiered.promotion=manual`, `CompiledModule::promote()`).
 - A function is promoted to tier 1 alone, once it was called 32 times through its handles, instead of its whole module

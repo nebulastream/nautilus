@@ -713,6 +713,7 @@ titles, and `nautilus-fuzz-replay --survey` buckets all use it.
 | `NAUTILUS_FUZZ_SELFTEST=1` | `nautilus-fuzz` only: turn every input into a synthetic finding (the crash-pipeline canary). |
 | `NAUTILUS_FUZZ_ITERATIONS=N` | `nautilus-fuzz-replay` only: size of the built-in smoke corpus (default 2000). |
 | `NAUTILUS_IR_VERIFY=1` | Run the IR verifier after every pass, and the NIR verifier on the recorded and the converted module, and fail on errors. ctest runs the smoke corpus with it as `fuzz-replay-smoke-verify`, without `cpp`. |
+| `NAUTILUS_CHECK_PATHS=1` | Compare every trace with whole paths through the kernel (`tracing.checkPaths`). `fuzz-replay-smoke-verify` sets it too. |
 
 ## Seed corpus and dictionary
 

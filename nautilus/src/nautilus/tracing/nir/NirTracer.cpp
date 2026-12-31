@@ -1,4 +1,6 @@
 #include "nautilus/tracing/nir/NirTracerParts.hpp"
+#include <cstdlib>
+#include <string_view>
 
 namespace nautilus::tracing::nirtrace {
 
@@ -58,7 +60,12 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	recordCopySites_ = options.getOptionOrDefault("dump.copySites", false);
 	copyTags_.clear();
 	checkOperands_ = options.getOptionOrDefault("tracing.checkOperands", true);
-	checkPaths_ = checkOperands_ && options.getOptionOrDefault("tracing.checkPaths", false);
+	// the tests switch it on for every function, whose options may not mention it
+	static const bool checkByDefault = [] {
+		const char* value = std::getenv("NAUTILUS_CHECK_PATHS");
+		return value != nullptr && std::string_view(value) == "1";
+	}();
+	checkPaths_ = checkOperands_ && options.getOptionOrDefault("tracing.checkPaths", checkByDefault);
 	shortCircuit_ = options.getOptionOrDefault("tracing.shortCircuit", false);
 	requireExplicit_ = options.getOptionOrDefault("tracing.requireExplicitControlFlow", false);
 	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);

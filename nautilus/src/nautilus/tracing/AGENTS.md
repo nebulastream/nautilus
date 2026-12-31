@@ -5,7 +5,8 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
 
 - **Entry point:** `NirTracer` (`nir/NirTracer.hpp`; `NirTracer.cpp` has the session, the passes and the operations,
   `NirTracerCalls.cpp` callees and calls, `NirTracerScopes.cpp` regions and explicit control flow,
-  `NirTracerEmission.cpp` the trace as a function of the module, `NirTracerDiagnostics.cpp` the diagnostics;
+  `NirTracerEmission.cpp` the trace as a function of the module, `NirTracerDiagnostics.cpp` the diagnostics,
+  `NirTracerCheck.cpp` the check of whole paths;
   `NirTracerParts.hpp` is what they share and holds, inline, the members that run once per operation), which records into a `FlatTrace` (16-byte records, tag map,
   replay cursor). `runScope` executes a scope body once per pass: a pass *follows* the recording up to the first open
   branch, *records* from there, and after a control-flow merge goes on through the recording or runs *paused*.
@@ -50,6 +51,11 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
 - **Verification:** `tracing.verifyNir=true` runs the NIR verifier on every trace
   (`NAUTILUS_OPTIONS="tracing.verifyNir=true" ctest --preset dev` checks the whole suite), as does `NAUTILUS_IR_VERIFY=1`
   in the tests.
+- **Whole paths:** `tracing.checkPaths` runs a finished function again on paths through its recording (`PathPlan`) and
+  compares every step (`NirTracerCheck.cpp`): an operation goes through `follow`, a construct through `checkIf`,
+  `checkLoop` or `checkRegion`. Every test process switches it on (`nautilus/test/common/CheckPaths.cpp`), so a new
+  traced construct needs its case there, and a `NAUT-T006`/`NAUT-T007` in a test of valid code is a bug in one of the
+  two. `NAUTILUS_CHECK_PATHS=0` tells which.
 
 ## The recording (`tracing/nir/NirTracer`, `FlatTrace`)
 

@@ -18,6 +18,7 @@
 #include "nautilus/val_std.hpp"
 #include <catch2/catch_all.hpp>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <limits>
 #include <stdexcept>
@@ -607,6 +608,19 @@ namespace {
 	return r * factor;
 }
 
+/// More pairs of decisions than the check can run.
+[[maybe_unused]] val<int64_t> hundredsOfBranches(val<int64_t> x) {
+	val<int64_t> r = 0;
+	for (static_val<int> i = 0; i < 300; ++i) {
+		for (val<int64_t> j = 0; j < x; j = j + 1) {
+			if (j > i) {
+				r = r + j;
+			}
+		}
+	}
+	return r;
+}
+
 } // namespace
 
 TEST_CASE("Diagnostics: tracing.checkPaths finds the C++ state that the other checks do not see", "[diagnostics]") {
@@ -621,9 +635,15 @@ TEST_CASE("Diagnostics: tracing.checkPaths finds the C++ state that the other ch
 		INFO(message);
 		CHECK(message.find("NAUT-T00") == 0);
 	}
+	// the tests switch it on for every function (test/common/CheckPaths.cpp)
+	if (const char* value = std::getenv("NAUTILUS_CHECK_PATHS"); value != nullptr && std::string(value) == "1") {
+		CHECK(compileError(stateOfArm).find("NAUT-T00") == 0);
+	}
 	CHECK(compileError(checkedConstructs, checked).empty());
 	// the check of the one before failed, and left nothing behind in the tracer of the thread
 	CHECK(compileError(checkedConstructs).empty());
+	// each of the 600 branches in both directions, but not all pairs of them: that took minutes
+	CHECK(compileError(hundredsOfBranches, checked).empty());
 }
 
 TEST_CASE("Diagnostics: NAUT-T010 an implicit branch where only explicit control flow is allowed", "[diagnostics]") {
