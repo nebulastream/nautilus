@@ -5,8 +5,11 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/control_flow.hpp"
+#include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/function.hpp"
+#include "nautilus/nautilus_function.hpp"
 #include "nautilus/region.hpp"
+#include "nautilus/select.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/tracing/TracingDiagnostics.hpp"
 #include "nautilus/tracing/tag/SourceLocationResolver.hpp"
@@ -405,6 +408,163 @@ TEST_CASE("Diagnostics: NAUT-T005 an exit that does not fit", "[diagnostics]") {
 		INFO(message);
 		CHECK(message.find("NAUT-T005 ") == 0);
 		CHECK(message.find("region()") != std::string::npos);
+	}
+}
+
+namespace {
+
+int implicitBranchLine = 0;
+
+[[maybe_unused]] val<int64_t> implicitIf(val<int64_t> x) {
+	val<int64_t> r = x;
+	implicitBranchLine = __LINE__ + 1;
+	if (x > 0) {
+		r = r + 1;
+	}
+	return r;
+}
+
+[[maybe_unused]] val<int64_t> implicitLoop(val<int64_t> n) {
+	val<int64_t> sum = 0;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		sum = sum + i;
+	}
+	return sum;
+}
+
+[[maybe_unused]] val<int64_t> implicitConditional(val<int64_t> x) {
+	val<int64_t> r = x > 0 ? x : val<int64_t>(0);
+	return r;
+}
+
+[[maybe_unused]] val<int64_t> implicitIfInArm(val<int64_t> x) {
+	val<int64_t> r = 0;
+	If(x > 0, [&] {
+		if (x > 5) {
+			r = 1;
+		}
+	});
+	return r;
+}
+
+[[maybe_unused]] val<int64_t> implicitIfInRegion(val<int64_t> x) {
+	val<int64_t> r = 0;
+	region([&] {
+		if (x > 5) {
+			r = 1;
+		}
+	});
+	return r;
+}
+
+[[maybe_unused]] val<int64_t> implicitIfInCallee(val<int64_t> x) {
+	static auto callee = NautilusFunction {"implicitCallee", implicitIf};
+	return callee(x) + 1;
+}
+
+/// A loop without a condition: no val is converted to bool, but the trace would have a loop, or never end.
+[[maybe_unused]] val<int64_t> implicitEndlessLoop(val<int64_t> x) {
+#pragma GCC unroll 1
+	while (true) {
+		If(x > 10, [&] { Return(x); });
+		x = x + 1;
+	}
+	return x; // never reached; with the pragma, GCC takes the loop for one that ends
+}
+
+/// The same construct several times, without a static_val that tells the iterations apart.
+[[maybe_unused]] val<int64_t> implicitHostLoop(val<int64_t> x) {
+	val<int64_t> r = 0;
+#pragma GCC unroll 1
+	for (int i = 0; i < constantLoopCount; i++) {
+		If(x > i, [&] { r = r + 1; });
+	}
+	return r;
+}
+
+/// `&&` of two vals is an operation, except with ENABLE_SHORT_CIRCUIT_BOOL, where it is a native branch.
+[[maybe_unused]] val<int64_t> logicalAnd(val<int64_t> x) {
+	val<int64_t> r = 0;
+	If(x > 0 && x < 10, [&] { r = 1; });
+	return r;
+}
+
+/// Everything the option allows: the explicit constructs, `select`, a loop that a static_val unrolls, a region.
+[[maybe_unused]] val<int64_t> explicitOnly(val<int64_t> n) {
+	val<int64_t> sum = 0;
+	For(val<int64_t>(0), n, [&](val<int64_t> i) {
+		If(i == 2, [&] { Continue(); });
+		If(i > 3, [&] { Break(); });
+		sum = sum + i;
+	});
+	for (static_val<int> k = 0; k < 3; ++k) {
+		If(n > k, [&] { sum = sum + 10; });
+	}
+	region([&] { sum = sum + select(n > 0, 100, 200); });
+	If(n > 50, [&] { Return(val<int64_t>(-1)); });
+	return sum;
+}
+
+} // namespace
+
+TEST_CASE("Diagnostics: NAUT-T010 an implicit branch where only explicit control flow is allowed", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	const auto strict = [](Options& options) {
+		options.setOption("tracing.requireExplicitControlFlow", true);
+	};
+	SECTION("every native branch is rejected, wherever it is") {
+		for (auto* function :
+		     {implicitIf, implicitLoop, implicitConditional, implicitIfInArm, implicitIfInRegion, implicitIfInCallee}) {
+			CHECK(compileError(function).empty());
+			const auto message = compileError(function, strict);
+			INFO(message);
+			CHECK(message.find("NAUT-T010 implicit branch at ") == 0);
+			CHECK(message.find("nautilus/control_flow.hpp") != std::string::npos);
+		}
+	}
+	SECTION("a native loop around a construct is rejected") {
+		for (auto* function : {implicitEndlessLoop, implicitHostLoop}) {
+			const auto message = compileError(function, strict);
+			INFO(message);
+			CHECK(message.find("NAUT-T010 implicit loop at ") == 0);
+			CHECK(message.find("static_val") != std::string::npos);
+		}
+	}
+	SECTION("the message has the line of the branch") {
+		const auto message = compileError(implicitIf, strict);
+		INFO(message);
+		tracing::SourceLocationResolver resolver;
+		if (resolver.resolve(reinterpret_cast<uint64_t>(__builtin_return_address(0)) - 1).line != 0) {
+			CHECK(message.find("TracingDiagnosticsTest.cpp:" + std::to_string(implicitBranchLine) + ":") !=
+			      std::string::npos);
+		}
+	}
+	SECTION("explicit control flow compiles") {
+		auto engine = testing::makeEngine(nirBackend(), strict);
+		auto compiled = engine.registerFunction(explicitOnly);
+		CHECK(compiled(0) == 200);
+		CHECK(compiled(3) == 0 + 1 + 30 + 100);
+		CHECK(compiled(10) == 0 + 1 + 3 + 30 + 100);
+		CHECK(compiled(51) == -1);
+	}
+	SECTION("a logical operator is a branch only where it is built in") {
+		const auto message = compileError(logicalAnd, strict);
+		INFO(message);
+#ifdef ENABLE_SHORT_CIRCUIT_BOOL
+		CHECK(message.find("NAUT-T010 implicit branch at ") == 0);
+#else
+		CHECK(message.empty());
+#endif
+	}
+	SECTION("it is an option of the module, and the engine works on after the error") {
+		auto engine = testing::makeEngine(nirBackend());
+		auto module = engine.createModule();
+		module.setOption("tracing.requireExplicitControlFlow", true);
+		module.registerFunction<val<int64_t>(val<int64_t>)>("f", implicitIf);
+		CHECK_THROWS_AS(module.compile(), RuntimeException);
+		CHECK(engine.registerFunction(implicitIf)(1) == 2);
 	}
 }
 

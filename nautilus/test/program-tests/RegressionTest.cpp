@@ -121,6 +121,59 @@ PROGRAM_TEST("regressions/subtractTwiceFromConstant", subtractTwiceFromConstant)
 	REQUIRE(f(-18) == 0);
 }
 
+/// The loop starts with an `if` that only chooses between a constant and the value that the loop carries. The asmjit
+/// backend makes it a conditional move, so its two sides are no blocks that the end of the loop could jump to.
+static val<int32_t> constantOrCarriedInLoop(val<int32_t> x) {
+	val<int32_t> c = x * 2, f = 25;
+	while (true) {
+		if (c >= 3) {
+			c = 9;
+		}
+		f = f - 1;
+		if (f < 0) {
+			break;
+		}
+	}
+	return c * 5;
+}
+
+PROGRAM_TEST("regressions/constantOrCarriedInLoop", constantOrCarriedInLoop) {
+	REQUIRE(f(0) == 0);
+	REQUIRE(f(1) == 10);
+	REQUIRE(f(2) == 45);
+	REQUIRE(f(100) == 45);
+	REQUIRE(f(-7) == -70);
+}
+
+/// The same in a function with a bool that decides a branch behind another one, which the backend lowers differently.
+static val<int32_t> constantOrCarriedInLoopAndFlag(val<int32_t> x, val<int32_t> y) {
+	val<int32_t> c = x * 2, f = 25;
+	while (true) {
+		if (c >= 3) {
+			c = 9;
+		}
+		f = f - 1;
+		if (f < 0) {
+			break;
+		}
+	}
+	val<bool> both = false;
+	if (x > 3) {
+		both = y > 3;
+	}
+	if (both) {
+		return c * y;
+	}
+	return c - y * 7;
+}
+
+PROGRAM_TEST("regressions/constantOrCarriedInLoopAndFlag", constantOrCarriedInLoopAndFlag) {
+	REQUIRE(f(1, 1) == -5);
+	REQUIRE(f(1, 10) == -68);
+	REQUIRE(f(5, 1) == 2);
+	REQUIRE(f(5, 10) == 90);
+}
+
 PROGRAM_TEST("regressions/store_mising_downcast-gh_#90", store_missing_downcast) {
 	unsigned int value = 0;
 	f(&value);
