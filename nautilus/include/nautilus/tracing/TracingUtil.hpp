@@ -63,16 +63,29 @@ inline void publishAliveVariables(AliveVariableHash* alive, bool paused = false)
 	detail::pausedFast = paused;
 }
 
+/// On the functions that record an operation. The tracer tells operations apart by the address of the call, but the
+/// arms of `if (c) { r = a; } else { r = b; }` make the same call with another argument, and an optimizer may turn them
+/// into one: two paths then reach one operation with different operands (NAUT-T006). GCC has no such attribute; it
+/// keeps these calls apart as long as more than the call differs (see traceAssignment).
+#if defined(__has_cpp_attribute)
+#if __has_cpp_attribute(clang::nomerge)
+#define NAUTILUS_NOMERGE [[clang::nomerge]]
+#endif
+#endif
+#ifndef NAUTILUS_NOMERGE
+#define NAUTILUS_NOMERGE
+#endif
+
 namespace detail {
 /// `engine.foldStaticConstants` of the function being traced on this thread.
 inline constinit thread_local bool foldStaticConstants = true;
 
 /// What traceAssignment, traceCopy, holdCopy and holdConstant do while a tracer is active.
-void recordAssignment(TypedValueRef target, TypedValueRef source, Type resultType);
-TypedValueRef recordCopy(TypedValueRef ref);
-CountedRef recordHeldCopy(TypedValueRef ref);
-CountedRef recordHeldConstant(Type type, const ConstantLiteral& value);
-CountedRef recordShortCircuit(TypedValueRef left);
+NAUTILUS_NOMERGE void recordAssignment(TypedValueRef target, TypedValueRef source, Type resultType);
+NAUTILUS_NOMERGE TypedValueRef recordCopy(TypedValueRef ref);
+NAUTILUS_NOMERGE CountedRef recordHeldCopy(TypedValueRef ref);
+NAUTILUS_NOMERGE CountedRef recordHeldConstant(Type type, const ConstantLiteral& value);
+NAUTILUS_NOMERGE CountedRef recordShortCircuit(TypedValueRef left);
 } // namespace detail
 
 /// Whether the val<T> layer folds operations over values C++ already knows while tracing, e.g. the byte offset of
@@ -152,21 +165,23 @@ private:
 	const bool outer_;
 };
 
-TypedValueRef& traceBinaryOp(Op op, Type resultType, TypedValueRef left, TypedValueRef right);
-TypedValueRef& traceUnaryOp(Op op, Type resultType, TypedValueRef input);
-TypedValueRef& traceTernaryOp(Op op, Type resultType, TypedValueRef first, TypedValueRef second, TypedValueRef third);
+NAUTILUS_NOMERGE TypedValueRef& traceBinaryOp(Op op, Type resultType, TypedValueRef left, TypedValueRef right);
+NAUTILUS_NOMERGE TypedValueRef& traceUnaryOp(Op op, Type resultType, TypedValueRef input);
+NAUTILUS_NOMERGE TypedValueRef& traceTernaryOp(Op op, Type resultType, TypedValueRef first, TypedValueRef second,
+                                               TypedValueRef third);
 
-TypedValueRef& traceAlloca(size_t size, size_t align);
+NAUTILUS_NOMERGE TypedValueRef& traceAlloca(size_t size, size_t align);
 
 /// Traces a boolean branch with an associated taken-probability hint.
-bool traceBool(TypedValueRef value, double probability);
+NAUTILUS_NOMERGE bool traceBool(TypedValueRef value, double probability);
 /// The left operand of a `&&` or `||` and the operator itself, see TracingInterface. The first is for a constructor
 /// that also runs outside a trace, like holdCopy; the second is only called while a tracer is active.
 inline CountedRef holdShortCircuit(TypedValueRef left) {
 	return inTracer() ? detail::recordShortCircuit(left) : CountedRef {0};
 }
-TypedValueRef& traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right, double probability);
-TypedValueRef& traceConstant(Type type, const ConstantLiteral& value);
+NAUTILUS_NOMERGE TypedValueRef& traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right,
+                                                     double probability);
+NAUTILUS_NOMERGE TypedValueRef& traceConstant(Type type, const ConstantLiteral& value);
 template <typename T>
 TypedValueRef traceConstant(T&& value) {
 	if (inTracer()) {
@@ -175,7 +190,7 @@ TypedValueRef traceConstant(T&& value) {
 	return {0, TypeResolver<T>::to_type()};
 }
 /// A constant operand of the binary operation that is traced next; see TracingInterface::constantOperand.
-TypedValueRef constantOperand(Type type, uint64_t bits);
+NAUTILUS_NOMERGE TypedValueRef constantOperand(Type type, uint64_t bits);
 template <typename T>
 TypedValueRef constantOperand(const T& value) {
 	if constexpr (is_ptr<T>) {
@@ -186,18 +201,18 @@ TypedValueRef constantOperand(const T& value) {
 }
 
 /// Extension operations, data objects and runtime bindings; see TracingInterface. They throw when no tracer is active.
-TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
-                          std::span<const uint32_t> immediates, uint8_t flags);
+NAUTILUS_NOMERGE TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
+                                           std::span<const uint32_t> immediates, uint8_t flags);
 inline TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::initializer_list<TypedValueRef> inputs,
                                  std::initializer_list<uint32_t> immediates = {}, uint8_t flags = 0) {
 	return traceExtOp(opcode, resultType, std::span(inputs.begin(), inputs.size()),
 	                  std::span(immediates.begin(), immediates.size()), flags);
 }
-TypedValueRef extensionConstant(uint8_t type, std::span<const std::byte> bytes);
-TypedValueRef& traceData(std::span<const std::byte> bytes, size_t align);
-TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align);
+NAUTILUS_NOMERGE TypedValueRef extensionConstant(uint8_t type, std::span<const std::byte> bytes);
+NAUTILUS_NOMERGE TypedValueRef& traceData(std::span<const std::byte> bytes, size_t align);
+NAUTILUS_NOMERGE TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align);
 /// The address of a runtime binding of the module being traced (`RuntimeBinding<T>::get`).
-TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry);
+NAUTILUS_NOMERGE TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry);
 
 /// An assignment and a copy of a `val<T>`. Both also run outside a trace, where they only test for a tracer.
 ///
@@ -226,41 +241,44 @@ CountedRef holdConstant(T&& value) {
 /// The next traceCopy is a copy the library makes on purpose (`ptr + 0`); see TracingInterface::noteExplicitCopy.
 void noteExplicitCopy();
 
-TypedValueRef& traceCall(void* fptn, Type resultType, const std::vector<tracing::TypedValueRef>& arguments,
-                         FunctionAttributes fnAttrs);
+NAUTILUS_NOMERGE TypedValueRef& traceCall(void* fptn, Type resultType,
+                                          const std::vector<tracing::TypedValueRef>& arguments,
+                                          FunctionAttributes fnAttrs);
 
-TypedValueRef& traceCallWithExceptionHandling(void* fptn, Type resultType,
-                                              const std::vector<tracing::TypedValueRef>& arguments,
-                                              FunctionAttributes fnAttrs, void* captureFunc = nullptr);
+NAUTILUS_NOMERGE TypedValueRef& traceCallWithExceptionHandling(void* fptn, Type resultType,
+                                                               const std::vector<tracing::TypedValueRef>& arguments,
+                                                               FunctionAttributes fnAttrs, void* captureFunc = nullptr);
 
 /// A call to an exported function of another module through its import slot (13-nir-spec.md §4.4); see
 /// TracingInterface::traceImportedCall.
-TypedValueRef& traceImportedCall(std::string_view moduleName, std::string_view functionName, Type resultType,
-                                 const std::vector<tracing::TypedValueRef>& arguments, FunctionAttributes fnAttrs);
+NAUTILUS_NOMERGE TypedValueRef& traceImportedCall(std::string_view moduleName, std::string_view functionName,
+                                                  Type resultType, const std::vector<tracing::TypedValueRef>& arguments,
+                                                  FunctionAttributes fnAttrs);
 
 void registerDestructor(const TypedValueRef& address, void* destructor);
 void unregisterDestructor(const TypedValueRef& address);
 void transferDestructor(const TypedValueRef& from, const TypedValueRef& to);
 
-TypedValueRef& traceIndirectCall(const TypedValueRef& fnPtrRef, Type resultType,
-                                 const std::vector<tracing::TypedValueRef>& arguments, FunctionAttributes fnAttrs,
-                                 void* captureFunc = nullptr);
+NAUTILUS_NOMERGE TypedValueRef& traceIndirectCall(const TypedValueRef& fnPtrRef, Type resultType,
+                                                  const std::vector<tracing::TypedValueRef>& arguments,
+                                                  FunctionAttributes fnAttrs, void* captureFunc = nullptr);
 
-TypedValueRef& traceIndirectCallWithExceptionHandling(const TypedValueRef& fnPtrRef, Type resultType,
-                                                      const std::vector<tracing::TypedValueRef>& arguments,
-                                                      FunctionAttributes fnAttrs, void* captureFunc = nullptr);
+NAUTILUS_NOMERGE TypedValueRef&
+traceIndirectCallWithExceptionHandling(const TypedValueRef& fnPtrRef, Type resultType,
+                                       const std::vector<tracing::TypedValueRef>& arguments, FunctionAttributes fnAttrs,
+                                       void* captureFunc = nullptr);
 
-TypedValueRef& traceNautilusCall(const NautilusFunctionDefinition* definition, const std::function<void()>& fwrapper,
-                                 Type resultType, const std::vector<tracing::TypedValueRef>& arguments,
-                                 FunctionAttributes fnAttrs);
+NAUTILUS_NOMERGE TypedValueRef& traceNautilusCall(const NautilusFunctionDefinition* definition,
+                                                  const std::function<void()>& fwrapper, Type resultType,
+                                                  const std::vector<tracing::TypedValueRef>& arguments,
+                                                  FunctionAttributes fnAttrs);
 
-TypedValueRef& traceNautilusCallWithExceptionHandling(const NautilusFunctionDefinition* definition,
-                                                      const std::function<void()>& fwrapper, Type resultType,
-                                                      const std::vector<tracing::TypedValueRef>& arguments,
-                                                      FunctionAttributes fnAttrs);
+NAUTILUS_NOMERGE TypedValueRef& traceNautilusCallWithExceptionHandling(
+    const NautilusFunctionDefinition* definition, const std::function<void()>& fwrapper, Type resultType,
+    const std::vector<tracing::TypedValueRef>& arguments, FunctionAttributes fnAttrs);
 
-TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
-                                        const std::function<void()>& fwrapper);
+NAUTILUS_NOMERGE TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
+                                                         const std::function<void()>& fwrapper);
 
 TypedValueRef& registerFunctionArgument(Type type, size_t index);
 

@@ -149,6 +149,26 @@ val<int64_t> picked(val<bool> c, val<int64_t> x, val<int64_t> y) {
 }
 ```
 
+An optimizing compiler can do the same to a function of yours that both sides of a branch call with different variables.
+If it is not inlined, `if (c) { add(r, x); } else { add(r, y); }` may become one call of `add` with one of two references,
+which fails with `NAUT-T006` too. Write the branch with [`If`](#explicit-control-flow):
+
+```cpp
+#include <nautilus/control_flow.hpp>
+
+void add(val<int64_t>& r, const val<int64_t>& x) {
+    r = (r + x) * 2;
+}
+val<int64_t> addOneOf(val<bool> c, val<int64_t> x, val<int64_t> y) {
+    val<int64_t> r = 0;
+    If(c, [&] { add(r, x); }, [&] { add(r, y); });
+    return r;
+}
+```
+
+With Clang, the attribute `[[clang::nomerge]]` on `add` keeps the native `if` working. The operations of `val` themselves
+are kept apart: `if (c) { r = x; } else { r = y; }` is fine.
+
 A literal can differ per path, as in `x + (c ? 5 : 11)`, but only where the operation that takes it is the first one after
 the branch. The paths merge at the first operation they share, and a plain C++ value that differs between them behind that
 point is not noticed: the compiled function uses the one of the first path on both. C++ does not say which operand of `+` is

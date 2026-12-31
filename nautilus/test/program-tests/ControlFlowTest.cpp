@@ -269,7 +269,85 @@ val<T> assignInArms(val<bool> c, val<T> a, val<T> b) {
 	return r;
 }
 
+/// The same where the arms use variables of the caller, which the compiler can tell apart by their address only. Not
+/// inlined, since it would know the variables then.
+template <typename T>
+[[gnu::noinline]] void assignReference(const val<bool>& c, val<T>& r, const val<T>& a, const val<T>& b) {
+	if (c) {
+		r = a;
+	} else {
+		r = b;
+	}
+}
+template <typename T>
+val<T> assignReferenceInArms(val<bool> c, val<T> a, val<T> b) {
+	val<T> r = b;
+	assignReference(c, r, a, b);
+	return r;
+}
+
+[[gnu::noinline]] void assignOneOf(const val<bool>& c, val<int64_t>& r, val<int64_t>& s, const val<int64_t>& a) {
+	if (c) {
+		r = a;
+	} else {
+		s = a;
+	}
+}
+val<int64_t> assignOtherVariableInArms(val<bool> c, val<int64_t> a) {
+	val<int64_t> r = 1, s = 2;
+	assignOneOf(c, r, s, a);
+	return r * 100 + s;
+}
+
+[[gnu::noinline]] val<int64_t> copyOneOf(const val<bool>& c, const val<int64_t>& a, const val<int64_t>& b) {
+	if (c) {
+		return a;
+	}
+	return b;
+}
+val<int64_t> copyReferenceInArms(val<bool> c, val<int64_t> a, val<int64_t> b) {
+	val<int64_t> copy = copyOneOf(c, a, b);
+	copy = copy + 1;
+	return copy * 1000 + a * 10 + b;
+}
+
 } // namespace
+
+PROGRAM_TEST("control-flow-tests/assignIntReferenceInArms", assignReferenceInArms<int64_t>) {
+	REQUIRE(f(true, 10, 20) == 10);
+	REQUIRE(f(false, 10, 20) == 20);
+}
+
+PROGRAM_TEST("control-flow-tests/assignDoubleReferenceInArms", assignReferenceInArms<double>) {
+	REQUIRE(f(true, 1.5, 2.5) == 1.5);
+	REQUIRE(f(false, 1.5, 2.5) == 2.5);
+}
+
+PROGRAM_TEST("control-flow-tests/assignBoolReferenceInArms", assignReferenceInArms<bool>) {
+	REQUIRE(f(true, true, false));
+	REQUIRE_FALSE(f(false, true, false));
+}
+
+PROGRAM_TEST("control-flow-tests/assignPointerReferenceInArms", assignReferenceInArms<int32_t*>) {
+	int32_t values[] = {1, 2};
+	REQUIRE(f(true, values, values + 1) == values);
+	REQUIRE(f(false, values, values + 1) == values + 1);
+}
+
+PROGRAM_TEST("control-flow-tests/assignEnumReferenceInArms", assignReferenceInArms<Side>) {
+	REQUIRE(static_cast<Side>(f(true, Side::Left, Side::Right)) == Side::Left);
+	REQUIRE(static_cast<Side>(f(false, Side::Left, Side::Right)) == Side::Right);
+}
+
+PROGRAM_TEST("control-flow-tests/assignOtherVariableInArms", assignOtherVariableInArms) {
+	REQUIRE(f(true, 7) == 702);
+	REQUIRE(f(false, 7) == 107);
+}
+
+PROGRAM_TEST("control-flow-tests/copyReferenceInArms", copyReferenceInArms) {
+	REQUIRE(f(true, 1, 2) == 2012);
+	REQUIRE(f(false, 1, 2) == 3012);
+}
 
 PROGRAM_TEST("control-flow-tests/assignIntInArms", assignInArms<int64_t>) {
 	REQUIRE(f(true, 10, 20) == 10);

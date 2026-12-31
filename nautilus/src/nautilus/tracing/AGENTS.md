@@ -34,7 +34,8 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
   which its holder (`ValueRefHolder`) does not count, so holder and destructor fold away. Keep it so: what a constructor needs
   while tracing goes behind one out-of-line call (`holdCopy`, `holdConstant`), not into the header. Do not mark those
   calls or the traced branches cold: the compiler may merge calls there, and a tag is the address of its call. For the
-  same reason an assignment writes the native value also while tracing (`traceAssignment`).
+  same reason every function that records an operation is `NAUTILUS_NOMERGE` (Clang), and an assignment writes the native
+  value also while tracing, which keeps two of them apart with GCC (`traceAssignment`).
 - **The size of a `val<T>`** is that of the value and a reference of 4 bytes: 8 bytes up to `val<int32_t>`, 16 up to a
   pointer (`ValIntrospectionTest.cpp` checks it). `StaticValueRefHolder<Type>` therefore does not store the type of the
   traced value; only the value of an extension type has one that is known at run time (`TypedValueRefHolder`). There are no
