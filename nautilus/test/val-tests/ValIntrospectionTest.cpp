@@ -158,10 +158,8 @@ TEST_CASE("Type queries: element references have the type of the element", "[val
 #ifdef ENABLE_TRACING
 constexpr size_t reference = sizeof(tracing::ValueRef);
 static_assert(std::is_empty_v<val_queries<val<int32_t>>>);
-static_assert(sizeof(void*) != 8 || sizeof(val<Pair>) == 16);
 #else
 constexpr size_t reference = 0;
-static_assert(sizeof(void*) != 8 || sizeof(val<Pair>) == 16);
 // passed in registers, like the value: copying and destroying is trivial
 template <typename... Vals>
 constexpr bool inRegisters =
@@ -178,6 +176,8 @@ static_assert(sizeof(void*) != 8 || sizeof(val<int32_t&>) == 8 + 2 * reference);
 static_assert(sizeof(void*) != 8 || sizeof(val<Function>) == 8 + 2 * reference);
 static_assert(sizeof(void*) != 8 || sizeof(val<Function&>) == 8 + 2 * reference);
 static_assert(sizeof(void*) != 8 || sizeof(val<bool>) == 16);
+// the pointer to its storage
+static_assert(sizeof(void*) != 8 || sizeof(val<Pair>) == 8 + 2 * reference);
 
 // An element is constructed from the pointer to it, not from an integer that would convert to one.
 static_assert(std::is_constructible_v<val<int32_t&>, val<int32_t*>>);
