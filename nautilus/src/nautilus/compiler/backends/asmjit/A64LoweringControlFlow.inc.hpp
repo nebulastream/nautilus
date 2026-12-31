@@ -204,7 +204,8 @@ void emitJump(uint32_t target) {
 	}
 }
 
-/// See X64NirLowering.cpp: the header's test repeated at the end of the back edge.
+/// See X64LoweringControlFlow.inc.hpp: the header's test repeated at the end of the back edge, unless the header was
+/// lowered to conditional moves (`tryConvertIf`) and the blocks it branched to do not exist.
 bool tryRotateLoop(uint32_t header) {
 	auto& f = F();
 	if (!branchFusion_ || !loopRotation_ || header >= f.block || f.inlined) {
@@ -231,6 +232,9 @@ bool tryRotateLoop(uint32_t header) {
 		return false;
 	}
 	if (f.threading.empty()) {
+		if (f.converted[br.b] != 0 || f.converted[list[2]] != 0) {
+			return false;
+		}
 		emitBranchOn(emitCompare(cmp, true), true, f.labels[br.b]);
 		cc.b(f.labels[list[2]]);
 		++rotatedLoops_;
@@ -254,7 +258,8 @@ bool rotateThreadedLoop(uint32_t header, uint32_t cmpId, const nir::Inst& br) {
 	const auto copies = [](const auto& exit) {
 		return !exit.writes.empty() || !exit.args.empty();
 	};
-	if (copies(exits[0]) && copies(exits[1])) {
+	if ((copies(exits[0]) && copies(exits[1])) || f.converted[exits[0].target] != 0 ||
+	    f.converted[exits[1].target] != 0) {
 		return false;
 	}
 	const uint32_t jumps = copies(exits[0]) ? 1 : 0;
