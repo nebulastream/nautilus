@@ -49,6 +49,11 @@ These are attributes of the code and not options of the compiler, so they also h
 (link-time optimization) and when a function is inlined into another. The code gets no slower in the way that counting calls
 at run time would: it only keeps calls that would have been shared.
 
+It marks every function of the target, not only those with a `val` in their signature. The tracer looks at the whole call
+stack, and a method such as `emit(int n)` of an object that holds `val`s, or a lambda that captures them, is on it too. The
+other code of the target loses tail calls and shared calls as well, which makes it a little larger. Where that matters, put
+the traced code into a target of its own.
+
 ## What it does not do
 
 The pass keeps calls apart, not C++ state. If a branch on a `val` changes a plain C++ variable and both paths go on with the

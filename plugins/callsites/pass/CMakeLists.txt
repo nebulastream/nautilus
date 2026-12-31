@@ -12,3 +12,5 @@ set_target_properties(KeepCallSitesPass PROPERTIES
         LINK_OPTIONS "-stdlib=libstdc++;-fno-sanitize=all"
         LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 target_link_libraries(KeepCallSitesPass PRIVATE "$<$<PLATFORM_ID:Darwin>:-undefined dynamic_lookup>")
+# For the targets that are compiled with the pass: a dependency on the library alone does not order their sources behind it.
+add_custom_target(KeepCallSitesPassDependency DEPENDS $<TARGET_FILE:KeepCallSitesPass>)
