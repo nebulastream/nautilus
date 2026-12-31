@@ -93,8 +93,9 @@ public:
 	}
 
 	val& operator=(const val& other) {
-		tracing::traceAssignment(state, other.state, Type::ptr);
-		value = other.value;
+		if (!tracing::traceAssignment(state, other.state, Type::ptr)) {
+			value = other.value;
+		}
 		return *this;
 	}
 #else

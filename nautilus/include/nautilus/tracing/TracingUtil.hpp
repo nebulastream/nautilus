@@ -25,6 +25,21 @@ inline bool inTracer() {
 	return detail::activeTracer != nullptr;
 }
 
+#ifdef ENABLE_SHORT_CIRCUIT_BOOL
+namespace detail {
+/// Set while the active tracer is the one of an OperandSkip.
+inline constinit thread_local bool skippingOperand = false;
+} // namespace detail
+#endif
+/// Whether an interpreted function is in an operand of `&&` or `||` that is skipped (OperandSkip).
+inline bool skipsOperand() {
+#ifdef ENABLE_SHORT_CIRCUIT_BOOL
+	return detail::skippingOperand;
+#else
+	return false;
+#endif
+}
+
 /// Get the active TracingInterface for the current thread, or nullptr if not tracing.
 /// The returned pointer is valid for the lifetime of the current trace invocation.
 inline TracingInterface* getActiveTracer() {
@@ -87,6 +102,43 @@ struct ActiveTracerGuard {
 	ActiveTracerGuard& operator=(ActiveTracerGuard&&) = delete;
 };
 
+#ifdef ENABLE_SHORT_CIRCUIT_BOOL
+/// Skips the right operand of a `&&` or `||` of vals in a function that is interpreted. The operators are overloads, so
+/// C++ evaluates the operand; but a `val` that finds a tracer hands its operations to it instead of doing them. While
+/// the operand is skipped the active tracer is one that ignores them: nothing is loaded, stored, called or assigned.
+///
+/// Begun when the left operand is evaluated, ended by the operator, or by the destructor if the operand throws. Does
+/// nothing while a function is traced, or inside of an operand that is skipped already.
+class OperandSkip {
+public:
+	explicit OperandSkip(bool skip) : active_(skip && !inTracer()) {
+		if (active_) [[unlikely]] {
+			begin();
+		}
+	}
+	~OperandSkip() {
+		end();
+	}
+	OperandSkip(const OperandSkip&) = delete;
+	OperandSkip& operator=(const OperandSkip&) = delete;
+
+	/// Returns whether the operand was skipped.
+	bool end() {
+		if (!active_) {
+			return false;
+		}
+		active_ = false;
+		detail::skippingOperand = false;
+		setActiveTracer(nullptr);
+		return true;
+	}
+
+private:
+	static void begin();
+	bool active_;
+};
+#endif
+
 TypedValueRef& traceBinaryOp(Op op, Type resultType, TypedValueRef left, TypedValueRef right);
 TypedValueRef& traceUnaryOp(Op op, Type resultType, TypedValueRef input);
 TypedValueRef& traceTernaryOp(Op op, Type resultType, TypedValueRef first, TypedValueRef second, TypedValueRef third);
@@ -135,10 +187,14 @@ TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align);
 TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry);
 
 /// An assignment and a copy of a `val<T>`. Both also run outside a trace, where they only test for a tracer.
-inline void traceAssignment(TypedValueRef target, TypedValueRef source, Type resultType) {
+/// Returns whether the assignment was traced: the value of the `val` is then left alone, which a skipped operand of
+/// `&&` or `||` relies on (OperandSkip).
+inline bool traceAssignment(TypedValueRef target, TypedValueRef source, Type resultType) {
 	if (inTracer()) {
 		detail::recordAssignment(target, source, resultType);
+		return true;
 	}
+	return false;
 }
 inline TypedValueRef traceCopy(TypedValueRef ref) {
 	return inTracer() ? detail::recordCopy(ref) : TypedValueRef();

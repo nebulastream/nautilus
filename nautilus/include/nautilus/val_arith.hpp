@@ -96,8 +96,9 @@ public:
 
 	/// Assignment operator, of a copied and of a moved value. Assigns value and records it in the trace.
 	val<ValueType>& operator=(const val<ValueType>& other) {
-		tracing::traceAssignment(state, other.state, tracing::TypeResolver<ValueType>::to_type());
-		this->value = other.value;
+		if (!tracing::traceAssignment(state, other.state, tracing::TypeResolver<ValueType>::to_type())) {
+			this->value = other.value;
+		}
 		return *this;
 	}
 #else

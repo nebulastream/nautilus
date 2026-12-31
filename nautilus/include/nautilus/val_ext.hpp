@@ -82,6 +82,7 @@ public:
 #ifdef ENABLE_TRACING
 		if (tracing::inTracer()) {
 			tracing::traceAssignment(state, other.state, state.type);
+			return *this;
 		}
 #endif
 		value = other.value;
