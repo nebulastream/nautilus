@@ -164,12 +164,16 @@ bool NirTracer::skipRecordedScope() {
 		return false;
 	}
 	trace.setCurrentBlock(trace.blocks[trace.currentBlock()].scopeExit);
+	if (state->explorer.mode() == PathExplorer::Mode::Continue && !state->explorer.spend()) {
+		stopFollowing(); // it is an operation, too
+	}
 	return true;
 }
 
 void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionAttributes& attributes) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
+		countPaused();
 		return;
 	}
 	auto& trace = state->trace;
@@ -327,6 +331,7 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
                         std::function<void()>& elseArm) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
+		countPaused();
 		return;
 	}
 	auto& trace = state->trace;
@@ -381,6 +386,7 @@ void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& 
                           const LoopAttributes& attributes) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
+		countPaused();
 		return;
 	}
 	auto& trace = state->trace;

@@ -229,6 +229,21 @@ public:
 	/// Whether the cursor is at the `condbr` of a branch that native control flow made (not at the one of a `&&` or
 	/// `||`, which no pass decides). Passes through jumps.
 	[[nodiscard]] bool atBranch();
+	/// What `findWay` looks for.
+	enum class Goal : uint8_t {
+		End,        ///< the end of the scope, which a paused pass can get to
+		OpenBranch, ///< a branch whose false side is missing (`PathExplorer`)
+		Any,        ///< one of them, or a construct that every path left, where a pass that follows ends
+	};
+	/// Searches the recording from the start of @p block for the goal that the fewest branches lead to, and leaves the
+	/// decisions that lead there in `way`: the branch and its side (`cond << 1 | side`), the first one last. @p end is
+	/// the block that the scope ends in, or `NONE` for a function. A way to the end is remembered in the branches on
+	/// it, so that it is searched once: each of them leads to one that was on such a way before it, or to the end.
+	[[nodiscard]] bool findWay(uint32_t block, uint32_t end, Goal goal);
+	std::vector<uint32_t> way;
+	/// The next branch of native control flow that a path from the start of @p block comes to; its block is stored in
+	/// @p block. `NONE` if there is none.
+	[[nodiscard]] uint32_t branchAhead(uint32_t& block, uint32_t end) const;
 	/// The result of the operation under the cursor, then steps over it.
 	TypedValueRef consumeOperation();
 
@@ -321,7 +336,10 @@ public:
 		uint8_t taken = 0;
 		bool falseExplored = false;
 		/// Its true side led back to it.
-		bool loops = false;
+		bool loops : 1 = false;
+		/// Whether a way to the end of the scope is known from here (`findWay`), and on which side it starts.
+		bool leadsOut : 1 = false;
+		bool wayOut : 1 = false;
 		/// The branch of a `&&` (`SHORT_CIRCUIT_AND`) or `||` (`SHORT_CIRCUIT_OR`) that skips the right operand. Both
 		/// of its sides are recorded by the pass that made it, so no pass decides it and `PathExplorer` never sees it.
 		uint8_t shortCircuit = 0;
@@ -345,6 +363,17 @@ private:
 	/// The record vectors of blocks that a previous trace used, to be handed out again by `createBlock`.
 	std::vector<RecordList> spareLists_;
 	void recycleBlocks();
+	enum class Stop : uint8_t { Branch, End, LeftConstruct, None };
+	/// Follows the blocks from @p block, which it updates, to the first one that does not lead on by itself.
+	Stop walk(uint32_t& block, uint32_t end) const;
+	struct SearchNode {
+		uint32_t block; ///< that the branch ends
+		uint32_t parent;
+		uint32_t link; ///< the decision at the parent that leads here
+	};
+	std::vector<SearchNode> search_;
+	std::vector<uint32_t> searched_; ///< by branch: the last search that got to it
+	uint32_t searchId_ = 0;
 	void recycle(RecordList& ops);
 	uint32_t currentBlock_ = 0;
 	uint32_t cursor_ = 0;

@@ -87,6 +87,15 @@ What to keep in mind when changing the tracer:
 - An open branch is flipped after a merge only if its snapshot is the recorded one. `traceBool` takes both at one
   unconditional call (`branchSnapshot`): the tag holds the address of the call, and a compiler may copy a conditional one.
 - A traced operation handles a merge with `continueAfterMerge()`, never with `pauseAndUnwind()` alone.
+- **Every pass has to bring the body to its end**, also through `while (true) { if (c) break; }`: `NativeLoopExitTest.cpp`.
+  A paused pass on the recording takes the directions from it, per branch and not per operation
+  (`NirTracer::pauseOnWayOut`, `FlatTrace::findWay`); nothing is kept for this while a pass records or follows. If the
+  recording has no way to the end yet, the pass cannot be paused and follows on, to an open branch or a construct that
+  every path left. If there is none either, `leaveEndlessLoop` leaves the body by an exception. A pass without a
+  recording (one that `requestRestart` throws away, or that left it) asks a `BranchWalk` (`nir/BranchWalk.hpp`), after a
+  few branches answered `false`.
+- A pass that took both sides of a branch goes to the nearest open branch it can get to (`PathExplorer::setRoute`), and
+  is paused if there is none.
 - `tracing.continueAfterMerge=false` ends passes at their first merge; the fuzzer compares both.
 
 ## `&&` and `||` (`traceShortCircuit`, `traceShortCircuitEnd`)

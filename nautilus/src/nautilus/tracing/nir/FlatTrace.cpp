@@ -264,6 +264,104 @@ bool FlatTrace::atBranch() {
 	       conds[recs[id].c].shortCircuit == 0;
 }
 
+FlatTrace::Stop FlatTrace::walk(uint32_t& block, uint32_t end) const {
+	// a cycle without a branch does not stop
+	for (auto steps = blocks.size(); steps != 0; --steps) {
+		const auto& at = blocks[block];
+		if (block == end || at.ops.size() == 0) {
+			// a block that is not recorded yet is where `Break()` or `Continue()` goes
+			return Stop::End;
+		}
+		if (at.scopeExit != nir::NONE) {
+			block = at.scopeExit; // the branches in between are those of another scope
+			continue;
+		}
+		const auto& last = recs[at.ops.back()];
+		if (last.op == static_cast<uint16_t>(nir::Op::Br)) {
+			block = last.a;
+			continue;
+		}
+		if (last.op == static_cast<uint16_t>(nir::Op::Ret)) {
+			return Stop::End;
+		}
+		if (last.op != static_cast<uint16_t>(nir::Op::CondBr)) {
+			return Stop::None; // the block that is being recorded
+		}
+		const auto& cond = conds[last.c];
+		if (cond.shortCircuit != 0) {
+			// C++ evaluates both operands
+			block = cond.shortCircuit == SHORT_CIRCUIT_AND ? last.b : cond.falseBlock;
+			continue;
+		}
+		if (cond.pass != 0) {
+			return Stop::Branch;
+		}
+		// no pass decided it: the end of a loop header, or a construct that every path left
+		return last.b == end ? Stop::End : Stop::LeftConstruct;
+	}
+	return Stop::None;
+}
+
+uint32_t FlatTrace::branchAhead(uint32_t& block, uint32_t end) const {
+	return walk(block, end) == Stop::Branch ? recs[blocks[block].ops.back()].c : nir::NONE;
+}
+
+bool FlatTrace::findWay(uint32_t block, uint32_t end, Goal goal) {
+	way.clear();
+	search_.clear();
+	searched_.resize(std::max(searched_.size(), conds.size()), 0);
+	if (++searchId_ == 0) {
+		std::fill(searched_.begin(), searched_.end(), 0);
+		searchId_ = 1;
+	}
+	// true if the goal is where the decision `link` leads; otherwise the search goes on from there
+	const auto reach = [&](uint32_t at, uint32_t parent, uint32_t link) {
+		const auto stop = walk(at, end);
+		if (stop != Stop::Branch) {
+			return stop == Stop::End ? goal != Goal::OpenBranch : stop == Stop::LeftConstruct && goal == Goal::Any;
+		}
+		const auto cond = recs[blocks[at].ops.back()].c;
+		if (goal == Goal::End ? conds[cond].leadsOut : !conds[cond].falseExplored) {
+			return true;
+		}
+		if (searched_[cond] != searchId_) {
+			searched_[cond] = searchId_;
+			search_.push_back({at, parent, link});
+		}
+		return false;
+	};
+	if (reach(block, nir::NONE, nir::NONE)) {
+		return true;
+	}
+	for (uint32_t i = 0; i < search_.size(); ++i) {
+		const auto branch = recs[blocks[search_[i].block].ops.back()];
+		const auto cond = branch.c;
+		// the false side first: it is the exit of a loop, and skips the body of an `if`
+		for (const bool side : {false, true}) {
+			if (!side && !conds[cond].falseExplored) {
+				continue;
+			}
+			const auto target = side ? branch.b : conds[cond].falseBlock;
+			auto link = cond << 1 | static_cast<uint32_t>(side);
+			if (!reach(target, i, link)) {
+				continue;
+			}
+			for (auto node = i;; node = search_[node].parent) {
+				way.push_back(link);
+				if (goal == Goal::End) {
+					conds[link >> 1].leadsOut = true;
+					conds[link >> 1].wayOut = (link & 1) != 0;
+				}
+				link = search_[node].link;
+				if (link == nir::NONE) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
 const nir::Inst& FlatTrace::currentRecord() {
 	return recs[currentRecordId()];
 }

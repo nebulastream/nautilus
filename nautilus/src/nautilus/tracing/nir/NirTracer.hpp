@@ -11,6 +11,7 @@
 #include "nautilus/tracing/TracingInterface.hpp"
 #include "nautilus/tracing/TracingStatistics.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
+#include "nautilus/tracing/nir/BranchWalk.hpp"
 #include "nautilus/tracing/nir/FlatTrace.hpp"
 #include "nautilus/tracing/nir/PathExplorer.hpp"
 #include "nautilus/tracing/tag/TagRecorder.hpp"
@@ -327,6 +328,29 @@ private:
 	}
 	/// Finishes the pass like `pause`, and, with `tracing.unwindPausedPasses`, leaves the body of the scope (R4).
 	void pauseAndUnwind();
+	/// The same where the pass is on the recording: the paused body then takes a way through it that leads to its end
+	/// (`FlatTrace::findWay`). False, and nothing happened, if the recording has none yet.
+	bool pauseOnWayOut();
+	/// `followTo` where the pass is over: out of line, and the last call there.
+	TypedValueRef& followNoFurther(uint32_t operation);
+	/// The pass followed as many operations as there are. True if it is paused now, false if it has to follow on.
+	bool stopFollowing();
+	/// Every path from here is recorded and none ends the body. Only an exception can, such as that of a `Return()` in
+	/// an arm of the endless loop, which its own scope caught when it was recorded. Leaves the body like that.
+	[[noreturn]] void leaveEndlessLoop();
+	/// The block that the recording of this scope ends in; `NONE` for a function, which ends in its returns.
+	[[nodiscard]] uint32_t endBlock() const;
+	/// The direction of a branch for a paused pass: that of the way out if the pass is on one, otherwise false, and
+	/// what a `BranchWalk` says once that did not end the body.
+	bool pausedBranch();
+	/// A paused pass meets a region or construct, or a branch it has no direction for: ends one that goes on for ever.
+	void countPaused();
+	/// Leaves the body of a pass that is thrown away, and fails (NAUT-T007) for any other.
+	[[noreturn]] void endPausedPass();
+	/// The start of what is left of the way out of a paused pass.
+	uint32_t wayOut_ = ::nautilus::nir::NONE;
+	uint32_t pausedSteps_ = 0;
+	BranchWalk walk_;
 	/// Ends the pass at an explicit exit, or after a construct that every path leaves with one. The caller throws the
 	/// result, which unwinds to `runScope` of this scope; it throws it itself because the unwinder pays for every
 	/// frame.

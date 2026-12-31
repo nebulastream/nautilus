@@ -218,9 +218,11 @@ branch that no pass has to decide
 
 A pass is finished at a merge with no missing side left, or when it leaves the function: a chain of
 `if (x == i) return ...` still takes a pass per branch, because each one ends in its `return`. After a last merge the C++
-body still runs to its end on a *paused* path. `engine.logStatistics=true` shows what that costs: `tracing.iterations`,
-`tracing.replayedOperations` (operations a re-run stepped over), `tracing.pausedOperations` (operations the paused tails
-ran), `tracing.rerun.{follow,record,paused}.ms`, `tracing.rerun.share` (the part of the pass time that went into re-runs)
+body still runs to its end on a *paused* path. The branches of a paused path go the way that the recording takes to the
+end, which leads the C++ code out of its loops: `while (true) { if (c) break; }` ends only if the tracer answers `true`.
+A loop that no traced branch ends is left by a private exception. `engine.logStatistics=true` shows what that costs:
+`tracing.iterations`, `tracing.replayedOperations` (operations a re-run stepped over), `tracing.pausedOperations`
+(operations the paused tails ran), `tracing.rerun.{follow,record,paused}.ms`, `tracing.rerun.share` (the part of the pass time that went into re-runs)
 and `tracing.copies.{construct,assign,explicit}`.
 
 * What the arms of a branch do to host state has to be tracked (`static_val`) or not matter behind the branch. A pass
