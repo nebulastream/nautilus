@@ -23,7 +23,7 @@ val<uint32_t> width(val<uint32_t> x) {
 #endif
 }
 
-/// The program that calls the kernel does not have it, so nautilus_add_aot_library copies it.
+/// The program that calls the kernel does not have it, so nautilus_add_aot_library copies it (on Linux only).
 template <class T>
 T increment(T value) {
 	return value + 1;
@@ -36,6 +36,8 @@ int main(int, char** argv) {
 	auto module = engine.createModule("kernels");
 	module.registerFunction("quotient", quotient);
 	module.registerFunction("width", width);
+#ifdef __linux__
 	module.registerFunction("next", +[](val<int64_t> x) { return invoke(increment<int64_t>, x); });
+#endif
 	aot::emit(module.compile()).writeTo(argv[1]);
 }
