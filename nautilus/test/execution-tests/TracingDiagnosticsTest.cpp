@@ -444,6 +444,25 @@ int implicitBranchLine = 0;
 	return callee(x) + 1;
 }
 
+/// A loop without a condition: no val is converted to bool, but the trace would have a loop, or never end.
+[[maybe_unused]] val<int64_t> implicitEndlessLoop(val<int64_t> x) {
+#pragma GCC unroll 1
+	while (true) {
+		If(x > 10, [&] { Return(x); });
+		x = x + 1;
+	}
+}
+
+/// The same construct several times, without a static_val that tells the iterations apart.
+[[maybe_unused]] val<int64_t> implicitHostLoop(val<int64_t> x) {
+	val<int64_t> r = 0;
+#pragma GCC unroll 1
+	for (int i = 0; i < constantLoopCount; i++) {
+		If(x > i, [&] { r = r + 1; });
+	}
+	return r;
+}
+
 /// Everything the option allows: the explicit constructs, `select`, `&&`, a loop that a static_val unrolls, a region.
 [[maybe_unused]] val<int64_t> explicitOnly(val<int64_t> n) {
 	val<int64_t> sum = 0;
@@ -477,6 +496,14 @@ TEST_CASE("Diagnostics: NAUT-T007 an implicit branch where only explicit control
 			INFO(message);
 			CHECK(message.find("NAUT-T007 implicit branch at ") == 0);
 			CHECK(message.find("nautilus/control_flow.hpp") != std::string::npos);
+		}
+	}
+	SECTION("a native loop around a construct is rejected") {
+		for (auto* function : {implicitEndlessLoop, implicitHostLoop}) {
+			const auto message = compileError(function, strict);
+			INFO(message);
+			CHECK(message.find("NAUT-T007 implicit loop at ") == 0);
+			CHECK(message.find("static_val") != std::string::npos);
 		}
 	}
 	SECTION("the message has the line of the branch") {

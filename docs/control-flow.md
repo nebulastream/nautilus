@@ -318,9 +318,18 @@ auto compiled = module.compile(); // throws
 - Every conversion of a `val<bool>` to `bool` counts: `if`, `while`, `for`, `?:` and `static_cast<bool>`. `&&`, `||` and
   `!` of `val`s do not convert and are allowed, except in a build with `ENABLE_SHORT_CIRCUIT_BOOL`, where `&&` and `||`
   are branches.
+- A native loop around a construct or a `region()` is rejected too, although it converts nothing: `while (true) { If(done,
+  [&] { Return(x); }); }`, or a plain `int` loop. Use `While` or `For`, or a `static_val` as the loop variable to unroll.
 - Branches on plain C++ values and `static_val`s are decided while tracing and are allowed.
 - The functions that the module calls (`NautilusFunction`) and library code are traced with it and checked too. The value
   profiles of the specialization plugin and the parallel loops of the GPU plugin branch natively, so they cannot be used
   with the option.
 - The check is part of tracing. An interpreted function (`engine.compilation=false`) and a module that the cache finds by
   its `engine.cache.key` are not traced and not checked.
+
+It also makes tracing cheaper. The tracer identifies every operation by its call stack to find out where the paths of
+native branches meet again. Without such branches every body runs once and there is nothing to find, so with the option
+the operations of the function and of `region()` bodies are recorded as those in an arm are: without a snapshot.
+`tracing.snapshots` is then the number of constructs and regions. The recorded code is the same. One check is gone with it: a
+plain C++ loop that repeats operations and contains no construct (`NAUT-T001`) is unrolled, and one that never ends
+does not end while tracing either.
