@@ -2,7 +2,7 @@
 //     tsc -p plugins/wasm/engine/test
 import {Engine, struct, type NumberBuffer, type RecordBuffer, type Value} from '../js/index.mjs';
 
-const engine: Engine = await Engine.create({'engine.backend': 'wasm', 'dump.all': false});
+const engine: Engine = await Engine.create({'simd.isa': 'auto', 'dump.all': false});
 
 const sumTo = engine.compile(['i64'], 'i64', (f, n) => {
 	const sum = f.variable('i64', 0);

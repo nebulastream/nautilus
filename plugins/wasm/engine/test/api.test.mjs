@@ -498,7 +498,7 @@ test('options', async () => {
 		await assert.rejects(Engine.create({'engine.backend': backend}), withCode('UNAVAILABLE'));
 	}
 	await assert.rejects(Engine.create({'dump.all': null}), TypeError);
-	using other = await Engine.create({'engine.backend': 'wasm', 'dump.all': false});
+	using other = await Engine.create({'simd.vectorize': false, 'dump.all': false});
 	assert.equal(other.compile([], 'i32', () => 1)(), 1);
 });
 

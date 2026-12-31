@@ -10,9 +10,7 @@ val<int32_t> addOne(val<int32_t> x) {
 }
 
 TEST_CASE("WebAssembly: tracing a C++ function fails with an explanation", "[wasm]") {
-	engine::Options options;
-	options.setOption("engine.backend", "wasm");
-	const auto engine = engine::NautilusEngine(options);
+	const auto engine = engine::NautilusEngine(engine::Options());
 	REQUIRE_THROWS_WITH(engine.registerFunction(addOne), Catch::Matchers::ContainsSubstring("C API"));
 }
 

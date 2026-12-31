@@ -11,7 +11,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	// Generated from the table of docs/options.md; the doc-check test keeps the two in step.
 	static const std::vector<OptionSpec> registry = {
 	    {"engine.compilation", OptionType::Bool, "true", false, {}},
-	    {"engine.backend", OptionType::String, "", false, {"mlir", "cpp", "tbc", "asmjit", "wasm", "cuda", "metal"}},
+	    {"engine.backend", OptionType::String, "", false, {"mlir", "cpp", "tbc", "asmjit", "cuda", "metal"}},
 	    {"engine.tier0.backend", OptionType::String, "", false, {}},
 	    {"engine.tier1.backend", OptionType::String, "", false, {}},
 	    {"engine.tiered.promotion", OptionType::String, "hot", false, {"hot", "eager", "manual", "none"}},
