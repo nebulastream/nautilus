@@ -36,7 +36,8 @@ function(nautilus_plugin_c_api target)
             $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/nautilus/src>)
 endfunction()
 
-if (ENABLE_TESTS)
+# (as WebAssembly, plugins/wasm/engine/test runs them)
+if (ENABLE_TESTS AND NOT EMSCRIPTEN)
     add_subdirectory(test)
 endif ()
 

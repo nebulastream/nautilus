@@ -989,6 +989,69 @@ inline const std::vector<VectorKernel>& vectorKernels() {
 		          ", %d", " %last",
 		          "pointer #p0 = callee local MIX\ncallee #c0 = external #p0 : (i64, i64) -> i64 attrs(noArgRead, "
 		          "noArgWrite, noOtherRead, noOtherWrite, noUnwind, willReturn)\n")});
+		// a cursor of 32 bits, which starts below 0
+		all.push_back({"cursor32", {I32, Out, Rows, Bound}, "filter, append", false, true, R"(nir 1.0
+
+func export @kernel : (ptr, ptr, i64, i64) -> i64 {
+^b0(%a: ptr, %out: ptr, %n: i64, %c: i64):
+  %c32 = cast.trunc %c : i32
+  br ^b1(0:i64, -3:i32)
+^b1(%i: i64, %k: i32):
+  %more = cmp.lt.s %i, %n
+  condbr %more, ^b2, ^b9
+^b2:
+  %o = mul %i, 4:i64
+  %p = add %a, %o
+  %v = load %p : i32
+  %t = cmp.lt.s %v, %c32
+  condbr %t, ^b3, ^b4(%k)
+^b3:
+  %kw = cast.sext %k : i64
+  %k3 = add %kw, 3:i64
+  %ko = mul %k3, 4:i64
+  %kp = add %out, %ko
+  store %kp, %v
+  %k1 = add %k, 1:i32
+  br ^b4(%k1)
+^b4(%k2: i32):
+  %i1 = add %i, 1:i64
+  br ^b1(%i1, %k2)
+^b9:
+  %r = cast.sext %k : i64
+  ret %r
+}
+)"});
+		// an unsigned one
+		all.push_back({"cursorU32", {I32, Out, Rows, Bound}, "filter, append", false, true, R"(nir 1.0
+
+func export @kernel : (ptr, ptr, i64, i64) -> i64 {
+^b0(%a: ptr, %out: ptr, %n: i64, %c: i64):
+  %c32 = cast.trunc %c : i32
+  br ^b1(0:i64, 2:i32)
+^b1(%i: i64, %k: i32):
+  %more = cmp.lt.s %i, %n
+  condbr %more, ^b2, ^b9
+^b2:
+  %o = mul %i, 4:i64
+  %p = add %a, %o
+  %v = load %p : i32
+  %t = cmp.lt.s %v, %c32
+  condbr %t, ^b3, ^b4(%k)
+^b3:
+  %kw = cast.zext %k : i64
+  %ko = shl %kw, 2:i64
+  %kp = add %out, %ko
+  store %kp, %v
+  %k1 = add %k, 1:i32
+  br ^b4(%k1)
+^b4(%k2: i32):
+  %i1 = add %i, 1:i64
+  br ^b1(%i1, %k2)
+^b9:
+  %r = cast.zext %k : i64
+  ret %r
+}
+)"});
 		all.push_back({"counter32", {I32, Out, Bound, Rows}, "append", false, true, R"(nir 1.0
 
 func export @kernel : (ptr, ptr, i64, i64) -> i64 {

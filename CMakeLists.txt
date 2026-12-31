@@ -3,6 +3,10 @@ include(CMakeDependentOption)
 
 project(nautilus VERSION 0.4.0)
 
+if (EMSCRIPTEN)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/plugins/wasm/engine/cmake/NautilusEngine.cmake)
+endif ()
+
 option(ENABLE_LOGGING "Enable logging support" ON)
 option(ENABLE_STACKTRACE "Enable stacktrace support" ON)
 cmake_dependent_option(ENABLE_SIGNAL_HANDLERS "Install handlers that print a stack trace for SIGSEGV, SIGABRT and other fatal signals; they replace those of the application" OFF "ENABLE_STACKTRACE" OFF)
@@ -337,6 +341,9 @@ endif ()
 if (ENABLE_C_API_SHARED_LIBRARY)
     # after the plugins that it contains
     add_subdirectory(plugins/c-api/shared)
+endif ()
+if (EMSCRIPTEN)
+    add_subdirectory(plugins/wasm/engine)
 endif ()
 if (ENABLE_RUST_PLUGIN)
     add_subdirectory(plugins/rust)

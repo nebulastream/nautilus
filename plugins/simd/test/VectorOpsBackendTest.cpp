@@ -318,6 +318,23 @@ std::vector<Case> casesFor(Shape s) {
 			    [=](Body& f) { f.keep(f.e.vop(VOp::Cast, wide, f.va(), 0, 0, kind)); });
 		}
 	}
+	if (const auto wide = simd::typeOf(TypeId::I64, s.lanes);
+	    !isFloat && nir::sizeOf(s.elem) < 8 && s.elem != TypeId::Bool && wide != TypeId::Void) {
+		// (WebAssembly has an instruction for the product of two extended vectors)
+		add("extendedMul", [=](Body& f) {
+			const auto extend = [&](Ref v, uint8_t kind) {
+				return f.e.vop(VOp::Cast, wide, v, 0, 0, kind);
+			};
+			const Ref a = f.va(), b = f.vb(), kept = extend(b, 0);
+			for (const uint8_t kind : {0, 1}) {
+				f.keep(f.e.vop(VOp::Mul, wide, extend(a, kind), extend(b, kind)));
+				f.keep(f.e.vop(VOp::Mul, wide, extend(a, kind), kept)); // both signed, or only one
+			}
+			const Ref square = extend(a, 1);
+			f.keep(f.e.vop(VOp::Mul, wide, square, square));
+			f.keep(kept);
+		});
+	}
 	add("pressure", [=](Body& f) {
 		// more vectors and masks than registers
 		std::vector<Ref> vectors, masks;
@@ -528,10 +545,11 @@ void check(Shape s, const std::string& name, const std::string& isa) {
 
 TEST_CASE("every vector operation on every backend") {
 	for (const auto elem : ELEMS) {
-		for (const std::string backend : {"tbc", "tbc-jit", "asmjit", "mlir", "cpp"}) {
+		for (const std::string backend : {"tbc", "tbc-jit", "asmjit", "mlir", "cpp", "wasm"}) {
 			for (const std::string isa : {"auto", "avx2", "scalar", "calls"}) {
 				const bool tbc = backend.starts_with("tbc");
-				if ((backend == "cpp" && isa != "auto") || (tbc && isa == "avx2") || (!tbc && isa == "calls")) {
+				if ((backend == "cpp" && isa != "auto") || (backend == "wasm" && isa == "avx2") ||
+				    (tbc && isa == "avx2") || (!tbc && isa == "calls")) {
 					continue; // the same as "auto"
 				}
 				DYNAMIC_SECTION(backend << " " << isa << " of type " << static_cast<int>(elem)) {
