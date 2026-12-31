@@ -1,0 +1,5 @@
+NebulaStream: branch claude/nes-nautilus-04-steering @ 971f9adc6d (Release, CMake preset nes-release-libstdcxx-none)
+Nautilus: claude/merge-divergence-0.4 @ f3063ea9, pinned through the vcpkg port, port patches dropped
+workload: nes-systests/operator, execution_mode=COMPILER, -n 2, files of disable.yaml disabled (NAUT-T006)
+rounds: run_round.sh 1 0, run_round.sh 2 2: five configurations at once, three cores of NUMA node 0 each (placement in rN-placement.txt)
+statistics: one JSON line per compiled pipeline (NES_NAUTILUS_STATS_FILE)

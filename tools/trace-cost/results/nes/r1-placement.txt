@@ -1,0 +1,5 @@
+pause cores 0-2
+follow cores 3-5
+follow-cycles cores 6-8
+follow-operations cores 9-11
+checks cores 12-14

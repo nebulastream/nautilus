@@ -1,0 +1,10 @@
+# Files with queries that hit NAUT-T006 with the default checks: with the checks off they abort the process
+disabled_test_files:
+  - operator/aggregation/ColumnNames.test
+  - operator/aggregation/ExpressionInsideAggregation.test
+  - operator/aggregation/WindowAggregationDifferentDataTypes.test
+  - operator/aggregation/WindowAggregationDifferentDataTypesKeyed.test
+  - operator/aggregation/WindowAggregationDifferentDataTypesKeyedVarSized.test
+  - operator/aggregation/WindowMedianAggregationMinimal.test
+exclude_groups:
+  - large
