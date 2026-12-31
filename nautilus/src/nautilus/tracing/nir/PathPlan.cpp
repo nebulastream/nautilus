@@ -175,17 +175,18 @@ bool PathPlan::startPath() {
 		workBeforePairs_ = work_;
 	}
 	// to the nearest decision that some other one still has to follow
-	if (seeksPairs() && route(first_, [&](uint32_t edge) {
-		    if (!has(pairs_[edges_], edge)) {
-			    return true;
-		    }
-		    for (size_t i = 0; i < onPath_.size(); ++i) {
-			    if ((reach_[edge][i] & ~pairs_[edge][i]) != 0) {
-				    return true;
-			    }
-		    }
-		    return false;
-	    })) {
+	const auto isOpen = [&](uint32_t edge) {
+		if (!has(pairs_[edges_], edge)) {
+			return true;
+		}
+		for (size_t i = 0; i < onPath_.size(); ++i) {
+			if ((reach_[edge][i] & ~pairs_[edge][i]) != 0) {
+				return true;
+			}
+		}
+		return false;
+	};
+	if (seeksPairs() && route(first_, isOpen)) {
 		return true;
 	}
 	route_.clear();
