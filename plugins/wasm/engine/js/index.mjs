@@ -862,6 +862,8 @@ class ModuleBuilder {
 	#callbacks = [];
 	#pinned = [];
 	exported = [];
+	/** Whether there is a function that JavaScript cannot call. */
+	hasInternal = false;
 
 	declare(name, params, result, {exported = true} = {}) {
 		params.forEach(type => checkType(type));
@@ -870,6 +872,8 @@ class ModuleBuilder {
 			TYPES[result].id, pushTypes(params), BigInt(params.length), exported ? 1 : 0)));
 		if (exported) {
 			this.exported.push({name, params: [...params], result});
+		} else {
+			this.hasInternal = true;
 		}
 		return new ModuleFunction(new Builder(this, name, [...params], result, handle));
 	}
@@ -901,8 +905,9 @@ class ModuleBuilder {
 		return address;
 	}
 	/** @internal */
-	compile(engine) {
-		return checkHandle(native._nautilus_engine_compile(engine, this.#handle, 0n));
+	compile(engine, options) {
+		const compile = overrides => checkHandle(native._nautilus_engine_compile(engine, this.#handle, overrides));
+		return Object.keys(options).length === 0 ? compile(0n) : withOptions(options, compile);
 	}
 	/** @internal */
 	print() {
@@ -1121,17 +1126,45 @@ function onlyFunction(module) {
 	return disposable(compiled, module.dispose);
 }
 
-/** Every engine that runs the package has vector instructions, and loops over buffers are what it is for. */
-const DEFAULT_OPTIONS = {'simd.vectorize': true};
+/**
+ * Every engine that runs the package has vector instructions, and loops over buffers are what it is for. There are no
+ * files for dumps.
+ */
+const DEFAULT_OPTIONS = {'simd.vectorize': true, 'dump.console': true, 'dump.file': false};
+
+/** Calls `use` with the handle of the options, which is freed afterwards. */
+function withOptions(options, use) {
+	const handle = checkHandle(native._nautilus_options_create());
+	try {
+		for (const [name, value] of Object.entries(options)) {
+			frame(() => {
+				const key = pushString(name);
+				switch (typeof value) {
+				case 'boolean': return check(native._nautilus_options_set_bool(handle, key, value));
+				case 'string': return check(native._nautilus_options_set_string(handle, key, pushString(value)));
+				case 'number': return check(Number.isInteger(value)
+					? native._nautilus_options_set_int(handle, key, toNative('i32', value))
+					: native._nautilus_options_set_double(handle, key, value));
+				default: throw new TypeError(`the option '${name}' needs a boolean, a number or a string`);
+				}
+			});
+		}
+		return use(handle);
+	} finally {
+		native._nautilus_options_dispose(handle);
+	}
+}
 
 /** Compiles functions, and owns them and its buffers. */
 export class Engine {
 	#handle;
+	#options;
 	#owned = new Set();
 
 	/** Use Engine.create(). @internal */
-	constructor(handle) {
+	constructor(handle, options) {
 		this.#handle = handle;
+		this.#options = options;
 		disposable(this, () => {
 			[...this.#owned].forEach(object => object.dispose());
 			native._nautilus_engine_dispose(this.#handle);
@@ -1147,39 +1180,23 @@ export class Engine {
 			loading = undefined;
 			throw error;
 		}
-		const nativeOptions = checkHandle(native._nautilus_options_create());
-		try {
-			for (const [name, value] of Object.entries({...DEFAULT_OPTIONS, ...options})) {
-				frame(() => {
-					const key = pushString(name);
-					switch (typeof value) {
-					case 'boolean': return check(native._nautilus_options_set_bool(nativeOptions, key, value));
-					case 'string': return check(native._nautilus_options_set_string(nativeOptions, key, pushString(value)));
-					case 'number': return check(Number.isInteger(value)
-						? native._nautilus_options_set_int(nativeOptions, key, toNative('i32', value))
-						: native._nautilus_options_set_double(nativeOptions, key, value));
-					default: throw new TypeError(`the option '${name}' needs a boolean, a number or a string`);
-					}
-				});
-			}
-			return new Engine(checkHandle(native._nautilus_engine_create(nativeOptions)));
-		} finally {
-			native._nautilus_options_dispose(nativeOptions);
-		}
+		const all = {...DEFAULT_OPTIONS, ...options};
+		return withOptions(all, handle => new Engine(checkHandle(native._nautilus_engine_create(handle)), all));
 	}
 
 	/** One function. */
-	compile(params, result, build) {
-		return onlyFunction(this.compileModule(m => m.function(build.name || 'compiled', params, result, build)));
+	compile(params, result, build, options) {
+		return onlyFunction(
+			this.compileModule(m => m.function(build.name || 'compiled', params, result, build), options));
 	}
 	/** Several functions that call each other. */
-	compileModule(build) {
+	compileModule(build, options = {}) {
 		this.#require();
 		const module = new ModuleBuilder();
 		let handle;
 		try {
 			run(build, module);
-			handle = module.compile(this.#handle);
+			handle = module.compile(this.#handle, this.#optionsFor(module, options));
 			const executable = {disposed: false};
 			const functions = Object.fromEntries(module.exported.map(signature => {
 				const callable = frame(() =>
@@ -1235,6 +1252,15 @@ export class Engine {
 		return buffer;
 	}
 
+	/**
+	 * The vectorizer takes no loop with a call. So the functions that only the module calls are inlined for it, but not
+	 * otherwise: that makes compiling slower, and the code no faster, because the engine that runs it inlines too.
+	 */
+	#optionsFor(module, options) {
+		const all = {...this.#options, ...options};
+		return module.hasInternal && all['simd.vectorize'] && all['ir.inline'] === undefined
+			? {...options, 'ir.inline': true} : options;
+	}
 	#require() {
 		if (this.#handle === 0n) {
 			throw new NautilusError('STALE_HANDLE', 'the engine was disposed of');

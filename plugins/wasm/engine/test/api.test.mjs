@@ -1,11 +1,13 @@
 // The JavaScript API: NAUTILUS_ENGINE_PACKAGE=<directory of the package> node --expose-gc --test api.test.mjs
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import {after, before, test} from 'node:test';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-const load = file => import(pathToFileURL(path.join(process.env.NAUTILUS_ENGINE_PACKAGE, file)));
+const urlOf = file => pathToFileURL(path.join(process.env.NAUTILUS_ENGINE_PACKAGE, file)).href;
+const load = file => import(urlOf(file));
 const {Engine, NautilusError, struct, types} = await load('index.mjs');
 
 let engine;
@@ -502,7 +504,25 @@ test('options', async () => {
 	assert.equal(other.compile([], 'i32', () => 1)(), 1);
 });
 
-test('loops are vectorized unless the option is off, with the same results', async () => {
+test('dumps go to the console, of an engine or of one function', () => {
+	const functionsDumped = (engineOptions, options) => {
+		const {status, stdout, stderr} = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+			const {Engine} = await import(${JSON.stringify(urlOf('index.mjs'))});
+			const engine = await Engine.create(${JSON.stringify(engineOptions)});
+			engine.compile([], 'i32', function first() { return 1; }, ${JSON.stringify(options)});
+			engine.compile([], 'i32', function second() { return 1; });`], {encoding: 'utf8'});
+		assert.equal(status, 0, stderr);
+		return [...stdout.matchAll(/^func export @(\w+) /gm)].map(([, name]) => name);
+	};
+	const dump = {'dump.after_nir_conversion': true};
+	assert.deepEqual(functionsDumped(dump, {}), ['first', 'second']);
+	assert.deepEqual(functionsDumped({}, dump), ['first']);
+	assert.throws(() => engine.compile([], 'i32', () => 1, {'dump.all': null}), TypeError);
+	assert.equal(engine.compile([], 'i32', () => 2)(), 2);
+});
+
+/** Calls `use`, and returns the sizes of the WebAssembly modules that were made meanwhile. */
+async function moduleSizes(use) {
 	const {Module} = WebAssembly, sizes = [];
 	WebAssembly.Module = class extends Module {
 		constructor(bytes) {
@@ -511,8 +531,67 @@ test('loops are vectorized unless the option is off, with the same results', asy
 		}
 	};
 	try {
-		using scalar = await Engine.create({'simd.vectorize': false});
-		const [vector, plain] = [engine, scalar].map(e => {
+		await use();
+	} finally {
+		WebAssembly.Module = Module;
+	}
+	return sizes;
+}
+
+test('functions that only the module calls are inlined for the vectorizer, with the same results', async () => {
+	const build = m => {
+		const scaled = m.function('scaled', ['i32'], 'i32', (f, x) => x.mul(7).add(1), {exported: false});
+		m.function('main', ['ptr', 'i32'], 'i64', (f, values, rows) => {
+			const sum = f.variable('i64', 0);
+			f.for(0, rows, i => {
+				const value = values.load('i32', i);
+				f.if(f.call(scaled, value).gt(20), () => sum.set(sum.add(value.cast('i64'))));
+			});
+			return sum;
+		});
+	};
+	const values = engine.buffer(Int32Array.from({length: 200}, (_, i) => i * 7919 % 100 - 20));
+	using scalar = await Engine.create({'simd.vectorize': false});
+	const compiled = [];
+	const sizes = await moduleSizes(() => compiled.push(engine.compileModule(build),
+		engine.compileModule(build, {'ir.inline': true}), engine.compileModule(build, {'ir.inline': false}),
+		engine.compileModule(build, {'simd.vectorize': false}), scalar.compileModule(build)));
+	assert.equal(sizes[0], sizes[1]);
+	assert.ok(sizes[0] > sizes[2], `${sizes}`);
+	assert.equal(sizes[3], sizes[4]);
+	assert.ok(sizes[2] >= sizes[3], `${sizes}`);
+	for (let rows = 0; rows <= 200; rows += rows < 40 ? 1 : 23) {
+		const expected = values.array.slice(0, rows).reduce((sum, x) => x * 7 + 1 > 20 ? sum + BigInt(x) : sum, 0n);
+		compiled.forEach(({functions}) => assert.equal(functions.main(values, rows), expected));
+	}
+});
+
+test('what an inlined function throws arrives, and stops the caller', () => {
+	const seen = [];
+	const {functions} = engine.compileModule(m => {
+		const checked = m.function('checked', ['i32'], 'i32', (f, x) => f.invoke(value => {
+			seen.push(value);
+			if (value === 3) {
+				throw new RangeError('three');
+			}
+			return value;
+		}, ['i32'], 'i32', x), {exported: false});
+		m.function('main', ['i32'], 'i32', (f, n) => {
+			const sum = f.variable('i32', 0);
+			f.for(0, n, i => sum.set(sum.add(f.call(checked, i))));
+			return sum;
+		});
+	});
+	assert.equal(functions.main(3), 3);
+	assert.throws(() => functions.main(10), RangeError);
+	assert.deepEqual(seen, [0, 1, 2, 0, 1, 2, 3]);
+});
+
+test('loops are vectorized unless the option is off, with the same results', async () => {
+	using scalar = await Engine.create({'simd.vectorize': false});
+	let vector, plain, off;
+	const sizes = await moduleSizes(() => {
+		[vector, plain, off] = [[engine], [scalar], [engine, {'simd.vectorize': false}]].map(([e, options]) => {
 			const values = e.buffer(Int32Array.from({length: 200}, (_, i) => i * 7919 % 100 - 20)), kept = e.buffer(Int32Array, 200);
 			const f = e.compile(['ptr', 'ptr', 'i32', 'i32'], 'i32', (f, values, kept, rows, least) => {
 				const count = f.variable('i32', 0);
@@ -524,20 +603,20 @@ test('loops are vectorized unless the option is off, with the same results', asy
 					});
 				});
 				return count;
-			});
+			}, options);
 			return (rows, least) => {
 				kept.array.fill(-1);
 				return [f(values, kept, rows, least), ...kept.array];
 			};
 		});
-		assert.ok(sizes[0] > sizes[1], `${sizes}`);
-		for (let rows = 0; rows <= 200; rows += rows < 40 ? 1 : 23) {
-			for (const least of [-100, 0, 30, 79, 100]) {
-				assert.deepEqual(vector(rows, least), plain(rows, least));
-			}
+	});
+	assert.ok(sizes[0] > sizes[1], `${sizes}`);
+	assert.equal(sizes[1], sizes[2]);
+	for (let rows = 0; rows <= 200; rows += rows < 40 ? 1 : 23) {
+		for (const least of [-100, 0, 30, 79, 100]) {
+			assert.deepEqual(vector(rows, least), plain(rows, least));
+			assert.deepEqual(off(rows, least), plain(rows, least));
 		}
-	} finally {
-		WebAssembly.Module = Module;
 	}
 });
 
