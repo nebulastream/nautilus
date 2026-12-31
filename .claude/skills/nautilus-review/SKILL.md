@@ -228,9 +228,8 @@ Overloaded operators in C++ **always evaluate both operands** — this is a lang
 val<bool> result = select(a, b, val<bool>(false));   // a && b, with short-circuit on b's trace
 ```
 
-Or set the option `tracing.shortCircuit`, with which compiled code skips the right operand of every `&&` and `||` of two
-`val`s without a pass of the tracer (`docs/val-type.md`, "Short-circuit evaluation"); interpreted functions still
-evaluate both. Or build the structure with two `if`s. See `include/nautilus/val_bool.hpp` lines around 538–577 for the overload set.
+Or set the option `tracing.shortCircuit`, with which the right operand of every `&&` and `||` of two `val`s is skipped as
+in C++, without a pass of the tracer (`docs/val-type.md`, "Short-circuit evaluation"). Or build the structure with two `if`s. See `include/nautilus/val_bool.hpp` lines around 538–577 for the overload set.
 
 ### D. Constants, types, and folding
 

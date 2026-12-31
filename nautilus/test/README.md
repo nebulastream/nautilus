@@ -99,8 +99,7 @@ NAUTILUS_UPDATE_GOLDEN=new $B "expression-tests/addFive" -c nir   # creates the 
 ```
 
 Read the diff of each file, and commit the files on their own, not with the change that caused them. Files are matched by
-name: `RegisteredProgramsTest.cpp` fails if a trace or an LLVM IR file belongs to no program. A build with
-`ENABLE_SHORT_CIRCUIT_BOOL` (the built-in `&&` and `||`) reads `<name>.shortcircuit.nir` where there is one.
+name: `RegisteredProgramsTest.cpp` fails if a trace or an LLVM IR file belongs to no program.
 
 A program needs no reference file, and most have none: create one where the shape of the trace or of the LLVM IR is what
 the test is about (`-c nir`, `-c llvm-ir`). LLVM IR is compared by `llvm-diff`, which ignores the names of values.

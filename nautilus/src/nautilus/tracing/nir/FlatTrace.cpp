@@ -1,5 +1,7 @@
 #include "nautilus/tracing/nir/FlatTrace.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
+#include "nautilus/nir/ControlFlow.hpp"
+#include "nautilus/nir/Operands.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -36,6 +38,15 @@ TagMap::TagMap(size_t expected) {
 
 TagMap::~TagMap() {
 	std::free(table_);
+}
+
+Snapshot TagMap::keyOf(uint32_t op) const {
+	for (size_t i = 0; i < capacity_; ++i) {
+		if (table_[i].epoch == epoch_ && table_[i].op == op) {
+			return table_[i].key;
+		}
+	}
+	return {};
 }
 
 void TagMap::erase(const Snapshot& key) {
@@ -595,6 +606,70 @@ void FlatTrace::enterShortCircuit() {
 	if (cond.shortCircuit != 0) {
 		setCurrentBlock(cond.shortCircuit == SHORT_CIRCUIT_AND ? record.b : cond.falseBlock);
 	}
+}
+
+uint32_t FlatTrace::operandThatIsUsedLater() {
+	struct Operand {
+		uint32_t entry, marker;
+	};
+	std::vector<Operand> operands;
+	const auto count = static_cast<uint32_t>(blocks.size());
+	nir::BlockLists successors, predecessors;
+	successors.clear();
+	if (std::any_of(conds.begin(), conds.end(), [](const auto& cond) { return cond.shortCircuit != 0; })) {
+		for (const auto& block : blocks) {
+			if (!block.ops.empty()) {
+				auto& last = recs[block.ops.back()];
+				forEachTarget(last, [&](uint32_t& target) { successors.items.push_back(target); });
+				if (last.op == static_cast<uint16_t>(nir::Op::CondBr) && conds[last.c].shortCircuit != 0) {
+					const auto& cond = conds[last.c];
+					operands.push_back({cond.shortCircuit == SHORT_CIRCUIT_AND ? last.b : cond.falseBlock, last.a});
+				}
+			}
+			successors.endList();
+		}
+	}
+	if (operands.empty()) {
+		return 0;
+	}
+	predecessors.invert(count, successors);
+	nir::ReversePostorder order;
+	order.compute(count, successors);
+	nir::DominatorTree dominators;
+	dominators.compute(order, predecessors);
+
+	uint32_t marker = 0;
+	for (const auto block : order.blocks) {
+		for (const auto id : blocks[block].ops) {
+			const auto& record = recs[id];
+			const auto visit = [&](const uint32_t& ref) {
+				if (marker != 0 || !nir::isValueRef(ref) || ref == 0 || meta[ref].block == block) {
+					return;
+				}
+				const auto definition = meta[ref].block;
+				if (dominators.dominates(definition, block)) {
+					return; // nearly always
+				}
+				for (const auto& operand : operands) {
+					if (dominators.dominates(operand.entry, definition) &&
+					    !dominators.dominates(operand.entry, block)) {
+						marker = operand.marker;
+						return;
+					}
+				}
+			};
+			// a branch has no lists before the function is written out
+			if (record.op == static_cast<uint16_t>(nir::Op::CondBr)) {
+				visit(record.a);
+			} else if (record.op != static_cast<uint16_t>(nir::Op::Br)) {
+				nir::forEachRef(record, module_->extra.data(), nir::Level::PreSSA, visit);
+			}
+			if (marker != 0) {
+				return marker;
+			}
+		}
+	}
+	return 0;
 }
 
 FlatTrace::Checkpoint FlatTrace::checkpoint(uint32_t entryBlock) {

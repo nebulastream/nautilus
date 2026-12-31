@@ -5,6 +5,7 @@ if (ENABLE_TRACING)
     add_subdirectory(nir)
     add_source_files(nautilus
             CopyAttribution.cpp
+            OperandSkip.cpp
             SourceLocations.cpp
             TracingDiagnostics.cpp
             TracingUtil.cpp

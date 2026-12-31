@@ -25,6 +25,9 @@
   right after `compile()` (`engine.tiered.promotion=hot`, the new default; `engine.tiered.hotThreshold`). A module whose
   functions are not called stays on tier 0, and `waitForPromotion()` right after `compile()` has nothing to wait for.
   `engine.tiered.promotion=eager` or `promote()` promote the module as before.
+- The CMake option `ENABLE_SHORT_CIRCUIT_BOOL` is gone. The option `tracing.shortCircuit=true` of an engine or a module
+  makes `&&` and `||` skip their right operand, without a branch of the tracer and also in interpreted functions
+  ([migration](docs/migration-0.3-to-0.4.md#short-circuit-evaluation)).
 - An installed Nautilus with the `mlir` backend looks for MLIR and warns if it is missing.
 - `engine.compilation=false` works in the documented spelling, not only as `engine.Compilation`.
 - Compiled code touches every page of a large stack frame, so that one that does not fit ends at the guard page of the

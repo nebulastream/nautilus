@@ -62,6 +62,8 @@ public:
 		table_[freeSlot_] = {key, op, epoch_};
 		++size_;
 	}
+	/// The key of the operation @p op, or an empty one. Searches the table: for the text of an error.
+	[[nodiscard]] Snapshot keyOf(uint32_t op) const;
 	/// Removes @p key (backward-shift deletion, which keeps the probe sequences of linear probing intact).
 	void erase(const Snapshot& key);
 	/// Empties the map in constant time (the entries of an earlier epoch count as free); a table that grew beyond
@@ -283,6 +285,9 @@ public:
 	[[nodiscard]] bool isShortCircuit(uint32_t marker) const;
 	/// A replay that stepped over the marker of such a branch enters the block of the right operand.
 	void enterShortCircuit();
+	/// The marker of a branch whose right operand makes a value that a record behind the join uses, 0 if there is none.
+	/// Where the operand is skipped that value does not exist. For a finished trace.
+	[[nodiscard]] uint32_t operandThatIsUsedLater();
 
 	// ---- checkpoints (optimistic recording of explicit constructs, 01 §5.2) ------------------------------------
 

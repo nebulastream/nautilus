@@ -1,17 +1,15 @@
-// `&&` and `||` of two vals in compiled code with `tracing.shortCircuit`: the right operand is skipped as C++ skips it
-// (val_bool.hpp). The tracer records it under a branch on the left operand when it can fault, has an effect or is long,
-// and as an operand of an `and` or `or` otherwise. Without the option, which is the default, both operands are
-// evaluated.
-//
-// A function that is interpreted evaluates both operands, since the operators are overloads. The programs whose right
-// operand must not run for some input do not run as plain C++ here, unless the operators are the built-in ones
-// (ENABLE_SHORT_CIRCUIT_BOOL), which skip it everywhere.
+// `&&` and `||` of two vals with `tracing.shortCircuit`: the right operand is skipped as C++ skips it (val_bool.hpp).
+// In compiled code the tracer records it under a branch on the left operand when it can fault, has an effect or is
+// long, and as an operand of an `and` or `or` otherwise. A function that is interpreted evaluates the operand with a
+// tracer that ignores its operations; what only that does is in execution-tests/ShortCircuitInterpretedTest.cpp.
+// Without the option, which is the default, both operands are evaluated.
 
 #include "ProgramTest.hpp"
 #include "nautilus/function.hpp"
 #include "nautilus/select.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
+#include "nautilus/val_enum.hpp"
 #include "nautilus/val_ptr.hpp"
 #include <cstdint>
 #include <type_traits>
@@ -22,22 +20,26 @@ using namespace nautilus::testing;
 
 namespace {
 
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
-constexpr bool SKIPS_AS_CXX = true;
+// a build without the tracer evaluates both operands
+#ifdef ENABLE_TRACING
+constexpr bool INTERPRETER_SKIPS = true;
 #else
-constexpr bool SKIPS_AS_CXX = false;
+constexpr bool INTERPRETER_SKIPS = false;
+#endif
 // the result is a value of the trace, whatever the operands are
 static_assert(std::is_same_v<decltype(std::declval<val<bool>>() && std::declval<val<bool>>()), val<bool>>);
 static_assert(std::is_same_v<decltype(std::declval<val<int32_t>>() || std::declval<val<bool>>()), val<bool>>);
 static_assert(std::is_same_v<decltype(std::declval<val<bool>>() && std::declval<val<int8_t&>>()), val<bool>>);
 static_assert(std::is_same_v<decltype(std::declval<val<double&>>() || std::declval<val<uint64_t>>()), val<bool>>);
-#endif
 
-/// With the option, and as plain C++ only where that skips the right operand (@p interpreted says that it may run).
-ProgramOptions shortCircuit(bool interpreted = SKIPS_AS_CXX) {
+/// With the option, and in the interpreter only where that skips the right operand (@p interpreted says that it may
+/// run).
+ProgramOptions shortCircuit(bool interpreted = INTERPRETER_SKIPS) {
 	return {.interpreter = interpreted,
 	        .tweak = [](Options& options) { options.setOption("tracing.shortCircuit", true); }};
 }
+
+enum class Color : int32_t { Red, Blue };
 
 int64_t calls = 0;
 
@@ -189,6 +191,26 @@ val<int32_t> assignmentInOperand(val<int32_t> x, val<int32_t> y) {
 	return select(condition, seen + 100, seen);
 }
 
+// Assignments to variables of every kind.
+val<int64_t> assignmentsInOperand(val<bool> first, val<int64_t*> p) {
+	val<int64_t> number = 1;
+	val<bool> truth = false;
+	val<int64_t*> pointer = p;
+	val<Color> color = Color::Red;
+	const auto assign = [&]() -> val<bool> {
+		number = 2;
+		truth = true;
+		pointer = p + 1;
+		color = Color::Blue;
+		*p = 7;
+		return true;
+	};
+	val<bool> done = first && assign();
+	return select(done, val<int64_t>(1000), val<int64_t>(0)) + number +
+	       select(truth, val<int64_t>(10), val<int64_t>(0)) + *pointer * 100 +
+	       select(color == Color::Blue, val<int64_t>(20), val<int64_t>(0));
+}
+
 // Short operands without effects are evaluated whatever the left one is, which nobody can tell.
 val<int32_t> cheapOperands(val<int32_t> x, val<int32_t> y) {
 	val<int32_t> result = 0;
@@ -204,7 +226,6 @@ val<int32_t> cheapOperands(val<int32_t> x, val<int32_t> y) {
 
 } // namespace
 
-// 100 / 0 as plain C++ is a signal
 PROGRAM_TEST_WITH("short-circuit-tests/guardedDivision", ({shortCircuit()}), guardedDivision) {
 	REQUIRE(f(0) == 0);
 	REQUIRE(f(5) == 1);
@@ -213,7 +234,6 @@ PROGRAM_TEST_WITH("short-circuit-tests/guardedDivision", ({shortCircuit()}), gua
 	REQUIRE(f(-5) == 0);
 }
 
-// and so is a load from a null pointer
 PROGRAM_TEST_WITH("short-circuit-tests/guardedLoad", ({shortCircuit()}), guardedLoad) {
 	int32_t small = 1;
 	int32_t large = 42;
@@ -230,7 +250,6 @@ PROGRAM_TEST_WITH("short-circuit-tests/guardedLoadOr", ({shortCircuit()}), guard
 	REQUIRE(f(&one) == 0);
 }
 
-// as plain C++ the call is made whatever the left operand is
 PROGRAM_TEST_WITH("short-circuit-tests/guardedCallAnd", ({shortCircuit()}), guardedCallAnd) {
 	calls = 0;
 	REQUIRE(f(3) == false);
@@ -315,11 +334,18 @@ PROGRAM_TEST_WITH("short-circuit-tests/branchInOperand", ({shortCircuit()}), bra
 	REQUIRE(f(50, 20) == 1);
 }
 
-// as plain C++ the assignment is made whatever the left operand is
 PROGRAM_TEST_WITH("short-circuit-tests/assignmentInOperand", ({shortCircuit()}), assignmentInOperand) {
 	REQUIRE(f(0, 9) == 0);
 	REQUIRE(f(1, 2) == 2);
 	REQUIRE(f(1, 9) == 109);
+}
+
+PROGRAM_TEST_WITH("short-circuit-tests/assignmentsInOperand", ({shortCircuit()}), assignmentsInOperand) {
+	int64_t values[] = {3, 5};
+	REQUIRE(f(false, values) == 301);
+	REQUIRE(values[0] == 3);
+	REQUIRE(f(true, values) == 1000 + 2 + 10 + 500 + 20);
+	REQUIRE(values[0] == 7);
 }
 
 PROGRAM_TEST_WITH("short-circuit-tests/cheapOperands", ({shortCircuit(true)}), cheapOperands) {

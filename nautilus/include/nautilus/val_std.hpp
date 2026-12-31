@@ -271,6 +271,11 @@ private:
 		if (moved_) {
 			return;
 		}
+#ifdef ENABLE_TRACING
+		if (!tracing::inTracer() && value_ptr.value == nullptr) {
+			return; // constructed in an operand of `&&` or `||` that was skipped
+		}
+#endif
 		if constexpr (!std::is_trivially_destructible_v<ValueType>) {
 			unregister_destructor();
 			invoke(destruct, value_ptr);
@@ -316,6 +321,11 @@ public:
 	// currently live, wrong when a throw during unwind must run destructors in
 	// reverse construction order.
 	val(val<ValueType>&& other) noexcept : value_ptr(other.value_ptr) {
+#ifdef ENABLE_TRACING
+		if (tracing::skipsOperand()) {
+			return; // nothing moves in an operand of `&&` or `||` that is skipped
+		}
+#endif
 		transfer_destructor(other);
 		moved_ = other.moved_;
 		other.moved_ = true;
@@ -380,6 +390,11 @@ public:
 		if (std::addressof(other) == this) {
 			return *this;
 		}
+#ifdef ENABLE_TRACING
+		if (tracing::skipsOperand()) {
+			return *this;
+		}
+#endif
 		if constexpr (std::is_trivially_copyable_v<ValueType>) {
 			if (!moved_) {
 #ifdef ENABLE_TRACING
