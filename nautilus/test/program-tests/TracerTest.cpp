@@ -1,6 +1,5 @@
-// The operations of the tracer one by one, and its frontend features: constant data and explicit control flow.
+// The operations of the tracer one by one, and constant data.
 #include "ProgramTest.hpp"
-#include "nautilus/control_flow.hpp"
 #include "nautilus/data.hpp"
 #include "nautilus/select.hpp"
 
@@ -135,61 +134,6 @@ val<char> constDataString(val<int32_t> i) {
 	return c;
 }
 
-val<int64_t> explicitIf(val<int64_t> x) {
-	val<int64_t> r = 0;
-	If(x > 0, [&] { r = r + 1; }, [&] { r = r - 1; });
-	return r;
-}
-
-val<int64_t> explicitValueIf(val<int64_t> a, val<int64_t> b) {
-	return If(a > b, [&] { return a; }, [&] { return b; });
-}
-
-val<int64_t> explicitWhileBreak(val<int64_t> n) {
-	val<int64_t> i = 0;
-	val<int64_t> sum = 0;
-	While([&] { return i < 100; },
-	      [&] {
-		      If(i == n, [&] { Break(); });
-		      sum = sum + i;
-		      i = i + 1;
-	      });
-	return sum;
-}
-
-val<int64_t> explicitFor(val<int64_t> n) {
-	val<int64_t> sum = 0;
-	For(val<int64_t>(0), n, [&](val<int64_t> i) {
-		If(i % 2 == 0, [&] { Continue(); });
-		sum = sum + i;
-	});
-	return sum;
-}
-
-val<int64_t> explicitReturn(val<int64_t> x) {
-	If(x < 0, [&] { Return(val<int64_t>(-1)); });
-	return x * 2;
-}
-
-val<int64_t> explicitMixed(val<int64_t> x) {
-	val<int64_t> r = 0;
-	if (x > 3) {
-		r = 1;
-	}
-	If(
-	    x > 0,
-	    [&] {
-		    if (x > 10) {
-			    r = r + 10;
-		    }
-	    },
-	    [&] { r = r - 1; });
-	if (x == 5) {
-		r = r + 100;
-	}
-	return r;
-}
-
 } // namespace
 
 PROGRAM_TEST("nir-trace/linearSum", linearSum) {
@@ -259,33 +203,6 @@ PROGRAM_TEST_WITH("nir-trace/constDataString",
                   constDataString) {
 	REQUIRE(f(0) == 'h');
 	REQUIRE(f(4) == 'o');
-}
-
-PROGRAM_TEST("nir-trace/explicitIf", explicitIf) {
-	REQUIRE(f(1) == 1);
-	REQUIRE(f(0) == -1);
-}
-PROGRAM_TEST("nir-trace/explicitValueIf", explicitValueIf) {
-	REQUIRE(f(1, 2) == 2);
-	REQUIRE(f(3, 2) == 3);
-}
-PROGRAM_TEST("nir-trace/explicitWhileBreak", explicitWhileBreak) {
-	REQUIRE(f(4) == 6);
-	REQUIRE(f(-1) == 4950);
-}
-PROGRAM_TEST("nir-trace/explicitFor", explicitFor) {
-	REQUIRE(f(0) == 0);
-	REQUIRE(f(6) == 9);
-}
-PROGRAM_TEST("nir-trace/explicitReturn", explicitReturn) {
-	REQUIRE(f(-5) == -1);
-	REQUIRE(f(5) == 10);
-}
-PROGRAM_TEST("nir-trace/explicitMixed", explicitMixed) {
-	REQUIRE(f(11) == 11);
-	REQUIRE(f(5) == 101);
-	REQUIRE(f(2) == 0);
-	REQUIRE(f(-1) == -1);
 }
 
 } // namespace nautilus::testing

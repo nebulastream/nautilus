@@ -126,7 +126,8 @@ declared in a header and was split into files of their own without a cost (media
    tests of simd and specialization still compare per backend by hand. One `testing::backends()` replaces 11 lists.
    *The lists: `test/common/Backends.hpp` has `availableBackends()`, and the benchmarks that are tests use it. The
    stand-alone benchmark drivers, the fuzzer and the GPU harness keep theirs: they are built without the test
-   harness, or name their variants differently. The migration of the tests is not done.*
+   harness, or name their variants differently. `ExplicitControlFlowTest` is migrated: its programs are in
+   `program-tests/`, its checks of the trace in `tracing-tests/`. The other tests are not.*
 5. `test/common/` owns the headers with the test functions; 14 of its headers forward into `api-compat/` today.
 6. The tests of the cache plugin run on Linux only, and stay so: the cache on disk on macOS is out of scope for 0.4
    (decided in #670). The tests name native functions by the build id of the ELF object, which macOS does not have,
@@ -156,4 +157,4 @@ What #670 did, and what is left. The notes in italics above have the details.
 | 0 | all of it, except the two things §2 names | |
 | 1 | flags by name, lists through views, `Names.hpp`, operations handled exhaustively, the check of option defaults, the rule for errors in `AGENTS.md` | the rule applied to the code, with codes for the errors of the tracer that a user can cause |
 | 2 | the installation of an executable, one report of statistics, the split of the tracer with a test of the path explorer, `backends/analysis/`, `ModuleState.hpp`, the `#undef`s, the conversion, both asmjit lowerings, the tbc lowering and the stitcher split into parts | the asmjit base, the A64 `asm-diff` leg, one backend registry, the configuration read once, the base for `ENABLE_TRACING`, a test of the block layout |
-| 3 | `Backends.hpp`, the cleanup of the CFG in `passes/`, the decision on the cache tests | the convention for plugins and the table for `cmath` (both change names or attributes that users see), the migration of the tests that compare per backend, who owns the headers that `api-compat/` has |
+| 3 | `Backends.hpp`, the cleanup of the CFG in `passes/`, the decision on the cache tests | the convention for plugins and the table for `cmath` (both change names or attributes that users see), the rest of the migration of the tests that compare per backend, who owns the headers that `api-compat/` has |

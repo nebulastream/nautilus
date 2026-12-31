@@ -213,7 +213,8 @@ bodies (§5.2). Source-location tags are recorded only when requested
 (debug, perf).
 
 Port of #300: keep its public header (`nautilus/control_flow.hpp`), its
-tests (`ExplicitControlFlowTest.cpp`) and its single-pass guarantees.
+tests (`ExplicitControlFlowTest.cpp`) and its single-pass guarantees
+(`ExplicitControlFlowTraceTest.cpp`).
 Replace its tag-free block emission with region-scope emission, and turn
 its mixing guard into mixing tests.
 

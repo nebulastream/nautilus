@@ -2,6 +2,7 @@ nautilus_add_test(nautilus-tracing-unit-tests SOURCES
         AliveVariableHashTest.cpp
         ArenaTest.cpp
         ChunkPoolTest.cpp
+        ExplicitControlFlowTraceTest.cpp
         FlatTraceTest.cpp
         NirTracerFrontendTest.cpp
         NirTracerPointersTest.cpp
