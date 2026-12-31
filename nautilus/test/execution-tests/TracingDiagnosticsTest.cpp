@@ -451,6 +451,7 @@ int implicitBranchLine = 0;
 		If(x > 10, [&] { Return(x); });
 		x = x + 1;
 	}
+	return x; // never reached; with the pragma, GCC takes the loop for one that ends
 }
 
 /// The same construct several times, without a static_val that tells the iterations apart.
