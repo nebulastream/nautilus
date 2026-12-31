@@ -69,7 +69,7 @@ jobs:
             cc: 'clang-21'
             cxx: 'clang++-21'
             flags: '-DENABLE_C_API_SHARED_LIBRARY=ON -DENABLE_C_API_RUST_TEST=ON -DNAUTILUS_C_API_PLUGINS=all -DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON -DENABLE_RUST_PLUGIN=ON'
-            targets: 'nautilus-c plugins/c-api/all plugins/gpu/all dynload_s'
+            targets: 'nautilus-c plugins/c-api/all plugins/gpu/all dynload_s nautilus-aot'
           # The iOS-safe closure path: tbc hands out native function
           # pointers via libffi static trampolines instead of dyncall callbacks,
           # so no runtime-executable memory is allocated. Built nowhere else, so
@@ -195,7 +195,7 @@ jobs:
         shell: bash
         run: |
           tools/ci/run-tests.sh build/plugins/c-api/test
-      # installs the build, here with libnautilus-c; the build needs dynload_s for that alone
+      # installs the build, here with libnautilus-c; the build needs dynload_s and nautilus-aot for that alone
       - name: test the installed libnautilus-c
         if: contains(matrix.flags, 'ENABLE_C_API_SHARED_LIBRARY=ON')
         shell: bash
@@ -235,7 +235,7 @@ jobs:
         run: |
           tools/ci/run-tests.sh build/plugins/specialization/test
       - name: test nautilus-aot
-        if: ${{ !matrix.targets && !contains(matrix.flags, 'ENABLE_COMPILER=OFF') }}
+        if: ${{ !matrix.targets && !contains(matrix.flags, 'ENABLE_COMPILER=OFF') && !contains(matrix.flags, 'ENABLE_TRACING=OFF') }}
         shell: bash
         run: |
           tools/ci/run-tests.sh build/tools/aot/test
