@@ -20,9 +20,12 @@ void check(T actual, T expected, const char* what) {
 	}
 }
 
+/// Not known to the compiler, which would compute what is expected itself, and rounds some functions better than the
+/// C library.
 template <class T>
 T argument() {
-	return static_cast<T>(sizeof(T) == 1 ? 100 : 1.0 + 0.75);
+	volatile T value = static_cast<T>(sizeof(T) == 1 ? 100 : 1.0 + 0.75);
+	return value;
 }
 
 } // namespace
@@ -43,9 +46,11 @@ int main() {
 		check(called_##NAME##_##T(x, y), static_cast<R>(std::NAME(x, y)), "called " #NAME "_" #T);                     \
 	}
 #include "Functions.inc.hpp"
-	check(inlined_atanh_float(0.5F), std::atanh(0.5F), "atanh_float");
-	check(called_atanh_double(0.5), std::atanh(0.5), "atanh_double");
-	check(called_sin(0.5F, 0.25), static_cast<double>(std::sin(0.5F)) + std::sin(0.25), "called sin");
+	volatile float half = 0.5F;
+	volatile double wideHalf = 0.5, quarter = 0.25;
+	check(inlined_atanh_float(half), std::atanh(half), "atanh_float");
+	check(called_atanh_double(wideHalf), std::atanh(wideHalf), "atanh_double");
+	check(called_sin(half, quarter), static_cast<double>(std::sin(half)) + std::sin(quarter), "called sin");
 	check(std::abs(inlined_sin(0.5F, 0.25) - called_sin(0.5F, 0.25)) < 1e-6, true, "inlined sin");
 
 	int64_t sum = 1;
