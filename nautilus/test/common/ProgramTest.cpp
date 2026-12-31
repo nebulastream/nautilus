@@ -124,21 +124,15 @@ void nameEveryAddress(engine::NautilusEngine& engine) {
 	testing::nameEveryAddress(engine);
 }
 
-void* linkAheadOfTime(const engine::CompiledModule& compiled, bool asSource, std::shared_ptr<void>& library) {
+void* linkAheadOfTime(const engine::CompiledModule& compiled, std::shared_ptr<void>& library) {
 	aot::Emitted emitted;
 	try {
-		aot::EmitOptions options;
-		if (asSource) {
-			options.output = aot::EmitOptions::Output::Source;
-		}
-		emitted = aot::emit(compiled, options);
+		emitted = aot::emit(compiled);
 	} catch (const aot::EmitError& e) {
 		// A value that depends on this process. Every address has a name here, so that the other codes would be
-		// mistakes. An intrinsic for which the MLIR backend has code needs no link name, unless that code is switched
-		// off. The `cpp` backend has none.
+		// mistakes. An intrinsic for which the backend has code needs no link name, unless that code is switched off.
 		const auto& options = compiled.getState()->compileOptions;
-		const bool calls =
-		    asSource || (options != nullptr && !options->getOptionOrDefault("mlir.enableIntrinsics", true));
+		const bool calls = options != nullptr && !options->getOptionOrDefault("mlir.enableIntrinsics", true);
 		for (const auto& diagnostic : e.diagnostics()) {
 			INFO(e.what());
 			REQUIRE((diagnostic.code == "NAUT-A003" || (calls && diagnostic.code == "NAUT-A005")));
@@ -305,20 +299,10 @@ void runSavedStages(const std::function<void(Stage&)>& body, const ProgramOption
 		SECTION("aot") {
 			auto engine = engineFor(backend);
 			details::nameEveryAddress(engine);
-			auto stage = Stage::aheadOfTime(engine, false);
+			auto stage = Stage::aheadOfTime(engine);
 			body(stage);
 		}
 	}
-#ifdef __linux__
-	if (runsOn("cpp") && !availableBackends({"cpp"}).empty()) {
-		SECTION("aot-source") {
-			auto engine = engineFor(backend);
-			details::nameEveryAddress(engine);
-			auto stage = Stage::aheadOfTime(engine, true);
-			body(stage);
-		}
-	}
-#endif
 }
 
 } // namespace

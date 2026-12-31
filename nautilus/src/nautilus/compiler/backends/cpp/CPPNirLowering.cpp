@@ -1,5 +1,4 @@
 #include "nautilus/compiler/backends/cpp/CPPNirLowering.hpp"
-#include "nautilus/RuntimeBindingInfo.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/compiler/backends/cpp/CPPPreamble.hpp"
 #include "nautilus/compiler/backends/nir/NirRuntime.hpp"
@@ -10,7 +9,6 @@
 #include "nautilus/nir/Inst.hpp"
 #include <cctype>
 #include <cstdint>
-#include <map>
 #include <set>
 #include <sstream>
 #include <string>
@@ -147,39 +145,7 @@ std::string hex(uint64_t value) {
 
 class Lowering {
 public:
-	/// With @p linkable the source is for a program without an engine: it refers to everything by name and holds no
-	/// address of this process.
-	Lowering(const nir::Module& module, const nirbackend::HostEnvironment& host,
-	         const nirbackend::LinkableRequest* linkable = nullptr)
-	    : m_(module), host_(host), linkable_(linkable) {
-	}
-
-	/// The source, and what it refers to.
-	void runLinkable(nirbackend::LinkableResult& result) {
-		std::ostringstream functions;
-		for (uint32_t f = 0; f < m_.functions.size(); ++f) {
-			lowerFunction(f, functions);
-		}
-		if (!unnamedIntrinsics_.empty()) {
-			result.reason = "intrinsics";
-			result.names.assign(unnamedIntrinsics_.begin(), unnamedIntrinsics_.end());
-			return;
-		}
-		refer(linkable_->runtimeVersion, nir::ImportClass::RuntimeHelper);
-		std::ostringstream out;
-		out << LINKABLE_SOURCE_PREAMBLE;
-		out << "\nextern \"C\" const unsigned char " << linkable_->runtimeVersion << ";\n";
-		out << "NAUTILUS_KEEP static const unsigned char* const nautilus_runtime_version = &"
-		    << linkable_->runtimeVersion << ";\n\n";
-		out << helpers_.str() << "\n";
-		for (uint32_t f = 0; f < m_.functions.size(); ++f) {
-			out << prototype(f, true) << ";\n";
-		}
-		out << "\n" << functions.str();
-		result.source = out.str();
-		for (const auto& [name, cls] : undefined_) {
-			result.undefined.push_back({name, cls});
-		}
+	Lowering(const nir::Module& module, const nirbackend::HostEnvironment& host) : m_(module), host_(host) {
 	}
 
 	std::string run() {
@@ -224,20 +190,14 @@ public:
 private:
 	const nir::Module& m_;
 	const nirbackend::HostEnvironment& host_;
-	const nirbackend::LinkableRequest* linkable_;
-	std::map<std::string, nir::ImportClass> undefined_;
-	std::set<std::string> unnamedIntrinsics_;
 	std::ostringstream helpers_;
 	std::set<std::string> helperNames_;
-	/// By symbol and signature; `NONE` for an object.
-	std::map<std::pair<std::string, uint32_t>, std::string> externalNames_;
 
 	// per function
 	uint32_t f_ = 0;
 	std::span<const nir::Inst> insts_;
 	std::span<const nir::BlockRecord> blocks_;
 	bool usesExit_ = false;
-	bool usesPending_ = false;
 
 	static std::string functionName(uint32_t f) {
 		return "nfn_" + std::to_string(f);
@@ -257,9 +217,7 @@ private:
 	std::string prototype(uint32_t f, bool declaration) const {
 		const auto& record = m_.functions[f];
 		const auto& sig = m_.signatures[record.signature];
-		const bool isStatic =
-		    linkable_ != nullptr && record.visibility != static_cast<uint8_t>(nir::Visibility::Exported);
-		std::string text = (isStatic ? "static " : "extern \"C\" ") + abiType(sig.result) + " " + functionName(f) + "(";
+		std::string text = "extern \"C\" " + abiType(sig.result) + " " + functionName(f) + "(";
 		for (uint32_t p = 0; p < sig.paramCount; ++p) {
 			text += (p == 0 ? "" : ", ") + abiType(m_.paramType(sig, p));
 			if (!declaration) {
@@ -267,63 +225,10 @@ private:
 			}
 		}
 		text += ")";
-		if (declaration && !isStatic) {
-			const auto prefix = linkable_ != nullptr ? linkable_->prefix : std::string(FUNCTION_SYMBOL_PREFIX);
-			text += " __asm__(" + symbolLabel(prefix + std::string(m_.name(record.nameId))) + ")";
+		if (declaration) {
+			text += " __asm__(" + symbolLabel(FUNCTION_SYMBOL_PREFIX + std::string(m_.name(record.nameId))) + ")";
 		}
 		return text;
-	}
-
-	// ---- what a linkable source refers to by name ----------------------------------------------------------
-
-	void refer(const std::string& symbol, nir::ImportClass cls) {
-		undefined_.emplace(symbol, cls);
-	}
-
-	/// The C name of the function `symbol`, declared with the types of signature `signature`. Calls of one symbol may
-	/// have different types, so each signature has a declaration.
-	std::string externalFunction(const std::string& symbol, uint32_t signature, nir::ImportClass cls) {
-		refer(symbol, cls);
-		const auto& sig = m_.signatures[signature];
-		const auto [it, added] =
-		    externalNames_.try_emplace({symbol, signature}, "nautilus_fn_" + std::to_string(externalNames_.size()));
-		if (added) {
-			helpers_ << "extern \"C\" " << abiType(sig.result) << " " << it->second << "(" << signatureTypes(sig)
-			         << ") __asm__(" << symbolLabel(symbol) << ");\n";
-		}
-		return it->second;
-	}
-
-	/// The address of the object `symbol`, whose type is not known.
-	std::string externalObject(const std::string& symbol, nir::ImportClass cls) {
-		refer(symbol, cls);
-		const auto [it, added] =
-		    externalNames_.try_emplace({symbol, nir::NONE}, "nautilus_at_" + std::to_string(externalNames_.size()));
-		if (added) {
-			helpers_ << "extern \"C\" uint8_t " << it->second << "[] __asm__(" << symbolLabel(symbol) << ");\n";
-		}
-		return "(uint64_t)(uintptr_t)" + it->second;
-	}
-
-	std::string pointerSymbol(uint32_t pointer) const {
-		return std::string(m_.name(m_.pointers.at(pointer).nameId));
-	}
-
-	std::string dataObject(uint32_t index) {
-		const auto& data = m_.data.at(index);
-		const auto name = "nautilus_data_" + std::to_string(index);
-		std::ostringstream text;
-		text << "alignas(" << std::max<uint32_t>(data.align, 1) << ") static const uint8_t " << name << "["
-		     << std::max<uint32_t>(data.size, 1) << "] = {";
-		for (uint32_t i = 0; i < data.size; ++i) {
-			text << (i == 0        ? ""
-			         : i % 32 == 0 ? ",\n"
-			                       : ",")
-			     << static_cast<unsigned>(m_.dataBytes[data.byteOffset + i]);
-		}
-		text << "};\n";
-		ensureHelper(name, text.str());
-		return "(uint64_t)(uintptr_t)" + name;
 	}
 
 	// ---- values ---------------------------------------------------------------------------------------------
@@ -475,14 +380,8 @@ private:
 	              nir::TypeWord resultWord, uint32_t unwind) {
 		const bool hasResult = nir::typeOf(resultWord) != TypeId::Void;
 		const std::string assign = hasResult ? var(id) + " = " + fromAbi(resultWord, callExpression) : callExpression;
-		if (unwind == nir::NO_UNWIND || (linkable_ != nullptr && unwind == nir::NO_CLEANUP)) {
-			out << assign << ";\n"; // an exception, if there can be one, leaves the function
-			return;
-		}
-		if (linkable_ != nullptr) {
-			usesPending_ = true;
-			out << "try {\n" << assign << ";\n} catch (...) {\n";
-			out << "pending = std::current_exception();\ngoto " << label(unwind) << ";\n}\n";
+		if (unwind == nir::NO_UNWIND) {
+			out << assign << ";\n";
 			return;
 		}
 		out << "try {\n" << assign << ";\n} catch (...) {\n";
@@ -608,11 +507,6 @@ private:
 		case N::FuncAddr:
 			return lowerFuncAddr(out, id, inst);
 		case N::BindAddr: {
-			if (linkable_ != nullptr) {
-				assign(externalObject(runtime_binding::symbolName(m_.name(m_.bindings.at(inst.a).nameId)),
-				                      nir::ImportClass::Binding));
-				return;
-			}
 			void* address = host_.bindingAddress ? host_.bindingAddress(m_, inst.a) : nullptr;
 			if (address == nullptr) {
 				throw RuntimeException("cpp: the host supplies no address for binding #b" + std::to_string(inst.a));
@@ -621,20 +515,12 @@ private:
 			return;
 		}
 		case N::DataAddr: {
-			if (linkable_ != nullptr) {
-				assign(dataObject(inst.a));
-				return;
-			}
 			const auto& data = m_.data.at(inst.a);
 			const auto* address = m_.dataBytes.data() + data.byteOffset;
 			assign("(uint64_t)" + hex(reinterpret_cast<uint64_t>(address)));
 			return;
 		}
 		case N::PtrConst: {
-			if (linkable_ != nullptr && inst.a != nir::NONE) {
-				assign(externalObject(pointerSymbol(inst.a), nir::ImportClass::Pointer));
-				return;
-			}
 			void* address = inst.a == nir::NONE ? nullptr : nirbackend::resolvePointer(m_, inst.a, host_);
 			assign("(uint64_t)" + hex(reinterpret_cast<uint64_t>(address)));
 			return;
@@ -667,11 +553,6 @@ private:
 			return;
 		}
 		case N::Resume:
-			if (linkable_ != nullptr) {
-				usesPending_ = true;
-				out << "std::rethrow_exception(pending);\n";
-				return;
-			}
 			usesExit_ = true;
 			out << "goto exceptional_exit;\n";
 			return;
@@ -709,7 +590,6 @@ private:
 			if (isDiv) {
 				out << result << " = " << val(inst.a) << " / " << val(inst.b) << ";\n";
 			} else {
-				refer(type == TypeId::F32 ? "fmodf" : "fmod", nir::ImportClass::SystemSymbol);
 				out << result << " = " << (type == TypeId::F32 ? "__builtin_fmodf" : "__builtin_fmod") << "("
 				    << val(inst.a) << ", " << val(inst.b) << ");\n";
 			}
@@ -729,23 +609,11 @@ private:
 				       ")";
 			}
 			out << "if (" << bad << ") {\n";
-			if (linkable_ != nullptr) {
-				refer("nautilus_rt_throw_arith", nir::ImportClass::RuntimeHelper);
-				ensureHelper("nautilus_rt_throw_arith", "extern \"C\" [[noreturn]] void nautilus_rt_throw_arith();");
-				if (inst.c == nir::NO_CLEANUP || inst.c == nir::NO_UNWIND) {
-					out << "nautilus_rt_throw_arith();\n}\n";
-				} else {
-					usesPending_ = true;
-					out << "try { nautilus_rt_throw_arith(); } catch (...) {\n";
-					out << "pending = std::current_exception();\ngoto " << label(inst.c) << ";\n}\n}\n";
-				}
-			} else {
-				out << "try { ((void(*)())(uintptr_t)" << reinterpret_cast<void*>(nirbackend::throwArithTarget())
-				    << ")(); } catch (...) {\n";
-				out << "auto* frame = nautilus_current_exception_frame();\n";
-				out << "if (frame && !frame->pending) { frame->pending = std::current_exception(); }\n}\n";
-				out << "goto " << unwindLabel(inst.c) << ";\n}\n";
-			}
+			out << "try { ((void(*)())(uintptr_t)" << reinterpret_cast<void*>(nirbackend::throwArithTarget())
+			    << ")(); } catch (...) {\n";
+			out << "auto* frame = nautilus_current_exception_frame();\n";
+			out << "if (frame && !frame->pending) { frame->pending = std::current_exception(); }\n}\n";
+			out << "goto " << unwindLabel(inst.c) << ";\n}\n";
 		}
 		const char* symbol = isDiv ? "/" : "%";
 		if (isUnsigned) {
@@ -815,12 +683,6 @@ private:
 			expression = functionName(callee.target) + "(" + parts.arguments + ")";
 			break;
 		case CalleeKind::External:
-			if (linkable_ != nullptr) {
-				expression =
-				    externalFunction(pointerSymbol(callee.target), callee.signature, nir::ImportClass::Pointer) + "(" +
-				    parts.arguments + ")";
-				break;
-			}
 			expression = "((" + parts.pointerType + ")" +
 			             hex(reinterpret_cast<uint64_t>(nirbackend::resolvePointer(m_, callee.target, host_))) + ")(" +
 			             parts.arguments + ")";
@@ -829,14 +691,6 @@ private:
 			const auto* info = nir::intrinsicOf(m_, callee);
 			if (info == nullptr) {
 				throw RuntimeException("cpp: an intrinsic callee that is not registered");
-			}
-			if (linkable_ != nullptr) {
-				if (info->linkName.empty()) {
-					unnamedIntrinsics_.emplace(m_.name(m_.extensions.at(callee.target).nameId));
-				}
-				expression = externalFunction(info->linkName, callee.signature, nir::ImportClass::Intrinsic) + "(" +
-				             parts.arguments + ")";
-				break;
 			}
 			// no backend lowering yet: call the fallback
 			expression = "((" + parts.pointerType + ")" + hex(reinterpret_cast<uint64_t>(info->fallback)) + ")(" +
@@ -866,12 +720,6 @@ private:
 			out << var(id) << " = (uint64_t)(uintptr_t)&" << functionName(callee.target) << ";\n";
 			return;
 		case CalleeKind::External:
-			if (linkable_ != nullptr) {
-				out << var(id) << " = (uint64_t)(uintptr_t)&"
-				    << externalFunction(pointerSymbol(callee.target), callee.signature, nir::ImportClass::Pointer)
-				    << ";\n";
-				return;
-			}
 			out << var(id) << " = (uint64_t)"
 			    << hex(reinterpret_cast<uint64_t>(nirbackend::resolvePointer(m_, callee.target, host_))) << ";\n";
 			return;
@@ -891,7 +739,6 @@ private:
 		insts_ = m_.functionInsts(f);
 		blocks_ = m_.functionBlocks(f);
 		usesExit_ = false;
-		usesPending_ = false;
 		const auto& record = m_.functions[f];
 		const auto& sig = m_.signatures[record.signature];
 
@@ -922,9 +769,6 @@ private:
 				out << valueType(type) << " " << var(i) << ";\n";
 			}
 		}
-		if (usesPending_) {
-			out << "std::exception_ptr pending;\n";
-		}
 		uint32_t slot = 0;
 		for (const auto& alloca : m_.functionAllocas(f)) {
 			out << "alignas(" << std::max<uint32_t>(alloca.align, 1) << ") uint8_t alloca_buf_" << slot++ << "["
@@ -952,11 +796,6 @@ private:
 
 std::string lowerNirToCpp(const nir::Module& module, const nirbackend::HostEnvironment& host) {
 	return Lowering(module, host).run();
-}
-
-void lowerNirToLinkableCpp(const nir::Module& module, const nirbackend::HostEnvironment& host,
-                           const nirbackend::LinkableRequest& request, nirbackend::LinkableResult& result) {
-	Lowering(module, host, &request).runLinkable(result);
 }
 
 } // namespace nautilus::compiler::cpp

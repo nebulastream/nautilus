@@ -51,15 +51,6 @@ struct EmitOptions {
 		Symbols,
 	};
 	Bindings bindings = Bindings::Context;
-	enum class Output : uint8_t {
-		/// A relocatable object, from the MLIR backend.
-		Object,
-		/// C++ source, from the `cpp` backend, for the compiler of the application: Clang or GCC, for any target with
-		/// 64-bit pointers on which the traced types have the layout that they have here. `targetCpu` has no meaning.
-		/// Clang has to get the flag `-fno-finite-loops`, unless every loop ends or has a side effect.
-		Source,
-	};
-	Output output = Output::Object;
 };
 
 /// Something the object refers to and the program that links it has to provide.
@@ -80,17 +71,14 @@ struct RequiredSymbol {
 };
 
 struct Emitted {
-	/// Empty with `Output::Source`.
 	std::vector<uint8_t> object;
-	/// Empty with `Output::Object`.
-	std::string source;
 	/// Declares every exported function. An enum is its integer type there; call the function as it is declared, since
 	/// compilers disagree on how a narrow enum is passed.
 	std::string header;
 	/// Sorted by name.
 	std::vector<RequiredSymbol> requiredSymbols;
 
-	/// Writes `<stem>.o` or `<stem>.cpp`, and `<stem>.h`. Throws `RuntimeException` if a file cannot be written.
+	/// Writes `<stem>.o` and `<stem>.h`. Throws `RuntimeException` if a file cannot be written.
 	void writeTo(const std::filesystem::path& stem) const;
 };
 
@@ -122,8 +110,7 @@ private:
 };
 
 /**
- * @brief Compiles @p module into an object (or C++ source, `EmitOptions::output`) with a C function for each function
- * it exports, and the header for them.
+ * @brief Compiles @p module into an object with a C function for each function it exports, and the header for them.
  *
  * The object is compiled from the module itself with its options, whatever backend it runs on. Equal modules and
  * options give equal bytes. An exception that a called function throws reaches the caller of the emitted one.

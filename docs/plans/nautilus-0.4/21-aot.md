@@ -147,7 +147,7 @@ nautilus-aot kernels.nir --cpu=generic -o kernels.o --header kernels.h
  NIR → NIR: bindings to context (§4.4), optional passes, legalization for the backend
         │
         ▼
- object backend, symbol policy `linker` (§4.3)   mlir first; cpp as source later (§4.9)
+ object backend, symbol policy `linker` (§4.3)   mlir (§4.9)
         │
         ▼
  object rules for linking (§4.6) → .o    +    header from the signature records (§4.7)
@@ -302,7 +302,7 @@ reach an AOT backend in `context` mode.
     ship more targets in it is open (§8).
 
   Until both are settled, the supported way to build for another architecture is to **run the generator on that
-  architecture** (natively or emulated), or to emit C++ source (§4.9).
+  architecture** (natively or emulated).
 
 ### 4.7 The header and the manifest
 
@@ -341,11 +341,8 @@ ahead of time: `emit` rejects a module that contains them.
 ### 4.9 Other backends
 
 - **`mlir`** is the object backend of the first version.
-- **`cpp` as source.** The C++ backend already writes a translation unit of `extern "C"` functions. With the symbol
-  policy `linker` it would declare callees by name, not embed addresses, and AOT could hand out
-  `kernels.cpp`, so that the user's own (cross) toolchain compiles it. That needs no LLVM in the generator and
-  solves cross-compilation for every target with a C++ compiler. It is the second backend, after the object path is
-  proven, because exceptions use the captured transport there today and would have to become plain C++ `try`/`catch`.
+- **`cpp` as source** is not offered. It was built (work package A8) and taken out again: a second output needs its own
+  exceptions, warnings, floating-point rules and tests, for targets that nobody has asked for.
 - **`asmjit` and `tbc`** produce code or bytecode without relocations and are not AOT backends.
 
 ## 5. API
@@ -402,7 +399,7 @@ Each is one PR against `nautilus-0.4` or its successor, in this order; A1 and A2
 | A5 | **Intrinsics and plugin runtimes.** `IntrinsicInfo::linkName`; runtime libraries of `std`, `builtin` and `simd`. **Done**, §6.6 | the program tests that use those plugins pass ahead of time (§6.1) |
 | A6 | **Build integration.** `nautilus_add_aot_library`, `nautilus-aot`, installed CMake package with `nautilus::rt`; `docs/aot.md` with a compiled example; C API entry points. **Done**, §6.7 | a project outside the tree builds with the installed package; `nautilus-doc-examples` builds the guide |
 | A7 | **More targets.** ELF AArch64, Mach-O AArch64. **Done**, §6.8 | A3's tests on the ARM and macOS legs |
-| A8 | **C++ source output** (§4.9). **Done**, §6.9 | the AOT stage of the program tests passes with `cpp` |
+| A8 | C++ source output. **Dropped**, §4.9 | |
 
 ### 6.1 Tests
 
@@ -587,23 +584,7 @@ says differently:
 - **Tests.** The linked tests of the core, `std`, `builtin` and the tool run on the macOS leg. The stage `aot` of the
   program tests stays on Linux: it gives the symbols addresses in the test process with `--defsym`, for which the linker
   of macOS has no equivalent.
-- **Not done:** `EmitOptions::triple` (§4.6). C++ source is the way to another target.
-
-### 6.9 A8 as built
-
-- **`EmitOptions::output`** chooses between an object and `Emitted::source`; the C API (`NautilusAotOutput`), Rust
-  (`AotOptions::cpp`), `nautilus-aot -o FILE.cpp` and `nautilus_add_aot_library(... SOURCE)` have the same choice.
-- **One lowering.** `CPPNirLowering` prints both; with a `LinkableRequest` it declares what is outside by name, with an
-  assembler label, so that a callee can have any signature and no name of the source collides with one of the
-  application. Data becomes `static const` arrays, internal functions are `static`.
-- **Exceptions** pass through a function that has nothing to clean up without a `try`. Where a landing pad exists, the
-  exception is caught into a `std::exception_ptr`, the pad runs, and `resume` rethrows it.
-- **Semantics.** Contraction and infinite loops are not those of C++ (`06-semantics.md`), so the source sets what it can with
-  pragmas and refuses `-ffast-math`. Clang has no pragma for `-fno-finite-loops`.
-- **Intrinsics** are always calls, since the backend has no code for them; one without a link name is `NAUT-A005`.
-- **Tests.** The stage `aot-source` runs the program tests, compiled with the compiler of the test build and with all
-  warnings as errors; `nautilus-aot-source-linked-tests` is the linked test of the core from source, on macOS too.
-  The fuzzer has the mode `NAUTILUS_FUZZ_AOT=1` for objects and source.
+- **Not done:** `EmitOptions::triple` (§4.6).
 
 ## 7. Later: hybrid AOT and JIT
 

@@ -1,12 +1,11 @@
 // nautilus-aot: compiles a saved module ahead of time (docs/aot.md).
 //
-//   nautilus-aot MODULE -o FILE.o|FILE.cpp [--header FILE.h] [--prefix=PREFIX] [--cpu=CPU] [--bindings=context|symbols]
+//   nautilus-aot MODULE -o FILE.o [--header FILE.h] [--prefix=PREFIX] [--cpu=CPU] [--bindings=context|symbols]
 //                [--requirements]
 //
 // MODULE is an image or artifact (`saveModule`, `nautilus_executable_save`), or the text form of a module at the SSA
-// level (`.nir`). The output is C++ source if its name ends in .cpp, else an object. The header is FILE.h beside it by
-// default. `--requirements` prints what a program that links the object has to provide, one symbol per line: its name,
-// and the library or `application`.
+// level (`.nir`). The header is FILE.h beside the object by default. `--requirements` prints what a program that links
+// the object has to provide, one symbol per line: its name, and the library or `application`.
 //
 // Exit status: 0 done, 1 the module cannot be compiled ahead of time, 2 usage or I/O error.
 #include "nautilus/ModuleImage.hpp"
@@ -91,16 +90,12 @@ Arguments parseArguments(int argc, char** argv) {
 		}
 	}
 	if (result.module.empty() || result.object.empty()) {
-		throw UsageError(
-		    "usage: nautilus-aot MODULE -o FILE.o|FILE.cpp [--header FILE.h] [--prefix=PREFIX] [--cpu=CPU] "
-		    "[--bindings=context|symbols] [--requirements]");
+		throw UsageError("usage: nautilus-aot MODULE -o FILE.o [--header FILE.h] [--prefix=PREFIX] [--cpu=CPU] "
+		                 "[--bindings=context|symbols] [--requirements]");
 	}
 	if (result.header.empty()) {
 		result.header = result.object;
 		result.header.replace_extension(".h");
-	}
-	if (result.object.extension() == ".cpp") {
-		result.options.output = aot::EmitOptions::Output::Source;
 	}
 	return result;
 }
@@ -138,11 +133,7 @@ int main(int argc, char** argv) {
 		const auto arguments = parseArguments(argc, argv);
 		module = arguments.module + ": ";
 		const auto emitted = aot::emit(std::span<const uint8_t>(readModule(arguments.module)), arguments.options);
-		if (arguments.options.output == aot::EmitOptions::Output::Source) {
-			writeFile(arguments.object, emitted.source.data(), emitted.source.size());
-		} else {
-			writeFile(arguments.object, reinterpret_cast<const char*>(emitted.object.data()), emitted.object.size());
-		}
+		writeFile(arguments.object, reinterpret_cast<const char*>(emitted.object.data()), emitted.object.size());
 		writeFile(arguments.header, emitted.header.data(), emitted.header.size());
 		if (arguments.requirements) {
 			for (const auto& symbol : emitted.requiredSymbols) {

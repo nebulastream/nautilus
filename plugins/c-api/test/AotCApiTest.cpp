@@ -74,16 +74,6 @@ TEST_CASE("C API: a module compiled ahead of time", "[c-api][aot]") {
 	CHECK(emitted(executable.get(), &options).header.find("int64_t mine_add(int64_t p0);") != std::string::npos);
 	options.bindings = 7;
 	CHECK(emitted(executable.get(), &options).status == NAUTILUS_ERROR_INVALID_ARGUMENT);
-	options.bindings = NAUTILUS_AOT_BINDINGS_CONTEXT;
-	options.output = 7;
-	CHECK(emitted(executable.get(), &options).status == NAUTILUS_ERROR_INVALID_ARGUMENT);
-	options.output = NAUTILUS_AOT_OUTPUT_CPP;
-	if (const auto source = emitted(executable.get(), &options); source.status == NAUTILUS_OK) {
-		CHECK(source.object.find("\"mine_add\"") != std::string::npos);
-		CHECK(source.header.find("int64_t mine_add(int64_t p0);") != std::string::npos);
-	} else {
-		CHECK(source.status == NAUTILUS_ERROR_UNAVAILABLE); // without the backend `cpp`
-	}
 }
 
 TEST_CASE("C API: an address without a name cannot be compiled ahead of time", "[c-api][aot]") {

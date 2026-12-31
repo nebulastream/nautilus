@@ -114,11 +114,11 @@ if (ENABLE_FUZZING OR ENABLE_FUZZER_REPLAY)
 				ENVIRONMENT "NAUTILUS_FUZZ_CACHE=1;NAUTILUS_FUZZ_ITERATIONS=500;${_fuzz_mode_backends}"
 				LABELS fuzz TIMEOUT 2400)
 	endif ()
-	# a part of it with the ahead-of-time mode: every kernel of `mlir` and `cpp` is also linked by the system linker and run
+	# a part of it with the ahead-of-time mode: every kernel of `mlir` is also linked by the system linker and run
 	if (NAUTILUS_AOT_OBJECTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
 		add_test(NAME fuzz-replay-smoke-aot COMMAND nautilus-fuzz-replay)
 		set_tests_properties(fuzz-replay-smoke-aot PROPERTIES
-				ENVIRONMENT "NAUTILUS_FUZZ_AOT=1;NAUTILUS_FUZZ_ITERATIONS=100;NAUTILUS_FUZZ_BACKENDS=mlir,cpp"
+				ENVIRONMENT "NAUTILUS_FUZZ_AOT=1;NAUTILUS_FUZZ_ITERATIONS=100;NAUTILUS_FUZZ_BACKENDS=mlir"
 				LABELS fuzz TIMEOUT 2400)
 	endif ()
 	# the same smoke corpus with the edge-arithmetic mode: unguarded divisors, shift amounts and float to integer casts

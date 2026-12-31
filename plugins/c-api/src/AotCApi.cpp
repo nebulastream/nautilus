@@ -25,11 +25,6 @@ aot::EmitOptions emitOptionsOf(const NautilusAotOptions* options) {
 	if (options->bindings == NAUTILUS_AOT_BINDINGS_SYMBOLS) {
 		result.bindings = aot::EmitOptions::Bindings::Symbols;
 	}
-	require(options->output == NAUTILUS_AOT_OUTPUT_OBJECT || options->output == NAUTILUS_AOT_OUTPUT_CPP,
-	        "unknown NautilusAotOutput");
-	if (options->output == NAUTILUS_AOT_OUTPUT_CPP) {
-		result.output = aot::EmitOptions::Output::Source;
-	}
 	return result;
 }
 
@@ -46,9 +41,7 @@ void emitTo(NautilusBytes* object, NautilusString* header, F&& emit) {
 	});
 	auto text = own(emitted.header);
 	try {
-		*object = own(emitted.source.empty()
-		                  ? std::span<const uint8_t>(emitted.object)
-		                  : std::span(reinterpret_cast<const uint8_t*>(emitted.source.data()), emitted.source.size()));
+		*object = own(std::span<const uint8_t>(emitted.object));
 	} catch (...) {
 		nautilus_string_dispose(text);
 		throw;

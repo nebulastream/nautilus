@@ -30,6 +30,8 @@ namespace {
 /// What every object refers to, so that it is linked with a runtime of the interface that it was compiled against.
 constexpr const char* RUNTIME_VERSION = "nautilus_rt_abi_" NAUTILUS_AOT_TEXT(NAUTILUS_RT_ABI);
 
+constexpr const char* BACKEND = "mlir";
+
 constexpr const char* NAME_IT =
     "give it external linkage, export the symbols of this program (-rdynamic) and install aot::linkSymbolNamer(), or "
     "name it with a SymbolTable and define that symbol in the application";
@@ -204,7 +206,7 @@ std::string runtimeLibrary(std::string_view symbol) {
 }
 
 /// The error for a module that the backend refused.
-[[noreturn]] void failFor(const compiler::nirbackend::LinkableResult& result, bool isSource) {
+[[noreturn]] void failFor(const compiler::nirbackend::LinkableResult& result) {
 	if (result.reason == "intrinsics") {
 		std::vector<Diagnostic> found;
 		found.reserve(result.names.size());
@@ -235,7 +237,6 @@ std::string runtimeLibrary(std::string_view symbol) {
 		     "do not use its operations in a module that is compiled ahead of time");
 	}
 	fail("NAUT-A007", result.reason == "target" ? "objects are made for ELF on x86-64 and AArch64 only"
-	                  : isSource                ? "this build of Nautilus has no cpp backend"
 	                                            : "this build of Nautilus has no MLIR backend");
 }
 
@@ -277,7 +278,6 @@ std::vector<Binding> bindingsOf(Source& source, const std::string& prefix, EmitO
 }
 
 Emitted emitSource(Source source, const EmitOptions& options) {
-	const bool isSource = options.output == EmitOptions::Output::Source;
 	const auto prefix = options.prefix.value_or(source.name.empty() ? std::string() : source.name + "_");
 	if (auto found = diagnose(source, prefix); !found.empty()) {
 		throw EmitError(std::move(found));
@@ -292,15 +292,14 @@ Emitted emitSource(Source source, const EmitOptions& options) {
 	for (const char* option : {"debug", "perf", "perf.sample"}) {
 		source.options.setOption(option, false);
 	}
-	auto result = compiler::CompilationPipeline::compileLinkable(source.module, isSource ? "cpp" : "mlir",
-	                                                             {prefix, RUNTIME_VERSION}, source.options);
+	auto result = compiler::CompilationPipeline::compileLinkable(source.module, BACKEND, {prefix, RUNTIME_VERSION},
+	                                                             source.options);
 	if (!result.reason.empty()) {
-		failFor(result, isSource);
+		failFor(result);
 	}
 
 	Emitted emitted;
 	emitted.object = std::move(result.object);
-	emitted.source = std::move(result.source);
 	for (const auto& undefined : result.undefined) {
 		auto provider = RequiredSymbol::Provider::System;
 		std::string signature;
@@ -361,11 +360,7 @@ void Emitted::writeTo(const std::filesystem::path& stem) const {
 		path += extension; // `replace_extension` would cut a stem with a dot
 		return path;
 	};
-	if (!source.empty()) {
-		writeFile(with(".cpp"), source.data(), source.size());
-	} else {
-		writeFile(with(".o"), reinterpret_cast<const char*>(object.data()), object.size());
-	}
+	writeFile(with(".o"), reinterpret_cast<const char*>(object.data()), object.size());
 	writeFile(with(".h"), header.data(), header.size());
 }
 

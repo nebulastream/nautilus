@@ -21,10 +21,4 @@ inline constexpr const char* FUNCTION_SYMBOL_PREFIX = "nautilus.fn.";
 /// The symbol of a function is `FUNCTION_SYMBOL_PREFIX` and its name.
 std::string lowerNirToCpp(const nir::Module& module, const nirbackend::HostEnvironment& host);
 
-/// The source for the program of @p request, and the symbols that it refers to (21-aot.md §4.9). It declares what it
-/// calls by name, and an exception is one of C++ that passes through the functions. @p result gets the reason
-/// `intrinsics` instead if one has no link name.
-void lowerNirToLinkableCpp(const nir::Module& module, const nirbackend::HostEnvironment& host,
-                           const nirbackend::LinkableRequest& request, nirbackend::LinkableResult& result);
-
 } // namespace nautilus::compiler::cpp

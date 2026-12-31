@@ -14,9 +14,6 @@ pub struct AotOptions {
     /// Whether a [`Binding`](crate::Binding) is an object that the program defines. By default every function gets the
     /// addresses of the bindings from its caller, in a struct that the header declares.
     pub bindings_from_linker: bool,
-    /// Whether the result is C++ for Clang (with `-fno-finite-loops`) or GCC instead of an object. The library has to
-    /// contain the `cpp` backend then.
-    pub cpp: bool,
 }
 impl AotOptions {
     /// The defaults.
@@ -28,7 +25,7 @@ impl AotOptions {
 /// A module that was compiled ahead of time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Object {
-    /// The relocatable object, or the text of the C++ file.
+    /// The relocatable object.
     pub object: Vec<u8>,
     /// The C header that declares its functions and says what to link it with.
     pub header: String,
@@ -49,25 +46,14 @@ impl Object {
             } else {
                 sys::NAUTILUS_AOT_BINDINGS_CONTEXT as sys::NautilusAotBindings
             },
-            output: if options.cpp {
-                sys::NAUTILUS_AOT_OUTPUT_CPP as sys::NautilusAotOutput
-            } else {
-                sys::NAUTILUS_AOT_OUTPUT_OBJECT as sys::NautilusAotOutput
-            },
         };
         let mut bytes = sys::NautilusBytes {
             data: std::ptr::null_mut(),
             length: 0,
         };
-        // SAFETY: the executable is alive, and the text of the options outlives the call
-        let header =
-            owned_text(|out| unsafe { sys::nautilus_executable_emit_object(executable, &raw, &mut bytes, out) })?;
-        // SAFETY: the call succeeded, so the bytes are its result, which is disposed of once
-        let object = unsafe {
-            let object = std::slice::from_raw_parts(bytes.data, bytes.length).to_vec();
-            sys::nautilus_bytes_dispose(bytes);
-            object
-        };
+        let header = owned_text(|out| sys::nautilus_executable_emit_object(executable, &raw, &mut bytes, out))?;
+        let object = std::slice::from_raw_parts(bytes.data, bytes.length).to_vec();
+        sys::nautilus_bytes_dispose(bytes);
         Ok(Object { object, header })
     }
 }

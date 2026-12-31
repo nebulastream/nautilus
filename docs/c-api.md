@@ -264,8 +264,7 @@ if (nautilus_executable_emit_object(executable, NULL, &object, &header) == NAUTI
 ```
 
 `nautilus_ir_emit_object` does it for a module of `nautilus/c/ir.h` that is not compiled. What the module refers to must
-have names that the linker finds. With
-`NautilusAotOptions::output` the bytes are C++ source instead. [Compiling ahead of time](aot.md) describes the options and the limits.
+have names that the linker finds. [Compiling ahead of time](aot.md) describes the options and the limits.
 
 ## The intermediate representation
 

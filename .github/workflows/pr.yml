@@ -833,8 +833,8 @@ jobs:
           # fewer programs, because every kernel is compiled several times.
           { run save-load $without_cpp NAUTILUS_FUZZ_SAVE_LOAD=1 &&
             run cache $without_cpp NAUTILUS_FUZZ_CACHE=1 NAUTILUS_FUZZ_ITERATIONS=500; } & jobs+=($!)
-          # Every kernel is also compiled ahead of time and linked by the system linker, as an object and from C++ source.
-          run ahead-of-time NAUTILUS_FUZZ_AOT=1 NAUTILUS_FUZZ_ITERATIONS=100 NAUTILUS_FUZZ_BACKENDS=mlir,cpp & jobs+=($!)
+          # Every kernel is also compiled ahead of time and linked by the system linker.
+          run ahead-of-time NAUTILUS_FUZZ_AOT=1 NAUTILUS_FUZZ_ITERATIONS=100 NAUTILUS_FUZZ_BACKENDS=mlir & jobs+=($!)
           status=0
           for job in "${jobs[@]}"; do wait "$job" || status=1; done
           for log in logs/*; do echo "::group::$log"; tail -n 400 "$log"; echo "::endgroup::"; done

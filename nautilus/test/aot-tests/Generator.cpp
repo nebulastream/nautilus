@@ -110,14 +110,11 @@ int main(int argc, char** argv) {
 		module.registerFunction("prime", prime);
 		module.registerFunction("narrow", narrow);
 		module.registerFunction("quotient", quotient);
-		aot::EmitOptions options;
-#ifdef NAUTILUS_AOT_TEST_SOURCE
-		options.output = aot::EmitOptions::Output::Source;
-#endif
-		aot::emit(module.compile(), options).writeTo(argv[1]);
+		aot::emit(module.compile()).writeTo(argv[1]);
 
 		State state;
-		aot::emit(compileStateful(engine.createModule("stateful"), state), options).writeTo(argv[2]);
+		aot::emit(compileStateful(engine.createModule("stateful"), state)).writeTo(argv[2]);
+		aot::EmitOptions options;
 		options.bindings = aot::EmitOptions::Bindings::Symbols;
 		aot::emit(compileStateful(engine.createModule("single"), state), options).writeTo(argv[3]);
 	} catch (const std::exception& e) {

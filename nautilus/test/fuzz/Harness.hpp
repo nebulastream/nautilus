@@ -706,8 +706,7 @@ void runReloaded(const Config& config, engine::NautilusEngine& engine, const Ker
 
 #ifdef NAUTILUS_FUZZ_WITH_AOT
 /// The ahead-of-time mode (NAUTILUS_FUZZ_AOT=1, docs/plans/nautilus-0.4/21-aot.md §6.1): the kernel of every config of
-/// `mlir` is also emitted as an object, and that of every config of `cpp` as C++ source; the system compiler links it,
-/// and the result runs against the same oracle.
+/// `mlir` is also emitted as an object, which the system compiler links, and the result runs against the same oracle.
 inline bool aotMode() {
 	static const bool on = std::getenv("NAUTILUS_FUZZ_AOT") != nullptr;
 	return on;
@@ -721,7 +720,7 @@ void runLinked([[maybe_unused]] const Config& config, [[maybe_unused]] const Ker
                [[maybe_unused]] const std::string& configLabel, [[maybe_unused]] std::string& label,
                [[maybe_unused]] Run&& run, [[maybe_unused]] Check&& check) {
 #ifdef NAUTILUS_FUZZ_WITH_AOT
-	if (!aotMode() || (config.backend != "mlir" && config.backend != "cpp") || config.promotes) {
+	if (!aotMode() || config.backend != "mlir" || config.promotes) {
 		return;
 	}
 	label = configLabel + "+aot";
@@ -731,9 +730,7 @@ void runLinked([[maybe_unused]] const Config& config, [[maybe_unused]] const Ker
 	module.registerFunction("execute", kernel);
 	aot::Emitted emitted;
 	try {
-		aot::EmitOptions options;
-		options.output = config.backend == "cpp" ? aot::EmitOptions::Output::Source : aot::EmitOptions::Output::Object;
-		emitted = aot::emit(module.compile(), options);
+		emitted = aot::emit(module.compile());
 	} catch (const aot::EmitError& e) {
 		for (const auto& diagnostic : e.diagnostics()) {
 			if (diagnostic.code != "NAUT-A003" && diagnostic.code != "NAUT-A005") {

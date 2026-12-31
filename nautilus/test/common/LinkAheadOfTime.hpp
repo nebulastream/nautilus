@@ -70,8 +70,7 @@ inline void* definitionOf(const aot::RequiredSymbol& symbol) {
 /// A module linked into a library of its own, loaded as long as this exists.
 class LinkedModule {
 public:
-	/// Links @p emitted, an object or C++ source, whose addresses `nameEveryAddress` named. Throws if the compiler or
-	/// the loader refuses it.
+	/// Links @p emitted, whose addresses `nameEveryAddress` named. Throws if the linker or the loader refuses it.
 	explicit LinkedModule(const aot::Emitted& emitted) {
 		static std::atomic<int> number {0};
 		const auto stem = std::filesystem::temp_directory_path() /
@@ -79,16 +78,7 @@ public:
 		emitted.writeTo(stem);
 		const auto file = stem.string() + ".so";
 		std::ostringstream command;
-		command << NAUTILUS_TEST_C_COMPILER << " -shared -o '" << file << "' ";
-		if (emitted.source.empty()) {
-			command << "'" << stem.string() << ".o'";
-		} else {
-			command << "-x c++ -std=c++17 -O1 -fPIC -Wall -Werror";
-#ifdef __clang__
-			command << " -fno-finite-loops";
-#endif
-			command << " '" << stem.string() << ".cpp' -lstdc++";
-		}
+		command << NAUTILUS_TEST_C_COMPILER << " -shared -o '" << file << "' '" << stem.string() << ".o'";
 		for (const auto& symbol : emitted.requiredSymbols) {
 			if (void* address = definitionOf(symbol)) {
 				command << " -Wl,--defsym=" << symbol.name << "=" << address;
@@ -106,7 +96,7 @@ public:
 		if (library_ == nullptr) {
 			throw std::runtime_error(dlerror());
 		}
-		for (const char* extension : {".so", ".o", ".cpp", ".h"}) {
+		for (const char* extension : {".so", ".o", ".h"}) {
 			std::error_code ignored;
 			std::filesystem::remove(stem.string() + extension, ignored);
 		}

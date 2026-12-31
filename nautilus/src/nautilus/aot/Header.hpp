@@ -30,7 +30,6 @@ struct Binding {
 /// The bindings of @p module that the entries @p order of its table stand for, without symbols.
 std::vector<Binding> describeBindings(const nir::Module& module, const std::vector<uint32_t>& order);
 
-/// Without a triple for C++ source.
 struct Target {
 	std::string triple;
 	std::string cpu;
