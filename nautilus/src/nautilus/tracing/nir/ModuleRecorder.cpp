@@ -31,7 +31,7 @@ void FunctionRecorder::leaveTo(uint32_t target) {
 
 void FunctionRecorder::enter(uint32_t block) {
 	trace().setCurrentBlock(block);
-	tracer_.paused_ = trace().blocks[block].preds.empty();
+	tracer_.passOver_ = trace().blocks[block].preds.empty();
 }
 
 void FunctionRecorder::close() {
@@ -148,17 +148,17 @@ FunctionRecorder::Construct& FunctionRecorder::innermostLoop() {
 
 void FunctionRecorder::breakLoop() {
 	leaveTo(innermostLoop().exitBlock);
-	tracer_.paused_ = true;
+	tracer_.passOver_ = true;
 }
 
 void FunctionRecorder::continueLoop() {
 	leaveTo(innermostLoop().secondBlock);
-	tracer_.paused_ = true;
+	tracer_.passOver_ = true;
 }
 
 void FunctionRecorder::ret(const TypedValueRef& value) {
 	tracer_.traceReturnOperation(value.type, value);
-	tracer_.paused_ = true;
+	tracer_.passOver_ = true;
 }
 
 // ---- the module --------------------------------------------------------------------------------------------------

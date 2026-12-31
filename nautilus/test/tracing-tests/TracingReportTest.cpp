@@ -192,7 +192,6 @@ TEST_CASE("Tracing statistics: straight-line code is one pass", "[tracing][stati
 	CHECK(stats.scopes == 1);
 	CHECK(stats.maxScopeIterations == 1);
 	CHECK(stats.replayedOperations == 0);
-	CHECK(stats.pausedOperations == 0);
 	CHECK(stats.snapshots > 0);
 	CHECK(stats.operations > 0);
 	CHECK(stats.rerunMs == 0);
@@ -207,7 +206,7 @@ TEST_CASE("Tracing statistics: independent branches are replayed", "[tracing][st
 	CHECK(stats.replayedOperations > 0);
 	CHECK(stats.rerunMs > 0);
 	// the split covers the re-run time and no more
-	CHECK(stats.rerunFollowMs + stats.rerunRecordMs + stats.rerunPausedMs <= stats.rerunMs * 1.001 + 1e-6);
+	CHECK(stats.rerunFollowMs + stats.rerunRecordMs <= stats.rerunMs * 1.001 + 1e-6);
 	CHECK(stats.rerunFollowMs > 0);
 }
 

@@ -390,10 +390,4 @@ PROGRAM_TEST("val-aliasing-tests/structMovedAfterMerge", structMovedAfterMerge) 
 	CHECK(f(5) == 15);
 }
 
-TEST_CASE("The moves of vals when a finished pass unwinds", "[aliasing]") {
-	// a move records an operation, which can end the pass with an exception (tracing.unwindPausedPasses)
-	testing::checkProgramsWith("val-aliasing-tests",
-	                           [](engine::Options& options) { options.setOption("tracing.unwindPausedPasses", true); });
-}
-
 } // namespace nautilus::engine

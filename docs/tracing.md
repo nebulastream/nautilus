@@ -202,7 +202,7 @@ When `dump.graph.full` is false, only the control-flow graph is shown (block-to-
 
 See [graphs.md](graphs.md) for visualization examples.
 
-## Re-runs, Paused Passes and Diagnostics
+## Re-runs and Diagnostics
 
 The tracer runs a scope (the function, a `region()` body, an arm of an explicit construct) until both sides of every
 branch are recorded. The first pass takes the true side of each branch. A later pass replays the path to a branch whose
@@ -216,25 +216,18 @@ With the option `tracing.shortCircuit`, where the compiled code has to skip the 
 branch that no pass has to decide
 (`tracing.shortCircuits` counts them, [val-type.md](val-type.md#short-circuit-evaluation)).
 
-A pass is finished at a merge with no missing side left, or when it leaves the function: a chain of
-`if (x == i) return ...` still takes a pass per branch, because each one ends in its `return`. After a last merge the C++
-body still runs to its end on a *paused* path. `engine.logStatistics=true` shows what that costs: `tracing.iterations`,
-`tracing.replayedOperations` (operations a re-run stepped over), `tracing.pausedOperations` (operations the paused tails
-ran), `tracing.rerun.{follow,record,paused}.ms`, `tracing.rerun.share` (the part of the pass time that went into re-runs)
-and `tracing.copies.{construct,assign,explicit}`.
+After its last missing side, a pass follows the recording to the end of the function: a chain of
+`if (x == i) return ...` still takes a pass per branch, because each one ends in its `return`.
+`engine.logStatistics=true` shows what the passes cost: `tracing.iterations`, `tracing.replayedOperations` (operations
+a re-run stepped over), `tracing.rerun.{follow,record}.ms`, `tracing.rerun.share` (the part of the pass time that went
+into re-runs) and `tracing.copies.{construct,assign,explicit}`.
 
 * What the arms of a branch do to host state has to be tracked (`static_val`) or not matter behind the branch. A pass
   that goes on after a merge brings the state of another arm along. Before it records
   a missing side, the tracer compares the state with the one the branch was recorded in, and if they differ it ends the
   pass and replays the branch from the start. If it reaches a recorded operation with other operands, the compilation fails
-  (`NAUT-T006`); other differences of host state go unnoticed. `tracing.continueAfterMerge=false` ends every pass at its first merge.
-* While a pass is paused, a `val<T>` operation does one flag check and no bookkeeping.
-* `tracing.unwindPausedPasses=true` ends a finished pass at once with a private exception that its scope catches, so
-  `tracing.pausedOperations` is about 0. User code that swallows it with `catch (...)` is detected
-  (`tracing.unwindFallbacks`); a `noexcept` function or a destructor between the traced code and its scope would terminate
-  the process, which is why the option is off by default. The tail it skips is C++ code too: a body that keeps host-side
-  bookkeeping (a stack that is pushed before an operation and popped after it) is left in the state of the first
-  skipped statement, so the option is only for traced code that is free of such state.
+  (`NAUT-T006`), and so does any other step away from the recording: another operation, another constant, a branch or
+  the end of the function (`NAUT-T007`).
 * A `region()` in a re-run is found by the block the recorded path enters, without a snapshot of its call site.
 * Many re-runs of one scope are the cost to attack: wrap the independent branches in `region()` or write them with the
   explicit constructs of [control-flow.md](control-flow.md#explicit-control-flow).

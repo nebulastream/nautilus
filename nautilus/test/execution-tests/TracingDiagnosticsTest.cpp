@@ -409,17 +409,16 @@ int rejectedBodies = 0;
 template <typename Body>
 void checkRejectedOrRight(Body body) {
 	static Body traced = body;
-	const auto run = [](bool check, bool c) {
-		auto engine = testing::makeEngine(
-		    nirBackend(), [&](engine::Options& options) { options.setOption("tracing.checkOperands", check); });
+	const auto run = [](bool c) {
+		auto engine = testing::makeEngine(nirBackend());
 		auto f = engine.registerFunction(
 		    +[](val<bool> c, val<int32_t> x, val<int32_t> y) -> val<int32_t> { return traced(c, x, y); });
 		return f(c, 10, 20);
 	};
 	bool rejected = false;
 	try {
-		const auto whenTrue = run(true, true);
-		const auto whenFalse = run(true, false);
+		const auto whenTrue = run(true);
+		const auto whenFalse = run(false);
 		CHECK(whenTrue == body(true, 10, 20));
 		CHECK(whenFalse == body(false, 10, 20));
 	} catch (const std::exception& e) {
@@ -428,8 +427,6 @@ void checkRejectedOrRight(Body body) {
 	}
 	if (rejected) {
 		++rejectedBodies;
-		// without the check it has the operands of the first path, which is the true one
-		CHECK(run(false, true) == body(true, 10, 20));
 	}
 }
 
@@ -447,6 +444,37 @@ void checkAccepted(Body body) {
 }
 
 } // namespace
+
+namespace {
+
+/// A plain C++ flag that a traced branch sets decides whether a call follows: after the merge at `r + 5`, the path
+/// without the flag returns where the recorded one multiplies. The operands of what both do are the same.
+val<int32_t> flagSkipsOperation(val<int32_t> x) {
+	bool doubled = false;
+	val<int32_t> r = x;
+	if (x > 10) {
+		doubled = true;
+		r = r + 1;
+	}
+	r = r + 5;
+	if (doubled) {
+		r = r * 2;
+	}
+	return r;
+}
+
+} // namespace
+
+TEST_CASE("Diagnostics: NAUT-T007 paths that diverge after a merge", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	SECTION("A flag that decides whether an operation follows") {
+		const auto message = compileError(flagSkipsOperation);
+		INFO(message);
+		CHECK(message.find("NAUT-T007 ") == 0);
+	}
+}
 
 TEST_CASE("Diagnostics: NAUT-T006 operands that differ per path", "[diagnostics]") {
 	if (nirBackend().empty()) {

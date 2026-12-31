@@ -12,7 +12,6 @@ description: Find out why a function written with `val<T>` traces slowly, fails 
      many passes for one scope mean early `return`s or nested branches.
    - `tracing.replayedOperations`, `tracing.rerun.share`: the re-run cost. Above about a third of the tracing time, bound the
      replay: `region()` (`docs/region.md`) or the explicit constructs (`docs/control-flow.md`).
-   - `tracing.pausedOperations`: the cost of the tail of finished passes; `tracing.unwindPausedPasses=true` removes it.
    - `tracing.copies.construct`: `val` copies by construction; take `const val<T>&` parameters.
    - `tracing.snapshots`: frame walks; explicit constructs take none inside their arms.
 3. **By code:**

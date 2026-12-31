@@ -43,7 +43,7 @@ public:
 	}
 	/// Whether control flow gets to the next operation.
 	[[nodiscard]] bool reachable() const {
-		return !tracer_.paused_;
+		return !tracer_.passOver_;
 	}
 
 	void beginIf(const TypedValueRef& condition, double probability = -1.0);

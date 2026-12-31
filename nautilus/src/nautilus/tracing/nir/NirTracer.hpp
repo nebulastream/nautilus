@@ -38,19 +38,19 @@ struct NirTraceResult {
 	std::vector<std::vector<TagAddress>> sourceStacks;
 };
 
-/// Thrown to leave the body of a scope when its pass is finished: by an explicit exit (`Break`, `Continue`, `Return`),
-/// and by a merge with `tracing.unwindPausedPasses`. It derives from nothing, so a `catch (const std::exception&)` of
-/// the traced code does not see it.
-struct PausedPass {};
+/// Thrown to leave the body of a scope when its pass is finished before the end of the body: by an explicit exit
+/// (`Break`, `Continue`, `Return`), a construct that every path leaves, a merge in a loop header and the restart of a
+/// construct. It derives from nothing, so a `catch (const std::exception&)` of the traced code does not see it.
+struct PassOver {};
 
 /**
  * @brief The tracer (docs/plans/nautilus-0.4/01-tracing-frontend.md §6), which records the pre-SSA NIR of a function
  * directly.
  *
  * It runs one pass of the traced body per explored path: a replay that follows the recorded decisions, a recording that
- * ends at an operation whose snapshot exists (a control-flow merge), then a paused tail. A recording is 16-byte NIR
- * instruction records in a `FlatTrace`, an open-addressing tag map from snapshot to record id, and a replay cursor over
- * the block's list of record ids. A `val<T>` holds the id of the record that defined it.
+ * reaches an operation whose snapshot exists (a control-flow merge), then follows the recording to the end. A recording
+ * is 16-byte NIR instruction records in a `FlatTrace`, an open-addressing tag map from snapshot to record id, and a
+ * replay cursor over the block's list of record ids. A `val<T>` holds the id of the record that defined it.
  */
 class NirTracer final : public TracingInterface {
 public:
@@ -147,22 +147,28 @@ private:
 	/// The same, and compares @p operands (a function that returns their hash) with the recorded ones after a merge.
 	template <typename Operands>
 	__attribute__((always_inline)) inline TypedValueRef& follow(Operands&& operands);
-	/// Takes @p operation, which is the next one of the recording, after a merge; NONE ends the pass.
+	/// Takes @p operation, which is the next one of the recording, after a merge; NONE is a divergence.
 	TypedValueRef& followTo(uint32_t operation);
 	/// Fails (NAUT-T006) if @p operation was recorded with other operands than those with the hash @p operands: the
 	/// merge would drop the ones of this path.
 	void checkOperands(uint32_t operation, uint32_t operands);
-	/// The pass reached recorded operations (`FlatTrace::checkTag` merged). True if it follows them from here to the
-	/// next open branch (`PathExplorer`); otherwise the pass is over, and paused.
-	bool continueAfterMerge();
+	/// Fails (NAUT-T007) when a pass that goes on after a merge leaves the recording: it reaches @p what where the
+	/// recorded path did something else, so the merge was wrong.
+	[[noreturn]] void diverged(const char* what);
+	/// Following after a merge: the constants of an operation are compared with the recorded ones, which the merge did
+	/// not see.
+	[[nodiscard]] bool comparesConstants() const;
+	void compareConstants(uint32_t operation, const OperandConstants& constants);
+	/// The pass reached recorded operations (`FlatTrace::checkTag` merged) and follows them from here (`PathExplorer`).
+	void continueAfterMerge();
 	/// Skips the region or construct that the recording enters next; false if there is none.
 	bool skipRecordedScope();
 	/// Whether `traceBool` takes a snapshot: to record a branch, or to flip an open one after a merge. The two are
 	/// functions of their own so that the snapshots of both have the same return addresses, see `traceBool`.
 	bool needsBranchSnapshot();
 	Snapshot branchSnapshot(bool needed);
-	/// The direction of the branch that a followed path reached; none if the pass ended there.
-	std::optional<bool> followBranch(const Snapshot& tag);
+	/// The direction of the branch that a followed path reached; a divergence if there is none to take.
+	bool followBranch(const Snapshot& tag);
 	/// @p operands returns the hash of the operands (`checkOperands`).
 	template <typename Operands, typename OnCreation>
 	__attribute__((always_inline)) inline TypedValueRef& traceOperation(Operands&& operands, OnCreation&& onCreation,
@@ -208,12 +214,12 @@ private:
 	const Tag* hotTag_ = nullptr;
 	const Tag* lastTag_ = nullptr;
 	DiagnosticsMode diagnosticsMode_ = DiagnosticsMode::Off;
-	/// `Break` (@p isBreak) and `Continue`: the destructor calls, the jump, and the pause.
+	/// `Break` (@p isBreak) and `Continue`: the destructor calls and the jump.
 	void recordLoopExit(bool isBreak);
 	void recordReturn(Type resultType, const TypedValueRef& ref);
 	uint32_t destructorCallee(void* destructor);
 	/// Called when the scope that was recording optimistically meets an implicit branch.
-	void requestRestart();
+	[[noreturn]] void requestRestart();
 	/// Takes back everything the optimistic pass recorded and records again with snapshots.
 	void restartScope();
 	NirTracer& acquireChildScope();
@@ -305,7 +311,7 @@ private:
 	/// `tracing.forceConstructRestarts` (on the session's tracer).
 	bool forceRestarts_ = false;
 
-	enum class Phase : uint8_t { None, Follow, Record, Paused };
+	enum class Phase : uint8_t { None, Follow, Record };
 	TracingStatistics stats_;
 	Phase phase_ = Phase::None;
 	bool rerunPass_ = false;
@@ -315,26 +321,19 @@ private:
 	void enterPhase(Phase phase);
 	void endPass();
 	void accountPhase(std::chrono::steady_clock::time_point now);
-	void pause() {
-		paused_ = true;
+	void endPassHere() {
+		passOver_ = true;
 		syncAlive();
-		enterPhase(Phase::Paused);
 	}
-	/// Publishes this scope's reference counts for the inline updates of `val<T>` while it is the active one and not
-	/// paused (a paused scope ignores them, which the slow path does).
+	/// Publishes this scope's reference counts for the inline updates of `val<T>` while it is the active one and its
+	/// pass goes on (a scope whose pass is over ignores them, which the slow path does).
 	void syncAlive() {
-		publishAliveVariables(paused_ ? nullptr : &aliveVars, paused_);
+		publishAliveVariables(passOver_ ? nullptr : &aliveVars, passOver_);
 	}
-	/// Finishes the pass like `pause`, and, with `tracing.unwindPausedPasses`, leaves the body of the scope (R4).
-	void pauseAndUnwind();
-	/// Ends the pass at an explicit exit, or after a construct that every path leaves with one. The caller throws the
-	/// result, which unwinds to `runScope` of this scope; it throws it itself because the unwinder pays for every
-	/// frame.
-	[[nodiscard]] PausedPass finishPass();
+	/// Ends the pass before the end of the body (see `PassOver`). The caller throws the result, which unwinds to
+	/// `runScope` of this scope; it throws it itself because the unwinder pays for every frame.
+	[[nodiscard]] PassOver finishPass();
 	void resume();
-	/// `tracing.unwindPausedPasses` of the session (on the session's tracer), whether this scope still unwinds, and
-	/// whether it threw for the pass it is in.
-	bool unwindPaused_ = false;
 	/// `dump.copySites` (on the session's tracer): the tags of the copies in the function that is traced.
 	bool recordCopySites_ = false;
 	std::vector<const Tag*> copyTags_;
@@ -344,21 +343,17 @@ private:
 	bool recordSources_ = false;
 	std::vector<const Tag*> operationTags_;
 	void noteSource(uint32_t first);
-	/// `tracing.continueAfterMerge` (on the session's tracer).
-	bool continueAfterMerge_ = true;
-	/// `tracing.checkOperands` (on the session's tracer).
-	bool checkOperands_ = true;
 	/// `tracing.shortCircuit` (on the session's tracer).
 	bool shortCircuit_ = true;
 	/// Whether the `&&` or `||` of the marker @p marker evaluates its right operand whatever the left one is: what was
 	/// recorded since the marker is short, cannot fault and has no effect.
 	[[nodiscard]] bool speculatesShortCircuit(uint32_t marker) const;
-	bool unwindEnabled_ = false;
-	bool unwindThrown_ = false;
 
 	std::vector<StaticVarHolder> staticVars;
 	AliveVariableHash aliveVars;
-	bool paused_ = false;
+	/// The pass is over while C++ code still runs: the destructors that a thrown `PassOver` or tracing error unwinds,
+	/// and code after an exit of `ModuleRecorder`. Its operations are not recorded.
+	bool passOver_ = false;
 	/// The arena of the tags; set on the session's tracer and read through `session_`.
 	common::Arena* arena_ = nullptr;
 	/// The id of the last tag recorder (on the session's tracer).

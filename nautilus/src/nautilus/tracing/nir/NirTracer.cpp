@@ -53,11 +53,8 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		}
 	} declarationChecksGuard(options.getOptionOrDefault("engine.checkDeclarations", false));
 	setFoldStaticConstants(options.getOptionOrDefault("engine.foldStaticConstants", true));
-	unwindPaused_ = options.getOptionOrDefault("tracing.unwindPausedPasses", false);
-	continueAfterMerge_ = options.getOptionOrDefault("tracing.continueAfterMerge", true);
 	recordCopySites_ = options.getOptionOrDefault("dump.copySites", false);
 	copyTags_.clear();
-	checkOperands_ = options.getOptionOrDefault("tracing.checkOperands", true);
 	shortCircuit_ = options.getOptionOrDefault("tracing.shortCircuit", false);
 	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);
 	loops_.clear();
@@ -99,7 +96,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		TagRecorder tr(arena, ++lastRecorder_);
 		// kept by the thread: its tables survive from one function to the next
 		static thread_local PathExplorer explorer;
-		explorer.reset(continueAfterMerge_, checkOperands_);
+		explorer.reset();
 		state.emplace(TraceScope {tr, trace, explorer, options});
 
 		if (regionState_) {
@@ -188,7 +185,7 @@ void NirTracer::resume() {
 	} else {
 		activeDestructors.clear();
 	}
-	paused_ = false;
+	passOver_ = false;
 	syncAlive();
 }
 
@@ -210,9 +207,6 @@ void NirTracer::accountPhase(std::chrono::steady_clock::time_point now) {
 		break;
 	case Phase::Record:
 		stats.rerunRecordMs += ms;
-		break;
-	case Phase::Paused:
-		stats.rerunPausedMs += ms;
 		break;
 	case Phase::None:
 		break;
@@ -248,8 +242,6 @@ void NirTracer::runScope(std::function<void()>& body) {
 	auto& explorer = state->explorer;
 	state->tagRecorder.setRoot(__builtin_frame_address(0), __builtin_return_address(0));
 	auto traceIteration = 0;
-	unwindEnabled_ = session_->unwindPaused_;
-	unwindThrown_ = false;
 	restart_ = false;
 	if (optimistic_) {
 		checkpoint_ = state->trace.checkpoint(entryBlock_);
@@ -267,16 +259,9 @@ void NirTracer::runScope(std::function<void()>& body) {
 		}
 		try {
 			body();
-		} catch (const PausedPass&) {
-			// the pass was finished by a merge and unwound (R4); this scope's pass ends here
-			unwindThrown_ = false;
-		}
-		if (unwindThrown_) {
-			// the body returned although the pass was unwound: user code swallowed the signal (`catch (...)`). The pass
-			// is paused as before (R3) and this scope does not throw again.
-			unwindThrown_ = false;
-			unwindEnabled_ = false;
-			++session_->stats_.unwindFallbacks;
+		} catch (const PassOver&) {
+			// the pass ended before the end of the body; a `catch (...)` of the traced code that swallows it leaves the
+			// rest of the body to run with the pass over
 		}
 		if (parent_ == nullptr) {
 			endPass();
@@ -309,20 +294,8 @@ void NirTracer::runScope(std::function<void()>& body) {
 #pragma GCC pop_options
 #endif
 
-void NirTracer::pauseAndUnwind() {
-	pause();
-	if (unwindEnabled_ && std::uncaught_exceptions() == 0) {
-		// R4: the rest of the pass records nothing, so leave the body instead of running it out
-		unwindThrown_ = true;
-		++session_->stats_.unwoundPasses;
-		throw PausedPass {};
-	}
-}
-
-PausedPass NirTracer::finishPass() {
-	pause();
-	// unlike the unwinding of a merged pass this does not depend on an option: the code after an exit must not run
-	unwindThrown_ = true;
+PassOver NirTracer::finishPass() {
+	endPassHere();
 	return {};
 }
 
@@ -336,7 +309,7 @@ Snapshot NirTracer::recordSnapshot(bool force) {
 
 void NirTracer::checkOperands(uint32_t operation, uint32_t operands) {
 	const auto& recorded = state->trace.meta[operation];
-	if (recorded.operands == operands || recorded.operands == 0 || operands == 0 || !session_->checkOperands_) {
+	if (recorded.operands == operands || recorded.operands == 0 || operands == 0) {
 		return;
 	}
 	fail(makeDiagnostic(
@@ -345,6 +318,41 @@ void NirTracer::checkOperands(uint32_t operation, uint32_t operands) {
 	    "one of them only",
 	    "use select(c, x, y) or copy into a val (`val<T> v = c ? x : y`) instead of using `c ? x : y` or "
 	    "a reference to it as an operand; do not let a traced branch change plain C++ state"));
+}
+
+bool NirTracer::comparesConstants() const {
+	return state->explorer.mode() == PathExplorer::Mode::Continue;
+}
+
+void NirTracer::compareConstants(uint32_t operation, const OperandConstants& constants) {
+	if (operation == nir::NONE || !comparesConstants()) {
+		return;
+	}
+	const auto& recorded = state->trace.recs[operation];
+	const auto op = static_cast<NOp>(recorded.op);
+	if (op == NOp::Cast || op == NOp::PtrConst) {
+		return; // a conversion before the operation: its operand is not the one compared
+	}
+	// A constant of the recording that a merge turned into a variable takes the value of each path; it is not compared.
+	// While a pass goes on after a merge, constantOperand interns every constant, so CONST_BIT is the first constant of
+	// the pool here, not the placeholder for any constant.
+	const auto differs = [](nir::Ref recordedOperand, nir::Ref current) {
+		return current != nir::NONE && nir::isConstRef(current) && nir::isConstRef(recordedOperand) &&
+		       recordedOperand != current;
+	};
+	if (differs(recorded.a, constants.a) || (op != NOp::Var && differs(recorded.b, constants.b))) {
+		diverged("an operation on another constant");
+	}
+}
+
+void NirTracer::diverged(const char* what) {
+	fail(makeDiagnostic(
+	    "NAUT-T007", "paths diverge after a merge",
+	    std::string("two paths with the same snapshot merged, and this one continues with ") + what +
+	        " where the other one recorded something else, so the compiled code would run the other one's code; plain "
+	        "C++ state that the trace does not see differs between them (a bool, a counter, a container, ...)",
+	    "keep the state in a val or a static_val, or read it before the next traced operation", nullptr,
+	    state->tagRecorder.createTag()));
 }
 
 // ---- recording ---------------------------------------------------------------------------------------------------
@@ -425,8 +433,7 @@ TypedValueRef& NirTracer::record(const Snapshot& tag, const nir::Inst& inst, Typ
 // ---- the traced operations ---------------------------------------------------------------------------------------
 
 TypedValueRef& NirTracer::registerFunctionArgument(Type type, size_t index) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return dummyRef_;
 	}
 	if (parent_ != nullptr) {
@@ -450,11 +457,15 @@ TypedValueRef& NirTracer::registerFunctionArgument(Type type, size_t index) {
 }
 
 TypedValueRef& NirTracer::traceConstant(Type type, const ConstantLiteral& value) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return dummyRef_;
 	}
 	if (isFollowing()) {
+		if (comparesConstants() && typeInfo(type).id != TypeId::Ptr) {
+			const auto constant =
+			    state->trace.module().consts.intern(typeInfo(type).id, nir::Provenance::Literal, literalBits(value));
+			compareConstants(state->trace.operationAhead(), {constant, nir::NONE});
+		}
 		return follow();
 	}
 	auto tag = recordSnapshot();
@@ -493,7 +504,7 @@ TypedValueRef& NirTracer::traceConstant(Type type, const ConstantLiteral& value)
 }
 
 TypedValueRef NirTracer::constantOperand(Type type, uint64_t bits) {
-	if (paused_ || isFollowing()) {
+	if (passOver_ || (isFollowing() && !comparesConstants())) {
 		return {nir::CONST_BIT, type}; // some constant: the operation is recorded already
 	}
 	return {state->trace.module().consts.intern(typeInfo(type).id, nir::Provenance::Literal, bits), type};
@@ -512,8 +523,7 @@ TypedValueRef& NirTracer::traceAlloca(size_t size, size_t align) {
 }
 
 TypedValueRef& NirTracer::traceCopy(TypedValueRef ref) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return dummyRef_;
 	}
 	const bool explicitCopy = std::exchange(nextCopyExplicit_, false);
@@ -666,8 +676,7 @@ TypedValueRef& NirTracer::traceBinaryOp(Op op, Type resultType, TypedValueRef le
 }
 
 TypedValueRef& NirTracer::traceUnaryOp(Op op, Type resultType, TypedValueRef input) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return dummyRef_;
 	}
 	return traceOperation(
@@ -700,8 +709,7 @@ void NirTracer::traceLoopAttributes(const LoopAttributes& attributes) {
 	if (word == 0) {
 		return; // nothing said
 	}
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return;
 	}
 	// An operation like any other: a path that reaches it again merges here, and a replay finds it where it was
@@ -713,8 +721,7 @@ void NirTracer::traceLoopAttributes(const LoopAttributes& attributes) {
 }
 
 TypedValueRef& NirTracer::traceTernaryOp(Op op, Type resultType, TypedValueRef a, TypedValueRef b, TypedValueRef c) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return dummyRef_;
 	}
 	return traceOperation(
@@ -728,8 +735,7 @@ TypedValueRef& NirTracer::traceTernaryOp(Op op, Type resultType, TypedValueRef a
 }
 
 void NirTracer::traceReturnOperation(Type resultType, TypedValueRef ref) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return;
 	}
 	if (parent_ != nullptr) {
@@ -738,7 +744,12 @@ void NirTracer::traceReturnOperation(Type resultType, TypedValueRef ref) {
 		                       "function; assign to a val<T> captured by reference instead.");
 	}
 	if (state->explorer.mode() == PathExplorer::Mode::Continue) {
-		pause(); // a pass that went on after a merge reached the end of the function
+		// a pass that went on after a merge reached the end of the function; the recorded path must end here too
+		if (const auto ahead = state->trace.recordAhead();
+		    ahead != nir::NONE && state->trace.recs[ahead].op != static_cast<uint16_t>(NOp::Ret)) {
+			diverged("the end of the function");
+		}
+		endPassHere();
 		return;
 	}
 	if (isFollowing()) {
@@ -759,8 +770,7 @@ void NirTracer::traceReturnOperation(Type resultType, TypedValueRef ref) {
 }
 
 void NirTracer::traceAssignment(TypedValueRef target, TypedValueRef source, Type) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return;
 	}
 	const auto operands = [&] {
@@ -789,9 +799,8 @@ void NirTracer::traceAssignment(TypedValueRef target, TypedValueRef source, Type
 			checkOperands(existing, operands());
 		}
 		trace.checkTag(tag); // merges
-		if (continueAfterMerge()) {
-			follow(operands);
-		}
+		continueAfterMerge();
+		follow(operands);
 		return;
 	}
 	noteSource(trace.recordOperation(instruction(NOp::Assign, TypeId::Void, target.ref, source.ref), tag, Type::v,
@@ -799,8 +808,7 @@ void NirTracer::traceAssignment(TypedValueRef target, TypedValueRef source, Type
 }
 
 bool NirTracer::traceBool(TypedValueRef value, double probability) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		// in passive mode, return false to guarantee loop termination
 		return false;
 	}
@@ -834,20 +842,16 @@ bool NirTracer::traceBool(TypedValueRef value, double probability) {
 		return true;
 	}
 	// a merge with a recorded branch, whose directions the pass may still flip, or a branch of the followed path
-	if (recording && !continueAfterMerge()) {
-		return false;
+	if (recording) {
+		continueAfterMerge();
 	}
 	if (state->explorer.mode() == PathExplorer::Mode::Continue && trace.atBranch()) {
 		checkOperands(trace.currentRecordId(), operandsOf(JMP, value));
 	}
-	const auto direction = followBranch(tag);
-	if (!direction) {
-		pauseAndUnwind();
-		return false;
-	}
+	const bool direction = followBranch(tag);
 	const auto& branch = trace.currentRecord();
-	trace.setCurrentBlock(*direction ? branch.b : trace.conds[branch.c].falseBlock);
-	return *direction;
+	trace.setCurrentBlock(direction ? branch.b : trace.conds[branch.c].falseBlock);
+	return direction;
 }
 
 // ---- `&&` and `||`
@@ -904,8 +908,7 @@ bool NirTracer::speculatesShortCircuit(uint32_t marker) const {
 }
 
 TypedValueRef& NirTracer::traceShortCircuit(TypedValueRef left) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return dummyRef_;
 	}
 	if (!session_->shortCircuit_) {
@@ -920,15 +923,14 @@ TypedValueRef& NirTracer::traceShortCircuit(TypedValueRef left) {
 		                              const auto id = emit(NOp::Var, TypeId::Bool, 0, left.ref);
 		                              return finish(first, tag, id, Type::b);
 	                              });
-	if (!paused_ && isFollowing()) {
+	if (!passOver_ && isFollowing()) {
 		state->trace.enterShortCircuit();
 	}
 	return result;
 }
 
 TypedValueRef& NirTracer::traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right, double probability) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return dummyRef_;
 	}
 	if (!session_->shortCircuit_) {
@@ -984,7 +986,7 @@ __attribute__((noinline)) Snapshot NirTracer::branchSnapshot(bool needed) {
 	return needed ? recordSnapshot() : Snapshot();
 }
 
-std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
+bool NirTracer::followBranch(const Snapshot& tag) {
 	auto& trace = state->trace;
 	auto& explorer = state->explorer;
 	++session_->stats_.replayedOperations;
@@ -995,19 +997,19 @@ std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
 		direction = explorer.replay(trace.conds, branch.c);
 	} else {
 		if (!trace.atBranch()) {
-			return std::nullopt;
+			diverged("a branch");
 		}
 		const auto cond = trace.currentRecord().c;
 		if (trace.conds[cond].falseExplored) {
 			if (!explorer.pass(trace.conds, cond, direction)) {
-				return std::nullopt;
+				diverged("a branch that it took both ways already");
 			}
 		} else {
 			// The false side is recorded from here on, so the state has to be the one the branch was recorded in. It is
 			// after a merge, unless host state that no static_val tracks sent the body another way since: then the
 			// branch waits for its replay.
 			if (trace.tags.find(tag) != trace.currentRecordId()) {
-				return std::nullopt;
+				diverged("a branch in another state");
 			}
 			direction = explorer.flip(trace.conds, cond);
 		}
@@ -1020,8 +1022,7 @@ std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
 
 TypedValueRef& NirTracer::traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
                                      std::span<const uint32_t> immediates, uint8_t flags) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return dummyRef_;
 	}
 	const auto* info = ext::ExtensionRegistry::instance().op(opcode);
@@ -1109,7 +1110,7 @@ TypedValueRef& NirTracer::traceExtOp(uint16_t opcode, uint8_t resultType, std::s
 }
 
 TypedValueRef NirTracer::extensionConstant(uint8_t type, std::span<const std::byte> bytes) {
-	if (paused_) {
+	if (passOver_) {
 		return dummyRef_;
 	}
 	const auto* info = ext::ExtensionRegistry::instance().type(type);
@@ -1123,7 +1124,7 @@ TypedValueRef NirTracer::extensionConstant(uint8_t type, std::span<const std::by
 }
 
 std::span<const std::byte> NirTracer::bytesOfConstant(const TypedValueRef& ref) const {
-	if (paused_ || !nir::isConstRef(ref.ref)) {
+	if (passOver_ || !nir::isConstRef(ref.ref)) {
 		return {};
 	}
 	const auto& constants = state->trace.module().consts;
@@ -1163,7 +1164,7 @@ TypedValueRef& NirTracer::traceBinding(std::string_view name, size_t size, size_
 
 TypedValueRef& NirTracer::traceRuntimeBinding(const runtime_binding::Entry& entry) {
 	// The handle must be the registration of this module's snapshot, not a registry that happens to use the same
-	// name, type and address: the check runs even while the trace is paused, so a foreign handle fails on the first
+	// name, type and address: the check runs even after the pass is over, so a foreign handle fails on the first
 	// pass.
 	const auto* bindings = session_->sessionState_->runtimeBindings;
 	const runtime_binding::Entry* found = nullptr;
