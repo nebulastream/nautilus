@@ -5,6 +5,7 @@
 #include "nautilus/control_flow.hpp"
 #include "nautilus/region.hpp"
 #include "nautilus/static.hpp"
+#include <array>
 
 namespace nautilus::engine {
 
@@ -240,6 +241,69 @@ val<int32_t> loopInCondition(val<int32_t> n) {
 	return i;
 }
 
+/// The flag that ends the loop is a val, behind the merge of a loop with a branch.
+val<int32_t> bubbleSort(val<int32_t*> values, val<int32_t> count) {
+	val<int32_t> rounds = 0;
+	while (true) {
+		val<bool> swapped = false;
+		for (val<int32_t> i = 0; i < count - 1; i = i + 1) {
+			val<int32_t> a = values[i];
+			val<int32_t> b = values[i + 1];
+			if (a > b) {
+				values[i] = b;
+				values[i + 1] = a;
+				swapped = true;
+			}
+		}
+		rounds = rounds + 1;
+		if (!swapped) {
+			break;
+		}
+	}
+	return rounds;
+}
+
+val<int32_t> gotoOutOfTwoLoops(val<int32_t> n) {
+	val<int32_t> i = 0;
+	val<int32_t> sum = 0;
+	while (true) {
+		val<int32_t> j = 0;
+		while (true) {
+			if (j > i) {
+				break;
+			}
+			if (sum > n + 9) {
+				goto out;
+			}
+			sum = sum + j;
+			j = j + 1;
+		}
+		i = i + 1;
+	}
+out:
+	return sum * 10 + i;
+}
+
+val<int32_t> loopInNativeCondition(val<int32_t> n) {
+	val<int32_t> i = 0;
+	val<int32_t> sum = 0;
+	auto nextMultiple = [&] {
+		val<int32_t> k = i;
+		while (true) {
+			if (k % 3 == 0) {
+				break;
+			}
+			k = k + 1;
+		}
+		return k;
+	};
+	while (nextMultiple() < n) {
+		i = i + 1;
+		sum = sum + 2;
+	}
+	return sum;
+}
+
 #ifdef ENABLE_TRACING
 /// No branch ends the C++ loop: only the exception of `Return()` does, which the arm catches while it is traced.
 val<int32_t> explicitReturn(val<int32_t> n) {
@@ -329,6 +393,19 @@ PROGRAM_TEST("native-loop-exit-tests/branchesInLoops", branchesInLoops) {
 	f.matchesInterpreter(someInts);
 }
 PROGRAM_TEST("native-loop-exit-tests/loopInCondition", loopInCondition) {
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/bubbleSort", bubbleSort) {
+	std::array<int32_t, 6> values {5, 1, 4, 1, 9, 2};
+	REQUIRE(f(values.data(), 6) == 4); // three rounds that swap, and one that does not
+	REQUIRE(values == std::array<int32_t, 6> {1, 1, 2, 4, 5, 9});
+	REQUIRE(f(values.data(), 6) == 1);
+	REQUIRE(f(values.data(), 0) == 1);
+}
+PROGRAM_TEST("native-loop-exit-tests/gotoOutOfTwoLoops", gotoOutOfTwoLoops) {
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/loopInNativeCondition", loopInNativeCondition) {
 	f.matchesInterpreter(someInts);
 }
 #ifdef ENABLE_TRACING
