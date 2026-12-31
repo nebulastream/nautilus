@@ -216,29 +216,22 @@ With the option `tracing.shortCircuit`, where the compiled code has to skip the 
 branch that no pass has to decide
 (`tracing.shortCircuits` counts them, [val-type.md](val-type.md#short-circuit-evaluation)).
 
-A pass is finished when its body ends: a chain of `if (x == i) return ...` still takes a pass per branch, because each one
-ends in its `return`. With no missing side left the pass follows the recording to the end, which has to lead the C++ code
-out of its loops: `while (true) { if (c) break; }` ends only if the tracer answers `true`. Every branch therefore
-remembers the shortest way to the end, in operations, that a pass took from it, and which side that was. A pass that
-took both sides of a branch goes that way. If no pass has got to the end from there yet, the tracer searches the recorded blocks for
-the nearest missing side or end. If there is none, the loop is one that no traced branch ends, and the tracer leaves the
-body with a private exception.
-
-`engine.logStatistics=true` shows what the re-runs cost: `tracing.iterations`, `tracing.replayedOperations` (operations a
-re-run stepped over), `tracing.pausedOperations` (operations of paused passes, see below),
-`tracing.rerun.{follow,record,paused}.ms`, `tracing.rerun.share` (the part of the pass time that went into re-runs) and
-`tracing.copies.{construct,assign,explicit}`.
+A pass is finished at a merge with no missing side left, or when it leaves the function: a chain of
+`if (x == i) return ...` still takes a pass per branch, because each one ends in its `return`. After a last merge the C++
+body still runs to its end on a *paused* path. The branches of a paused path go the way that the recording takes to the
+end, which leads the C++ code out of its loops: `while (true) { if (c) break; }` ends only if the tracer answers `true`.
+A loop that no traced branch ends is left by a private exception. `engine.logStatistics=true` shows what that costs:
+`tracing.iterations`, `tracing.replayedOperations` (operations a re-run stepped over), `tracing.pausedOperations`
+(operations the paused tails ran), `tracing.rerun.{follow,record,paused}.ms`, `tracing.rerun.share` (the part of the pass time that went into re-runs)
+and `tracing.copies.{construct,assign,explicit}`.
 
 * What the arms of a branch do to host state has to be tracked (`static_val`) or not matter behind the branch. A pass
   that goes on after a merge brings the state of another arm along. Before it records
   a missing side, the tracer compares the state with the one the branch was recorded in, and if they differ it ends the
   pass and replays the branch from the start. If it reaches a recorded operation with other operands, the compilation fails
-  (`NAUT-T006`); other differences of host state go unnoticed. With `tracing.continueAfterMerge=false` a pass records no
-  further side after its first merge, unless it knows no other way to the end.
-* A pass is *paused* where such host state leads it to code that the recording does not have there: it has nothing to
-  follow any more. The body runs on, a `val<T>` operation does one flag check and no bookkeeping, and every branch is
-  `false`. If the body does not end that way, the compilation fails (`NAUT-T007`).
-* `tracing.unwindPausedPasses=true` ends a paused pass at once with a private exception that its scope catches, so
+  (`NAUT-T006`); other differences of host state go unnoticed. `tracing.continueAfterMerge=false` ends every pass at its first merge.
+* While a pass is paused, a `val<T>` operation does one flag check and no bookkeeping.
+* `tracing.unwindPausedPasses=true` ends a finished pass at once with a private exception that its scope catches, so
   `tracing.pausedOperations` is about 0. User code that swallows it with `catch (...)` is detected
   (`tracing.unwindFallbacks`); a `noexcept` function or a destructor between the traced code and its scope would terminate
   the process, which is why the option is off by default. The tail it skips is C++ code too: a body that keeps host-side

@@ -45,54 +45,16 @@ val<int64_t> rerunChain(val<int64_t> x) {
 	return r;
 }
 
-/// The first branch leaves host state behind that no static_val tracks, so the path through its false side does
-/// something else than the recording it merges with: it has nothing to follow there, and is paused.
-val<int64_t> leavesRecording(val<int64_t> x) {
-	bool doubled = false;
-	val<int64_t> r = x;
-	if (x > 10) {
-		doubled = true;
-		r = r + 1;
-	}
-	r = r + 5;
-	if (doubled) {
-		r = r * 2;
-	}
-	if (x > 20) {
-		r = r + 100;
-	}
-	return r + 1;
-}
-
-val<int64_t> leavesRecordingSwallowing(val<int64_t> x) {
-	bool doubled = false;
-	val<int64_t> r = x;
-	if (x > 10) {
-		doubled = true;
-		r = r + 1;
-	}
-	r = r + 5;
-	if (doubled) {
-		r = r * 2;
-	}
-	try {
-		if (x > 20) {
-			r = r + 100;
+val<int64_t> rerunChainSwallowing(val<int64_t> x) {
+	val<int64_t> r = 0;
+	for (static_val<int> i = 0; i < chainLength; i++) {
+		try {
+			if (x > i) {
+				r = r + 1;
+			}
+		} catch (...) {
+			// the traced code swallows whatever the tracer throws to leave a finished pass
 		}
-	} catch (...) {
-		// the traced code swallows whatever the tracer throws to leave a finished pass
-	}
-	return r + 1;
-}
-
-/// The same, and then a loop that ends by its true side only, which a paused pass does not take.
-val<int64_t> leavesRecordingBeforeLoop(val<int64_t> x) {
-	val<int64_t> r = leavesRecording(x);
-	while (true) {
-		if (r > 200) {
-			break;
-		}
-		r = r + 7;
 	}
 	return r;
 }
@@ -112,6 +74,61 @@ val<int64_t> rerunRegionsAfterBranch(val<int64_t> x, val<int64_t> y) {
 	return r;
 }
 
+/// The first branch leaves host state behind that no static_val tracks, so the path through its false side does
+/// something else than the recording it merges with: it has nothing to follow there.
+val<int64_t> leavesRecording(val<int64_t> x) {
+	bool doubled = false;
+	val<int64_t> r = x;
+	if (x > 10) {
+		doubled = true;
+		r = r + 1;
+	}
+	r = r + 5;
+	if (doubled) {
+		r = r * 2;
+	}
+	if (x > 20) {
+		r = r + 100;
+	}
+	return r + 1;
+}
+
+/// The same, and then a loop that ends by its true side only.
+val<int64_t> leavesRecordingBeforeLoop(val<int64_t> x) {
+	val<int64_t> r = leavesRecording(x);
+	while (true) {
+		if (r > 200) {
+			break;
+		}
+		r = r + 7;
+	}
+	return r;
+}
+
+/// The same, with more constructs before the loop than a paused pass answers branches without looking at them.
+val<int64_t> leavesRecordingBeforeConstructs(val<int64_t> x) {
+	val<int64_t> r = leavesRecording(x);
+	for (static_val<int> i = 0; i < 40; ++i) {
+		If(r > 1000, [&] { r = r - 1; });
+	}
+	while (true) {
+		if (r > 200) {
+			break;
+		}
+		r = r + 7;
+	}
+	return r;
+}
+
+/// The same, and then a loop that no branch of its own scope ends.
+val<int64_t> leavesRecordingBeforeReturn(val<int64_t> x) {
+	val<int64_t> r = leavesRecording(x);
+	while (true) {
+		r = r + 7;
+		If(r > 200, [&] { Return(r); });
+	}
+}
+
 struct RerunRun {
 	int64_t paused = 0, unwound = 0, fallbacks = 0, iterations = 0, replayed = 0, snapshots = 0;
 	int64_t result = 0;
@@ -121,7 +138,8 @@ template <typename F>
 RerunRun runWith(bool unwind, F fn, int64_t argument) {
 	auto engine = testing::makeEngine(pinnedBackend(), [&](Options& options) {
 		options.setOption("tracing.unwindPausedPasses", unwind);
-		options.setOption("tracing.checkOperands", false); // which would reject the function (NAUT-T006)
+		// a pass that goes on after a merge has no paused tail to speak of
+		options.setOption("tracing.continueAfterMerge", false);
 	});
 	auto function = engine.registerFunction(fn);
 	RerunRun run;
@@ -139,29 +157,19 @@ RerunRun runWith(bool unwind, F fn, int64_t argument) {
 
 } // namespace
 
-TEST_CASE("Paused passes: a pass that has something to follow runs to its end without being paused") {
-	if (pinnedBackend().empty()) {
-		SKIP("No compilation backend available");
-	}
-	const auto run = runWith(true, rerunChain, 10);
-	CHECK(run.result == 10);
-	CHECK(run.iterations == 2);
-	CHECK(run.paused == 0);
-	CHECK(run.unwound == 0);
-}
-
 TEST_CASE("Paused passes: the rest of a finished pass costs nothing with tracing.unwindPausedPasses (R3, R4)") {
 	if (pinnedBackend().empty()) {
 		SKIP("No compilation backend available");
 	}
-	const auto off = runWith(false, leavesRecording, 15);
-	const auto on = runWith(true, leavesRecording, 15);
-	CHECK(off.result == 43);
-	CHECK(on.result == 43);
+	const auto off = runWith(false, rerunChain, 10);
+	const auto on = runWith(true, rerunChain, 10);
+	CHECK(off.result == 10);
+	CHECK(on.result == 10);
 	// the same paths are explored with and without unwinding
 	CHECK(on.iterations == off.iterations);
 	CHECK(on.replayed == off.replayed);
-	CHECK(off.paused > 0);
+	// every re-run of a chain runs the remaining branches out on the paused path; unwinding ends it at the merge
+	CHECK(off.paused > 100);
 	CHECK(off.unwound == 0);
 	CHECK(on.paused == 0);
 	CHECK(on.unwound > 0);
@@ -172,10 +180,10 @@ TEST_CASE("Paused passes: a body that catches everything falls back to the pause
 	if (pinnedBackend().empty()) {
 		SKIP("No compilation backend available");
 	}
-	const auto off = runWith(false, leavesRecordingSwallowing, 15);
-	const auto on = runWith(true, leavesRecordingSwallowing, 15);
-	CHECK(off.result == 43);
-	CHECK(on.result == 43);
+	const auto off = runWith(false, rerunChainSwallowing, 7);
+	const auto on = runWith(true, rerunChainSwallowing, 7);
+	CHECK(off.result == 7);
+	CHECK(on.result == 7);
 	CHECK(on.iterations == off.iterations);
 	// the exception is swallowed where it is thrown: the scope notices that the body returned, and does not throw again
 	CHECK(on.unwound > 0);
@@ -183,14 +191,27 @@ TEST_CASE("Paused passes: a body that catches everything falls back to the pause
 	CHECK(on.paused > 0);
 }
 
-TEST_CASE("Paused passes: a pass that left its recording and does not end is an error (NAUT-T007)", "[diagnostics]") {
+TEST_CASE("Paused passes: a pass that left its recording ends by the branches of the body") {
 	if (pinnedBackend().empty()) {
 		SKIP("No compilation backend available");
 	}
-	CHECK_THROWS_WITH(runWith(false, leavesRecordingBeforeLoop, 15),
-	                  Catch::Matchers::StartsWith("NAUT-T007 path leaves its recording at "));
-	// an exception ends the pass
-	CHECK(runWith(true, leavesRecordingBeforeLoop, 15).result == 204);
+	const auto run = [](auto function, bool unwind) {
+		auto engine = testing::makeEngine(pinnedBackend(), [&](Options& options) {
+			options.setOption("tracing.unwindPausedPasses", unwind);
+			options.setOption("tracing.checkOperands", false); // which would reject the function (NAUT-T006)
+		});
+		return engine.registerFunction(+function)(int64_t {15});
+	};
+	CHECK(run(leavesRecording, false) == 43);
+	CHECK(run(leavesRecordingBeforeLoop, false) == 204);
+	CHECK(run(leavesRecordingBeforeLoop, true) == 204);
+	for (int compilation = 0; compilation < 3; ++compilation) {
+		CHECK(run(leavesRecordingBeforeConstructs, false) == 204);
+	}
+	// without such a branch the compilation fails instead of running for ever; an exception ends the pass
+	CHECK_THROWS_WITH(run(leavesRecordingBeforeReturn, false),
+	                  Catch::Matchers::StartsWith("NAUT-T007 path leaves its recording"));
+	CHECK(run(leavesRecordingBeforeReturn, true) == 204);
 }
 
 namespace {

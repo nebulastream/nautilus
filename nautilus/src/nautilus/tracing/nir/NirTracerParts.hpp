@@ -96,9 +96,12 @@ inline bool NirTracer::isFollowing() {
 	return state->explorer.mode() != PathExplorer::Mode::Record;
 }
 
-inline void NirTracer::continueAfterMerge() {
-	state->explorer.continueAfterMerge(state->trace.recs.size());
+inline bool NirTracer::continueAfterMerge() {
+	if (!state->explorer.continueAfterMerge(state->trace.recs.size()) && pauseOnWayOut()) {
+		return false;
+	}
 	enterPhase(Phase::Follow);
+	return true;
 }
 
 template <typename Operands>
@@ -125,18 +128,10 @@ inline TypedValueRef& NirTracer::follow() {
 	return result_;
 }
 
-inline void NirTracer::spendOperation() {
-	if (!state->explorer.spend()) [[unlikely]] {
-		leaveEndlessLoop();
-	}
-}
-
 inline TypedValueRef& NirTracer::followTo(uint32_t operation) {
-	if (operation == nir::NONE) [[unlikely]] {
-		leaveRecording();
-		return dummyRef_;
+	if (!state->explorer.spend() || operation == nir::NONE) [[unlikely]] {
+		return followNoFurther(operation);
 	}
-	spendOperation();
 	++session_->stats_.replayedOperations;
 	result_ = state->trace.consumeOperation();
 	return result_;
@@ -170,8 +165,7 @@ inline TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&
 	}
 	trace.checkTag(tag, constants); // merges
 	// already explored from here
-	continueAfterMerge();
-	return follow(operands);
+	return continueAfterMerge() ? follow(operands) : dummyRef_;
 }
 
 inline void NirTracer::noteSource(uint32_t first) {
