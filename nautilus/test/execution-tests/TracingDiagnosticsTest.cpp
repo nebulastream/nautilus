@@ -463,12 +463,19 @@ int implicitBranchLine = 0;
 	return r;
 }
 
-/// Everything the option allows: the explicit constructs, `select`, `&&`, a loop that a static_val unrolls, a region.
+/// `&&` of two vals is an operation, except with ENABLE_SHORT_CIRCUIT_BOOL, where it is a native branch.
+[[maybe_unused]] val<int64_t> logicalAnd(val<int64_t> x) {
+	val<int64_t> r = 0;
+	If(x > 0 && x < 10, [&] { r = 1; });
+	return r;
+}
+
+/// Everything the option allows: the explicit constructs, `select`, a loop that a static_val unrolls, a region.
 [[maybe_unused]] val<int64_t> explicitOnly(val<int64_t> n) {
 	val<int64_t> sum = 0;
 	For(val<int64_t>(0), n, [&](val<int64_t> i) {
 		If(i == 2, [&] { Continue(); });
-		If(i > 3 && i < 100, [&] { Break(); });
+		If(i > 3, [&] { Break(); });
 		sum = sum + i;
 	});
 	for (static_val<int> k = 0; k < 3; ++k) {
@@ -522,6 +529,15 @@ TEST_CASE("Diagnostics: NAUT-T007 an implicit branch where only explicit control
 		CHECK(compiled(3) == 0 + 1 + 30 + 100);
 		CHECK(compiled(10) == 0 + 1 + 3 + 30 + 100);
 		CHECK(compiled(51) == -1);
+	}
+	SECTION("a logical operator is a branch only where it is built in") {
+		const auto message = compileError(logicalAnd, strict);
+		INFO(message);
+#ifdef ENABLE_SHORT_CIRCUIT_BOOL
+		CHECK(message.find("NAUT-T007 implicit branch at ") == 0);
+#else
+		CHECK(message.empty());
+#endif
 	}
 	SECTION("it is an option of the module, and the engine works on after the error") {
 		auto engine = testing::makeEngine(nirBackend());
