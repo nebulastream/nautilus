@@ -837,13 +837,15 @@ int64_t annotatedExplicitLoopRef(int64_t n) {
 
 #ifdef ENABLE_TRACING
 /// The NIR of @p function after the conversion, as text.
-std::string nirOf(val<int64_t> (*function)(val<int64_t>), const std::string& backend, bool restarts = false) {
+std::string nirOf(val<int64_t> (*function)(val<int64_t>), const std::string& backend, bool restarts = false,
+                  bool requireExplicit = false) {
 	// the dump of the conversion is not among the files of the executable, which are those of its backend
 	const testing::ProcessTemporaryDirectory temporary;
 	auto engine = testing::makeEngine(backend, [&](Options& options) {
 		options.setOption("dump.after_nir_conversion", true);
 		options.setOption("dump.console", false);
 		options.setOption("tracing.forceConstructRestarts", restarts);
+		options.setOption("tracing.requireExplicitControlFlow", requireExplicit);
 	});
 	engine.registerFunction(function)(0);
 	std::string nir;
@@ -1324,6 +1326,44 @@ TEST_CASE("Explicit control flow: snapshots are one per construct and per operat
 			    });
 			CHECK(small < none);
 		}
+	}
+}
+
+TEST_CASE("Explicit control flow: required, the same code is recorded with a snapshot per construct",
+          "[explicit-control-flow][statistics]") {
+	const auto engines = tracedEngines();
+	if (engines.empty()) {
+		SKIP("No compilation backend available");
+	}
+	const auto require = [](Options& options) {
+		options.setOption("tracing.requireExplicitControlFlow", true);
+	};
+	SECTION("results") {
+		checkAgainstOracle(engines, cfNested, cfNestedRef, {0, 1, 5}, require);
+		checkAgainstOracle(engines, cfWhileBreak, cfWhileBreakRef, {0, 7, 150}, require);
+		checkAgainstOracle(engines, cfForContinue, cfForContinueRef, {0, 1, 10}, require);
+		checkAgainstOracle(engines, cfOpsAfterBreak, cfOpsAfterBreakRef, {0, 3, 10}, require);
+		checkAgainstOracle(engines, cfAttributedLoops, cfAttributedLoopsRef, {0, 1, 7}, require);
+		checkAgainstOracle(engines, cfReturnNested, cfReturnNestedRef, {0, 3, 9}, require);
+		checkAgainstOracle(engines, cfReturnAll, cfReturnAllRef, {0, 1, 7, 30}, require);
+		checkAgainstOracle(engines, cfChainedIf, cfChainedIfRef, {-1, 0, 3, 100}, require);
+	}
+	SECTION("the NIR is the same") {
+		for (auto* function : {cfIfElse, cfValueIf, cfSumFor, cfWhileBreak, cfForContinue, cfNested, cfReturnNested,
+		                       cfReturnAll, cfChainedIf}) {
+			const auto nir = nirOf(function, engines.front(), false, true);
+			CHECK_FALSE(nir.empty());
+			CHECK(nir == nirOf(function, engines.front()));
+		}
+	}
+	SECTION("snapshots") {
+		auto engine = testing::makeEngine(engines.front(), require);
+		auto compiled = engine.registerFunction(cfChainedIf);
+		CHECK(compiled(3) == cfChainedIfRef(3));
+		auto stats = compiled.getStatistics();
+		REQUIRE(stats != nullptr);
+		CHECK(counter(*stats, "tracing.snapshots") == counter(*stats, "tracing.constructs"));
+		CHECK(counter(*stats, "tracing.replayedOperations") == 0);
 	}
 }
 

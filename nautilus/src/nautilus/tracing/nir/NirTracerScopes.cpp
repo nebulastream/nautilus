@@ -93,7 +93,7 @@ void NirTracer::initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit
 	session_ = parent.session_;
 	entryBlock_ = entry;
 	kind_ = ScopeKind::Region;
-	optimistic_ = false;
+	optimistic_ = session_->requireExplicit_;
 	lastBranchTag_ = nullptr; // of the scope before, maybe of another compilation, whose tags are gone
 	paused_ = false;
 	staticVars.clear();
@@ -185,6 +185,7 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 	if (!isFollowing()) {
 		// a region is an operation to its enclosing scope and a function to its own body: identified at its call site
 		key = recordSnapshot(true);
+		rejectImplicitLoop(key);
 		// if it exists, the same region call site in the same state: a loop around the region; checkTag has merged
 		if (!trace.checkTag(key) && !continueAfterMerge()) {
 			return;
@@ -341,6 +342,7 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
 	if (!isFollowing()) {
 		// the construct is an operation to its enclosing scope: the one snapshot it takes is the memo key
 		key = recordSnapshot(true);
+		rejectImplicitLoop(key);
 		if (!trace.checkTag(key) && !continueAfterMerge()) {
 			return;
 		}
@@ -396,6 +398,7 @@ void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& 
 	Snapshot key;
 	if (!isFollowing()) {
 		key = recordSnapshot(true);
+		rejectImplicitLoop(key);
 		if (!trace.checkTag(key) && !continueAfterMerge()) {
 			return;
 		}

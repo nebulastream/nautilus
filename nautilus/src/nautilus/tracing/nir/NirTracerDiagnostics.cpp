@@ -37,6 +37,27 @@ void NirTracer::locateHot(TracingDiagnostic& diagnostic) const {
 	}
 }
 
+void NirTracer::failImplicitBranch() {
+	// only for the location: an optimistic scope has no snapshots
+	const Tag* tag = state->tagRecorder.createTag();
+	fail(makeDiagnostic("NAUT-T010", "implicit branch",
+	                    "a val was converted to bool, which is a native branch (`if`, `while`, `for`, `?:`), and "
+	                    "tracing.requireExplicitControlFlow allows explicit control flow only",
+	                    "use If, While or For of nautilus/control_flow.hpp, or select", nullptr, tag));
+}
+
+void NirTracer::rejectImplicitLoop(const Snapshot& key) const {
+	if (!session_->requireExplicit_ || state->trace.tags.find(key) == nir::NONE) {
+		return;
+	}
+	fail(makeDiagnostic("NAUT-T010", "implicit loop",
+	                    "an explicit construct or a region() was reached again with the same call stack and the same "
+	                    "static values, which is a native loop, and tracing.requireExplicitControlFlow allows explicit "
+	                    "control flow only",
+	                    "use While or For of nautilus/control_flow.hpp, or a static_val as the loop variable to unroll",
+	                    nullptr, key.getTag()));
+}
+
 void NirTracer::fail(const TracingDiagnostic& diagnostic) const {
 	reportDiagnostic(diagnostic, session_->diagnosticsMode_);
 	// The exception unwinds the traced function and runs the destructors of its `val` objects, which trace. On a path

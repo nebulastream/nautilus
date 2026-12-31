@@ -39,6 +39,8 @@ target_link_options(nautilus-engine PRIVATE
         # 32-bit memory with the pages behind it. (Emscripten says that it may drop the mode. Without the option the
         # memory is a 64-bit one, and everything works too, slower.)
         -sMEMORY64=2 -Wno-deprecated
+        # nothing reads or writes files: dumps go to the console
+        -sFILESYSTEM=0
         --no-entry -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createNautilus
         # to pass strings and structs, and to give JavaScript functions to nautilus_build_call_native()
         -sEXPORTED_FUNCTIONS=_malloc,_free,${NAUTILUS_ENGINE_EXPORTS}
