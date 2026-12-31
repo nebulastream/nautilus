@@ -1,5 +1,4 @@
-// The direct NIR tracer (tracing/nir/NirTracer): golden pre-SSA dumps of a small corpus, calls, extension
-// operations and debug sections.
+// The direct NIR tracer (tracing/nir/NirTracer): calls, extension operations and debug sections.
 #include "Golden.hpp"
 #include "NirTracerCorpus.hpp"
 #include "nautilus/region.hpp"

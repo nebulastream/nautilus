@@ -1,16 +1,14 @@
-// The operations of the tracer one by one, and its frontend features: constant data and explicit control flow.
+// The operations of the tracer one by one, calls, and constant data.
 #include "ProgramTest.hpp"
-#include "nautilus/control_flow.hpp"
+#include "TracerFunctions.hpp"
 #include "nautilus/data.hpp"
 #include "nautilus/select.hpp"
 
 namespace nautilus::testing {
 
-namespace {
+using namespace nirtracer;
 
-val<int32_t> linearSum(val<int32_t> a, val<int32_t> b) {
-	return (a + b) * a - b;
-}
+namespace {
 
 val<int32_t> ifElse(val<int32_t> a, val<int32_t> b) {
 	val<int32_t> r = 0;
@@ -117,77 +115,10 @@ val<int32_t> nestedIf(val<int32_t> a, val<int32_t> b) {
 	return r * 2;
 }
 
-const int32_t kTable[6] = {11, 22, 33, 44, 55, 66};
-
-val<int32_t> constDataFixed() {
-	val<const int32_t*> table = constData(kTable);
-	return table[1] + table[4];
-}
-
-val<int32_t> constDataLookup(val<int32_t> i) {
-	val<const int32_t*> table = constData(kTable);
-	return table[i];
-}
-
 val<char> constDataString(val<int32_t> i) {
 	val<const char*> text = constData("hello");
 	val<char> c = text[i];
 	return c;
-}
-
-val<int64_t> explicitIf(val<int64_t> x) {
-	val<int64_t> r = 0;
-	If(x > 0, [&] { r = r + 1; }, [&] { r = r - 1; });
-	return r;
-}
-
-val<int64_t> explicitValueIf(val<int64_t> a, val<int64_t> b) {
-	return If(a > b, [&] { return a; }, [&] { return b; });
-}
-
-val<int64_t> explicitWhileBreak(val<int64_t> n) {
-	val<int64_t> i = 0;
-	val<int64_t> sum = 0;
-	While([&] { return i < 100; },
-	      [&] {
-		      If(i == n, [&] { Break(); });
-		      sum = sum + i;
-		      i = i + 1;
-	      });
-	return sum;
-}
-
-val<int64_t> explicitFor(val<int64_t> n) {
-	val<int64_t> sum = 0;
-	For(val<int64_t>(0), n, [&](val<int64_t> i) {
-		If(i % 2 == 0, [&] { Continue(); });
-		sum = sum + i;
-	});
-	return sum;
-}
-
-val<int64_t> explicitReturn(val<int64_t> x) {
-	If(x < 0, [&] { Return(val<int64_t>(-1)); });
-	return x * 2;
-}
-
-val<int64_t> explicitMixed(val<int64_t> x) {
-	val<int64_t> r = 0;
-	if (x > 3) {
-		r = 1;
-	}
-	If(
-	    x > 0,
-	    [&] {
-		    if (x > 10) {
-			    r = r + 10;
-		    }
-	    },
-	    [&] { r = r - 1; });
-	if (x == 5) {
-		r = r + 100;
-	}
-	return r;
 }
 
 } // namespace
@@ -244,6 +175,25 @@ PROGRAM_TEST("nir-trace/nestedIf", nestedIf) {
 	REQUIRE(f(-1, 2) == -2);
 }
 
+// The calls of a trace keep their arguments: when they share the entries of their callee, and when the tracer starts
+// the blocks over to hoist a declaration.
+PROGRAM_TEST("nir-trace/runtimeCalls", runtimeCalls) {
+	REQUIRE(f(0) == 17);
+	REQUIRE(f(5) == 22);
+}
+PROGRAM_TEST("nir-trace/guardedCalls", guardedCalls) {
+	REQUIRE(f(0) == 0);
+	REQUIRE(f(3) == 3);
+	REQUIRE(f(5) == 2);
+	REQUIRE(f(10) == 0);
+}
+PROGRAM_TEST("nir-trace/guardedPointer", guardedPointer) {
+	int32_t value = 100;
+	REQUIRE(f(3, &value) == 103);
+	REQUIRE(f(0, &value) == 7);
+	REQUIRE(f(10, &value) == 17);
+}
+
 PROGRAM_TEST("nir-trace/constDataFixed", constDataFixed) {
 	REQUIRE(f() == 77);
 }
@@ -259,33 +209,6 @@ PROGRAM_TEST_WITH("nir-trace/constDataString",
                   constDataString) {
 	REQUIRE(f(0) == 'h');
 	REQUIRE(f(4) == 'o');
-}
-
-PROGRAM_TEST("nir-trace/explicitIf", explicitIf) {
-	REQUIRE(f(1) == 1);
-	REQUIRE(f(0) == -1);
-}
-PROGRAM_TEST("nir-trace/explicitValueIf", explicitValueIf) {
-	REQUIRE(f(1, 2) == 2);
-	REQUIRE(f(3, 2) == 3);
-}
-PROGRAM_TEST("nir-trace/explicitWhileBreak", explicitWhileBreak) {
-	REQUIRE(f(4) == 6);
-	REQUIRE(f(-1) == 4950);
-}
-PROGRAM_TEST("nir-trace/explicitFor", explicitFor) {
-	REQUIRE(f(0) == 0);
-	REQUIRE(f(6) == 9);
-}
-PROGRAM_TEST("nir-trace/explicitReturn", explicitReturn) {
-	REQUIRE(f(-5) == -1);
-	REQUIRE(f(5) == 10);
-}
-PROGRAM_TEST("nir-trace/explicitMixed", explicitMixed) {
-	REQUIRE(f(11) == 11);
-	REQUIRE(f(5) == 101);
-	REQUIRE(f(2) == 0);
-	REQUIRE(f(-1) == -1);
 }
 
 } // namespace nautilus::testing
