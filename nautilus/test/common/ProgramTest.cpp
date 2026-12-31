@@ -137,6 +137,8 @@ namespace {
 void checkTrace(const std::string& name, const ProgramOptions& options, const std::function<void()>& wrapper) {
 	common::Arena arena;
 	engine::Options traceOptions;
+	// the reference files hold the trace of the fixed exploration order
+	traceOptions.setOption("tracing.exploreSeed", 0);
 	if (options.tweak) {
 		options.tweak(traceOptions);
 	}

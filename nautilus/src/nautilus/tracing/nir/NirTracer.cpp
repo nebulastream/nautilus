@@ -1,4 +1,5 @@
 #include "nautilus/tracing/nir/NirTracerParts.hpp"
+#include <cstdlib>
 
 namespace nautilus::tracing::nirtrace {
 
@@ -55,6 +56,10 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	setFoldStaticConstants(options.getOptionOrDefault("engine.foldStaticConstants", true));
 	recordCopySites_ = options.getOptionOrDefault("dump.copySites", false);
 	copyTags_.clear();
+	// `NAUTILUS_EXPLORE_SEED` is the seed of a function whose options set none (the tests set it per process)
+	const char* seedVariable = std::getenv("NAUTILUS_EXPLORE_SEED");
+	const int environmentSeed = seedVariable != nullptr && *seedVariable != '\0' ? std::atoi(seedVariable) : 0;
+	exploreSeed_ = static_cast<uint64_t>(options.getOptionOrDefault("tracing.exploreSeed", environmentSeed));
 	shortCircuit_ = options.getOptionOrDefault("tracing.shortCircuit", false);
 	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);
 	loops_.clear();
@@ -96,7 +101,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		TagRecorder tr(arena, ++lastRecorder_);
 		// kept by the thread: its tables survive from one function to the next
 		static thread_local PathExplorer explorer;
-		explorer.reset();
+		explorer.reset(exploreSeed_);
 		state.emplace(TraceScope {tr, trace, explorer, options});
 
 		if (regionState_) {
@@ -838,8 +843,10 @@ bool NirTracer::traceBool(TypedValueRef value, double probability) {
 		trace.meta[first].operands = operandsOf(JMP, value);
 		lastBranchTag_ = tag.getTag();
 		state->explorer.recorded(trace.conds, condIndex);
-		trace.setCurrentBlock(trueBlock);
-		return true;
+		const bool startsTrue = state->explorer.firstDirection();
+		trace.conds[condIndex].swapped = !startsTrue;
+		trace.setCurrentBlock(startsTrue ? trueBlock : falseBlock);
+		return startsTrue;
 	}
 	// a merge with a recorded branch, whose directions the pass may still flip, or a branch of the followed path
 	if (recording) {
@@ -850,8 +857,10 @@ bool NirTracer::traceBool(TypedValueRef value, double probability) {
 	}
 	const bool direction = followBranch(tag);
 	const auto& branch = trace.currentRecord();
-	trace.setCurrentBlock(direction ? branch.b : trace.conds[branch.c].falseBlock);
-	return direction;
+	// the explorer's direction is the side recorded first or the other one
+	const bool taken = direction != trace.conds[branch.c].swapped;
+	trace.setCurrentBlock(taken ? branch.b : trace.conds[branch.c].falseBlock);
+	return taken;
 }
 
 // ---- `&&` and `||`
@@ -1011,7 +1020,7 @@ bool NirTracer::followBranch(const Snapshot& tag) {
 			if (trace.tags.find(tag) != trace.currentRecordId()) {
 				diverged("a branch in another state");
 			}
-			direction = explorer.flip(trace.conds, cond);
+			direction = explorer.followOpen(trace.conds, cond) || explorer.flip(trace.conds, cond);
 		}
 	}
 	if (explorer.mode() == PathExplorer::Mode::Record) {

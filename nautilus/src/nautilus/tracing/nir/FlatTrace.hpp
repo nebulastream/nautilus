@@ -325,6 +325,9 @@ public:
 		bool falseExplored = false;
 		/// Its true side led back to it.
 		bool loops = false;
+		/// `PathExplorer` calls the side recorded first true: for a branch whose false side was recorded first
+		/// (`tracing.exploreSeed`), its directions are the other way round.
+		bool swapped = false;
 		/// The branch of a `&&` (`SHORT_CIRCUIT_AND`) or `||` (`SHORT_CIRCUIT_OR`) that skips the right operand. Both
 		/// of its sides are recorded by the pass that made it, so no pass decides it and `PathExplorer` never sees it.
 		uint8_t shortCircuit = 0;

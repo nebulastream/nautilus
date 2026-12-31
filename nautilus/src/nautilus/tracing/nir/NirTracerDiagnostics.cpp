@@ -6,6 +6,10 @@ namespace nautilus::tracing::nirtrace {
 
 TracingDiagnostic NirTracer::makeDiagnostic(const char* code, std::string title, std::string message, std::string hint,
                                             const SourceLocation* at, const Tag* tag) const {
+	if (session_->exploreSeed_ != 0 && code != nullptr && *code != '\0') {
+		// another seed explores other paths: the seed repeats this one
+		message += " (paths explored with tracing.exploreSeed=" + std::to_string(session_->exploreSeed_) + ")";
+	}
 	TracingDiagnostic diagnostic {code, title, std::move(message), std::move(hint), {}, 0, {}};
 	const auto& session = *session_->sessionState_;
 	diagnostic.function = session.currentFunctionName;

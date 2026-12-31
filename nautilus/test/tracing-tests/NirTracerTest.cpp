@@ -223,6 +223,8 @@ TEST_CASE("a trace records no debug data unless a debug option asks for it", "[n
 TEST_CASE("the instructions of a hoisted pointer constant keep their region", "[nir-tracer][debug]") {
 	engine::Options options;
 	options.setOption("debug", true);
+	// the order of the instructions checked here is the one of the fixed exploration order
+	options.setOption("tracing.exploreSeed", 0);
 	common::Arena arena;
 	const auto module = traceWith(options, arena, engine::details::createFunctionWrapper(pointerInRegion));
 	INFO(nir::print(module));

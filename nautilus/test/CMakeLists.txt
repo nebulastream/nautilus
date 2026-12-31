@@ -24,6 +24,9 @@ endif ()
 # the suppressions (the sanitizers have weak ones), so the linker would not take them from the library of the harness.
 add_library(nautilus-test-temporary-directory OBJECT common/ProcessTemporaryDirectory.cpp)
 target_link_libraries(nautilus-test-temporary-directory PRIVATE Catch2::Catch2)
+# The random exploration order of the tests (common/ExploreSeed.cpp), linked like the temporary directory.
+add_library(nautilus-test-explore-seed OBJECT common/ExploreSeed.cpp)
+target_link_libraries(nautilus-test-explore-seed PRIVATE Catch2::Catch2)
 
 # GCC 14 with AddressSanitizer reports a spurious -Wmaybe-uninitialized inside std::regex, an error in our builds.
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
@@ -45,6 +48,7 @@ function(nautilus_add_test target)
             "SOURCES;LIBRARIES;DEFINITIONS;INCLUDES;TEST_SPEC")
     add_executable(${target} ${TEST_SOURCES})
     target_link_libraries(${target} PRIVATE nautilus-test-harness nautilus-test-temporary-directory
+            nautilus-test-explore-seed
             nautilus-sanitizer-suppressions ${TEST_LIBRARIES})
     target_compile_definitions(${target} PRIVATE ${TEST_DEFINITIONS})
     target_include_directories(${target} BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${TEST_INCLUDES})

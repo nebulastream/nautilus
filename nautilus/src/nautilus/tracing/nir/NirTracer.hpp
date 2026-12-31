@@ -343,6 +343,7 @@ private:
 	bool recordSources_ = false;
 	std::vector<const Tag*> operationTags_;
 	void noteSource(uint32_t first);
+	uint64_t exploreSeed_ = 0;
 	/// `tracing.shortCircuit` (on the session's tracer).
 	bool shortCircuit_ = true;
 	/// Whether the `&&` or `||` of the marker @p marker evaluates its right operand whatever the left one is: what was

@@ -134,15 +134,17 @@ struct ContinueRun {
 };
 
 template <typename F>
-ContinueRun runContinuing(F fn, const std::string& backend = pinnedBackend()) {
-	auto engine = testing::makeEngine(backend);
+ContinueRun runContinuing(F fn, bool fixedOrder = false) {
+	auto engine = testing::makeEngine(pinnedBackend(), [&](Options& options) {
+		if (fixedOrder) {
+			// the passes that are counted are those of the fixed order; another order takes more
+			options.setOption("tracing.exploreSeed", 0);
+		}
+	});
 	auto function = engine.registerFunction(fn);
 	ContinueRun run {};
 	for (int64_t x = -3; x < 30; ++x) {
 		run.results.push_back(function(x));
-	}
-	if (backend == "interpreter") {
-		return run; // it traces nothing
 	}
 	auto stats = function.getStatistics();
 	REQUIRE(stats != nullptr);
@@ -168,9 +170,9 @@ TEST_CASE("Passes that go on after a merge explore several branches") {
 	    GENERATE(Case {"chain", rerunChain, 2}, Case {"nested", nestedBranches, 5}, Case {"loops", branchesInLoops, 2},
 	             Case {"returns", earlyReturns, 11}, Case {"regions", branchesAroundRegions, 0});
 	DYNAMIC_SECTION(name) {
-		const auto several = runContinuing(function);
-		// the interpreter runs the C++ function itself
-		CHECK(runContinuing(function, "interpreter").results == several.results);
+		const auto several = runContinuing(function, true);
+		// another order of the passes computes the same
+		CHECK(runContinuing(function).results == several.results);
 		if (passes != 0) {
 			CHECK(several.iterations == passes);
 		}
@@ -183,12 +185,14 @@ TEST_CASE("The passes over a chain of branches do not grow with its length") {
 	}
 	const int before = chainLength;
 	chainLength = 50;
-	const auto shorter = runContinuing(rerunChain);
+	const auto shorter = runContinuing(rerunChain, true);
 	chainLength = 400;
-	const auto longer = runContinuing(rerunChain);
-	const auto longerNested = runContinuing(nestedBranches);
+	const auto longer = runContinuing(rerunChain, true);
+	const auto longerNested = runContinuing(nestedBranches, true);
+	CHECK(runContinuing(rerunChain).results == longer.results);
+	CHECK(runContinuing(nestedBranches).results == longerNested.results);
 	chainLength = before;
-	const auto shorterNested = runContinuing(nestedBranches);
+	const auto shorterNested = runContinuing(nestedBranches, true);
 	CHECK(shorter.iterations == 2);
 	CHECK(longer.iterations == 2);
 	// a side with open branches inside is preferred, so the depth of the nesting counts and not the length

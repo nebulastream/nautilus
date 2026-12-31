@@ -70,6 +70,8 @@ engine::NautilusEngine makeLlvmIrEngine(bool enableIntrinsics, const OptionsTwea
 		// A fixed CPU instead of the features of this one, for which the loop vectorizer and other transforms that ask
 		// the target would make other IR.
 		options.setOption("mlir.targetCpu", "x86-64");
+		// the reference IR is the one of the fixed exploration order
+		options.setOption("tracing.exploreSeed", 0);
 		if (tweak) {
 			tweak(options);
 		}
