@@ -16,9 +16,9 @@ struct TracingStatistics {
 	uint64_t snapshots = 0;
 	/// Operations of the finished traces.
 	uint64_t operations = 0;
-	/// Traced calls that only returned a dummy because the pass was already finished: it had left the recording.
+	/// Traced calls that only returned a dummy because the pass was already finished (a control-flow merge).
 	uint64_t pausedOperations = 0;
-	/// Passes that left the recording, and their body by an exception instead of running it out
+	/// Passes that a merge finished and that left their body by an exception instead of running it out
 	/// (`tracing.unwindPausedPasses`), and scopes whose body swallowed that exception, which then run out their passes.
 	uint64_t unwoundPasses = 0;
 	uint64_t unwindFallbacks = 0;

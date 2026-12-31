@@ -181,6 +181,65 @@ val<int32_t> loopInWhile(val<int32_t> n) {
 	return sum;
 }
 
+/// The arm is recorded without snapshots up to the first branch, and the way out of the loop is a chain of true sides.
+val<int32_t> deepBreakInIf(val<int32_t> n) {
+	val<int32_t> i = 0;
+	If(n > 2, [&] {
+		while (true) {
+			bool found = true;
+			for (static_val<int> bit = 0; bit < 5; ++bit) {
+				i = i + 1;
+				if ((i + bit) % 7 < 6) {
+					continue;
+				}
+				found = false;
+				break;
+			}
+			if (found) {
+				break;
+			}
+		}
+	});
+	return i;
+}
+
+/// A pass that took both sides of the outer loop has open branches ahead of it in the inner ones.
+val<int32_t> branchesInLoops(val<int32_t> n) {
+	val<int32_t> sum = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		for (static_val<int> k = 0; k < 3; ++k) {
+			for (val<int32_t> j = 0; j < i; j = j + 1) {
+				if (j > k) {
+					if (j % 2 == 0) {
+						continue;
+					}
+					sum = sum + j;
+				} else if (j % 3 == 1) {
+					break;
+				}
+				sum = sum + 1;
+			}
+		}
+	}
+	return sum;
+}
+
+val<int32_t> loopInCondition(val<int32_t> n) {
+	val<int32_t> i = 0;
+	While(
+	    [&] {
+		    while (true) {
+			    if (i % 3 == 1) {
+				    break;
+			    }
+			    i = i + 1;
+		    }
+		    return i < n;
+	    },
+	    [&] { i = i + 1; });
+	return i;
+}
+
 #ifdef ENABLE_TRACING
 /// No branch ends the C++ loop: only the exception of `Return()` does, which the arm catches while it is traced.
 val<int32_t> explicitReturn(val<int32_t> n) {
@@ -201,6 +260,32 @@ val<int32_t> explicitReturnBehindBranch(val<int32_t> n) {
 		}
 		If(i > n, [&] { Return(i * 2); });
 	}
+}
+
+/// Every path through the construct leaves the function, so the body ends there.
+val<int32_t> everyArmReturns(val<int32_t> n) {
+	val<int32_t> i = n;
+	while (true) {
+		if (i % 3 == 0) {
+			i = i + 2;
+		}
+		If(i > 5, [&] { Return(i * 2); }, [&] { Return(i); });
+	}
+}
+
+/// The same loop in an arm that starts over: no branch ends the pass that is thrown away.
+val<int32_t> explicitReturnInArm(val<int32_t> n) {
+	val<int32_t> i = 0;
+	If(n < 50, [&] {
+		if (n > 3) {
+			i = i + 1;
+		}
+		while (true) {
+			i = i + 1;
+			If(i > n, [&] { Return(i * 2); });
+		}
+	});
+	return i;
 }
 #endif
 
@@ -237,7 +322,22 @@ PROGRAM_TEST("native-loop-exit-tests/loopInIf", loopInIf) {
 PROGRAM_TEST("native-loop-exit-tests/loopInWhile", loopInWhile) {
 	f.matchesInterpreter(someInts);
 }
+PROGRAM_TEST("native-loop-exit-tests/deepBreakInIf", deepBreakInIf) {
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/branchesInLoops", branchesInLoops) {
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/loopInCondition", loopInCondition) {
+	f.matchesInterpreter(someInts);
+}
 #ifdef ENABLE_TRACING
+PROGRAM_TEST("native-loop-exit-tests/everyArmReturns", everyArmReturns) {
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/explicitReturnInArm", explicitReturnInArm) {
+	f.matchesInterpreter(someInts);
+}
 PROGRAM_TEST("native-loop-exit-tests/explicitReturn", explicitReturn) {
 	REQUIRE(f(9) == 20);
 	f.matchesInterpreter(someInts);

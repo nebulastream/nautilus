@@ -99,7 +99,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		TagRecorder tr(arena, ++lastRecorder_);
 		// kept by the thread: its tables survive from one function to the next
 		static thread_local PathExplorer explorer;
-		explorer.reset(continueAfterMerge_);
+		explorer.reset(continueAfterMerge_, checkOperands_);
 		state.emplace(TraceScope {tr, trace, explorer, options});
 
 		if (regionState_) {
@@ -189,8 +189,11 @@ void NirTracer::resume() {
 		activeDestructors.clear();
 	}
 	paused_ = false;
-	passAborted_ = false;
-	pausedBranches_ = 0;
+	wayOut_ = nir::NONE;
+	pausedSteps_ = 0;
+	if (walk_.used()) [[unlikely]] {
+		walk_.reset(); // its tags go with the arena of the compilation
+	}
 	syncAlive();
 }
 
@@ -270,7 +273,7 @@ void NirTracer::runScope(std::function<void()>& body) {
 		try {
 			body();
 		} catch (const PausedPass&) {
-			// an explicit exit, an endless loop, or a pass that left the recording (R4); this scope's pass ends here
+			// the pass was finished by a merge and unwound (R4); this scope's pass ends here
 			unwindThrown_ = false;
 		}
 		if (unwindThrown_) {
@@ -282,9 +285,6 @@ void NirTracer::runScope(std::function<void()>& body) {
 		}
 		if (parent_ == nullptr) {
 			endPass();
-		}
-		if (!passAborted_) {
-			explorer.reachedEnd(state->trace.conds, passPosition());
 		}
 		if (optimistic_ && session_->forceRestarts_) {
 			restart_ = true; // the test mode: every optimistic scope starts over once, to exercise the rollback
@@ -324,14 +324,95 @@ void NirTracer::pauseAndUnwind() {
 	}
 }
 
-void NirTracer::leaveRecording() {
-	passAborted_ = true;
+uint32_t NirTracer::endBlock() const {
+	if (parent_ == nullptr) {
+		return nir::NONE;
+	}
+	return kind_ == ScopeKind::LoopHeader ? session_->loops_.back().bodyBlock : regionState_->exitBlock;
+}
+
+bool NirTracer::pauseOnWayOut() {
+	const auto block = state->trace.currentBlock();
+	if (!unwindEnabled_) {
+		if (!state->trace.findWay(block, endBlock(), FlatTrace::Goal::End)) {
+			return false;
+		}
+		wayOut_ = block;
+	}
 	pauseAndUnwind();
+	return true;
+}
+
+__attribute__((noinline)) TypedValueRef& NirTracer::followNoFurther(uint32_t operation) {
+	if (operation == nir::NONE) {
+		// the body left the recording: host state that no static_val tracks differs between the paths that merged. The
+		// pass ends here, as it would have at the merge.
+		pauseAndUnwind();
+		return dummyRef_;
+	}
+	if (stopFollowing()) {
+		return dummyRef_;
+	}
+	++session_->stats_.replayedOperations;
+	result_ = state->trace.consumeOperation();
+	return result_;
+}
+
+bool NirTracer::stopFollowing() {
+	if (pauseOnWayOut()) {
+		return true;
+	}
+	// twice the recording: a way that visits no operation twice, and one round of a cycle before it
+	if (!state->explorer.extend(2 * state->trace.recs.size())) {
+		leaveEndlessLoop();
+	}
+	return false;
 }
 
 void NirTracer::leaveEndlessLoop() {
-	passAborted_ = true;
 	throw finishPass();
+}
+
+bool NirTracer::pausedBranch() {
+	if (wayOut_ != nir::NONE) {
+		auto& trace = state->trace;
+		const auto cond = trace.branchAhead(wayOut_, endBlock());
+		if (cond != nir::NONE && trace.conds[cond].leadsOut) {
+			const bool direction = trace.conds[cond].wayOut;
+			wayOut_ = direction ? trace.recs[trace.blocks[wayOut_].ops.back()].b : trace.conds[cond].falseBlock;
+			return direction;
+		}
+		wayOut_ = nir::NONE; // past the end of the recording: a destructor, or host state that no static_val tracks
+	}
+	countPaused();
+	// False ends `while (c)`, and most bodies: it costs nothing. The walk takes a snapshot per branch.
+	constexpr uint32_t PATIENCE = 16, MAX_IDLE = 1024;
+	if (pausedSteps_ <= PATIENCE) {
+		return false;
+	}
+	if (walk_.idle() > MAX_IDLE) {
+		endPausedPass();
+	}
+	// without the values alive, which a paused pass does not count
+	return walk_.next({state->tagRecorder.createTag(), hashStaticVector(staticVars)});
+}
+
+void NirTracer::countPaused() {
+	constexpr uint32_t MAX_PAUSED_STEPS = 1u << 20;
+	if (++pausedSteps_ == MAX_PAUSED_STEPS) {
+		endPausedPass();
+	}
+}
+
+void NirTracer::endPausedPass() {
+	if (restart_) {
+		leaveEndlessLoop(); // the next pass of the scope records the loop
+	}
+	fail(makeDiagnostic("NAUT-T007", "path leaves its recording",
+	                    "the traced function did something else than what was recorded for the same path, and then "
+	                    "did not end",
+	                    "track C++ state that a traced branch or a loop changes with a static_val, or keep it in a val",
+	                    nullptr, lastBranchTag_));
 }
 
 PausedPass NirTracer::finishPass() {
@@ -351,9 +432,7 @@ Snapshot NirTracer::recordSnapshot(bool force) {
 
 void NirTracer::checkOperands(uint32_t operation, uint32_t operands) {
 	const auto& recorded = state->trace.meta[operation];
-	// a pass that is thrown away (`requestRestart`) says nothing: the next one compares
-	if (recorded.operands == operands || recorded.operands == 0 || operands == 0 || !session_->checkOperands_ ||
-	    restart_) {
+	if (recorded.operands == operands || recorded.operands == 0 || operands == 0 || !session_->checkOperands_) {
 		return;
 	}
 	fail(makeDiagnostic(
@@ -806,40 +885,27 @@ void NirTracer::traceAssignment(TypedValueRef target, TypedValueRef source, Type
 			checkOperands(existing, operands());
 		}
 		trace.checkTag(tag); // merges
-		continueAfterMerge();
-		follow(operands);
+		if (continueAfterMerge()) {
+			follow(operands);
+		}
 		return;
 	}
 	noteSource(trace.recordOperation(instruction(NOp::Assign, TypeId::Void, target.ref, source.ref), tag, Type::v,
 	                                 operands()));
 }
 
-bool NirTracer::pausedBranch() {
-	++session_->stats_.pausedOperations;
-	// There is no recording to take the direction from. False ends `while (c)`, but not `while (true)` with a `break`.
-	constexpr uint32_t MAX_PAUSED_BRANCHES = 1u << 20;
-	if (++pausedBranches_ == MAX_PAUSED_BRANCHES) {
-		fail(makeDiagnostic("NAUT-T007", "path leaves its recording",
-		                    "the traced function did something else than what was recorded for the same path, and then "
-		                    "did not end",
-		                    "track C++ state that a traced branch or a loop changes with a static_val, or keep it in a "
-		                    "val",
-		                    nullptr, lastBranchTag_));
-	}
-	return false;
-}
-
 bool NirTracer::traceBool(TypedValueRef value, double probability) {
 	if (paused_) {
+		++session_->stats_.pausedOperations;
 		return pausedBranch();
 	}
 	if (optimistic_) {
 		// an implicit branch in a scope that records without snapshots: the scope starts over with them (01 §5.2)
 		requestRestart();
+		return pausedBranch();
 	}
 	auto& trace = state->trace;
 	const bool recording = !isFollowing();
-	state->explorer.at(passPosition());
 	// The snapshot of an open branch that a pass reaches after a merge is compared with the one it was recorded with,
 	// and a tag holds the address of this call, so both have to come from one place in the machine code too. A
 	// condition around the call lets a compiler copy it per path (clang 22 does): it is unconditional.
@@ -863,16 +929,18 @@ bool NirTracer::traceBool(TypedValueRef value, double probability) {
 		return true;
 	}
 	// a merge with a recorded branch, whose directions the pass may still flip, or a branch of the followed path
-	if (recording) {
-		continueAfterMerge();
+	if (recording && !continueAfterMerge()) {
+		return pausedBranch();
 	}
 	if (state->explorer.mode() == PathExplorer::Mode::Continue && trace.atBranch()) {
 		checkOperands(trace.currentRecordId(), operandsOf(JMP, value));
 	}
 	const auto direction = followBranch(tag);
 	if (!direction) {
-		leaveRecording();
-		return false;
+		if (!paused_) {
+			pauseAndUnwind(); // the body left the recording
+		}
+		return pausedBranch();
 	}
 	const auto& branch = trace.currentRecord();
 	trace.setCurrentBlock(*direction ? branch.b : trace.conds[branch.c].falseBlock);
@@ -1013,10 +1081,6 @@ __attribute__((noinline)) Snapshot NirTracer::branchSnapshot(bool needed) {
 	return needed ? recordSnapshot() : Snapshot();
 }
 
-uint64_t NirTracer::passPosition() const {
-	return state->trace.recs.size() + session_->stats_.replayedOperations;
-}
-
 std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
 	auto& trace = state->trace;
 	auto& explorer = state->explorer;
@@ -1031,16 +1095,22 @@ std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
 			return std::nullopt;
 		}
 		const auto cond = trace.currentRecord().c;
-		if (trace.conds[cond].falseExplored || explorer.passesBy(trace.conds[cond])) {
+		if (trace.conds[cond].falseExplored) {
 			if (!explorer.pass(trace.conds, cond, direction)) {
-				// this pass recorded both sides, and none has got from here to the end yet
-				const auto side = trace.shortestWayOut(trace.currentBlock(),
-				                                       parent_ != nullptr ? regionState_->exitBlock : nir::NONE);
-				if (!side) {
-					leaveEndlessLoop();
+				// The pass took both sides. It goes on if an open branch is ahead, which saves the pass that would
+				// replay the path to it, and is over otherwise.
+				using Goal = FlatTrace::Goal;
+				const auto block = trace.currentBlock();
+				if (!explorer.seeksOpenBranch() || !trace.findWay(block, endBlock(), Goal::OpenBranch)) {
+					if (pauseOnWayOut()) {
+						return std::nullopt;
+					}
+					if (!trace.findWay(block, endBlock(), Goal::Any)) {
+						leaveEndlessLoop();
+					}
 				}
-				direction = *side;
-				explorer.take(trace.conds, cond, direction);
+				explorer.setRoute(trace.way);
+				explorer.pass(trace.conds, cond, direction);
 			}
 		} else {
 			// The false side is recorded from here on, so the state has to be the one the branch was recorded in. It is
