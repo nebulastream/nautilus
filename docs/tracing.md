@@ -226,8 +226,13 @@ and `tracing.copies.{construct,assign,explicit}`.
 * What the arms of a branch do to host state has to be tracked (`static_val`) or not matter behind the branch. A pass
   that goes on after a merge brings the state of another arm along. Before it records
   a missing side, the tracer compares the state with the one the branch was recorded in, and if they differ it ends the
-  pass and replays the branch from the start. If it reaches a recorded operation with other operands, the compilation fails
-  (`NAUT-T006`); other differences of host state go unnoticed. `tracing.continueAfterMerge=false` ends every pass at its first merge.
+  pass and replays the branch from the start. If it reaches a recorded operation with other operands or constants, or goes on
+  differently, the paths merged that must not. The function is traced again, now with one flipped branch per pass, which
+  tells the branch that made the difference. The direction it went is then a part of every snapshot behind it, as if a
+  `static_val` held it, so its paths stay apart. Further passes compare the result with other combinations of directions.
+  `tracing.pathSplits` in the statistics counts these branches; with more than `tracing.maxPathSplits` the compilation fails
+  (`NAUT-T006`). [control-flow.md](control-flow.md#selecting-a-value-without-a-branch) lists what goes unnoticed.
+  `tracing.continueAfterMerge=false` ends every pass at its first merge.
 * While a pass is paused, a `val<T>` operation does one flag check and no bookkeeping.
 * `tracing.unwindPausedPasses=true` ends a finished pass at once with a private exception that its scope catches, so
   `tracing.pausedOperations` is about 0. User code that swallows it with `catch (...)` is detected

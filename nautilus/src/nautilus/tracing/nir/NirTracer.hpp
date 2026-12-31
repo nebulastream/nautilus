@@ -146,12 +146,31 @@ private:
 	TypedValueRef& follow();
 	/// The same, and compares @p operands (a function that returns their hash) with the recorded ones after a merge.
 	template <typename Operands>
-	__attribute__((always_inline)) inline TypedValueRef& follow(Operands&& operands);
-	/// Takes @p operation, which is the next one of the recording, after a merge; NONE ends the pass.
+	__attribute__((always_inline)) inline TypedValueRef& follow(Operands&& operands,
+	                                                            const OperandConstants& constants = {});
+	/// Takes @p operation, which is the next one of the recording, after a merge; NONE is a conflict.
 	TypedValueRef& followTo(uint32_t operation);
-	/// Fails (NAUT-T006) if @p operation was recorded with other operands than those with the hash @p operands: the
-	/// merge would drop the ones of this path.
-	void checkOperands(uint32_t operation, uint32_t operands);
+	/// Whether @p operation was recorded with the operands that have the hash @p operands. If not, the merge would drop
+	/// the ones of this path: a conflict.
+	bool checkOperands(uint32_t operation, uint32_t operands);
+	/// This pass merges at @p operation, whose constant operands become variables if they are not @p constants: each
+	/// path writes its own behind its last branch. That they differ means that the C++ state does, which may come from
+	/// an earlier branch and matter elsewhere too, so the explorer is told to compare more.
+	void checkConstants(uint32_t operation, const OperandConstants& constants);
+	/// A constant that a `val` is made of, in a pass that goes on after a merge.
+	TypedValueRef& followConstant(Type type, const ConstantLiteral& value);
+	/// This pass merged with a path that has other C++ state, which a snapshot does not see: the pass ends, and what
+	/// was recorded, up to the record @p operation, is wrong. The function is traced again, first carefully, to find
+	/// the branch that separated the two, and then with the direction of that branch as a part of the snapshots, like a
+	/// `static_val`: its paths merge no more, and each has code of its own. If there is no such branch, or too many,
+	/// the compilation fails (NAUT-T006). Never throws an error itself, since the operation may be the one of a
+	/// destructor.
+	void conflict(uint32_t operation = nir::NONE);
+	/// Identifies the branch with the call stack @p tag and the static values with the hash @p statics in every trace
+	/// of the function.
+	static uint64_t siteOf(const Tag* tag, uint64_t statics);
+	/// The pass goes to the side @p direction of the branch @p cond.
+	void noteSide(uint32_t cond, bool direction);
 	/// The pass reached recorded operations (`FlatTrace::checkTag` merged). True if it follows them from here to the
 	/// next open branch (`PathExplorer`); otherwise the pass is over, and paused.
 	bool continueAfterMerge();
@@ -348,6 +367,19 @@ private:
 	bool continueAfterMerge_ = true;
 	/// `tracing.checkOperands` (on the session's tracer).
 	bool checkOperands_ = true;
+	/// `tracing.maxPathSplits` (on the session's tracer).
+	uint32_t maxPathSplits_ = 4;
+	/// What the traced function needs after the pass that just ended (on the session's tracer): nothing, to be traced
+	/// again with one more of `splitSites_`, or to fail.
+	enum class Outcome : uint8_t { Traced, Split, Conflict };
+	Outcome outcome_ = Outcome::Traced;
+	/// The function is traced again after a conflict, carefully (on the session's tracer, see `PathExplorer::reset`).
+	bool careful_ = false;
+	/// The branches of the function whose sides are kept apart (on the session's tracer, see `conflict`).
+	std::vector<uint64_t> splitSites_;
+	/// The side that the pass took last at each of those that it reached, and their hash, a part of every snapshot.
+	std::vector<std::pair<uint64_t, bool>> sides_;
+	uint64_t sidesHash_ = 0;
 	/// `tracing.shortCircuit` (on the session's tracer).
 	bool shortCircuit_ = true;
 	/// Whether the `&&` or `||` of the marker @p marker evaluates its right operand whatever the left one is: what was

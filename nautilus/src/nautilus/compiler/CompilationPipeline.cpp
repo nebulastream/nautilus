@@ -132,6 +132,7 @@ void recordTracingStatistics(CompilationStatistics& statistics, const tracing::T
 		s.set("tracing.rerun.share", passes > 0 ? t.rerunMs / passes : 0.0);
 		s.set("tracing.unwoundPasses", static_cast<int64_t>(t.unwoundPasses));
 		s.set("tracing.unwindFallbacks", static_cast<int64_t>(t.unwindFallbacks));
+		s.set("tracing.pathSplits", static_cast<int64_t>(t.pathSplits));
 		s.set("tracing.constructs", static_cast<int64_t>(t.constructs));
 		s.set("tracing.constructRestarts", static_cast<int64_t>(t.constructRestarts));
 		s.set("tracing.shortCircuits", static_cast<int64_t>(t.shortCircuits));

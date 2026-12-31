@@ -102,7 +102,7 @@ void NirTracer::initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit
 	region.exitBlock = exit;
 	region.attributes = attributes;
 	region.exitSnapshot.reset();
-	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_);
+	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_, session_->careful_);
 	state.emplace(TraceScope {recorder, parent.state->trace, region.explorer, parent.state->options});
 }
 
@@ -137,9 +137,12 @@ void NirTracer::traceScopeExit() {
 		return;
 	}
 	auto snapshot = recordSnapshot();
+	// the paths that are kept apart inside of the scope still leave it in one state
+	const auto alive =
+	    sidesHash_ == 0 ? snapshot : Snapshot(snapshot.getTag(), hashStaticVector(staticVars) ^ aliveVars.hash());
 	if (!region.exitSnapshot.has_value()) {
-		region.exitSnapshot = snapshot;
-	} else if (*region.exitSnapshot != snapshot) {
+		region.exitSnapshot = alive;
+	} else if (*region.exitSnapshot != alive) {
 		fail(makeDiagnostic("NAUT-T004", "state differs at the end of " + whatIsLeft(),
 		                    "the state alive at the end of the body differs between the paths through it, so what "
 		                    "escapes the body would depend on which path was explored last",
@@ -187,7 +190,7 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 		// memoized replay: the body was fully explored when it was first reached, so it is skipped
 		if (!skipRecordedScope()) {
 			if (state->explorer.mode() == PathExplorer::Mode::Continue) {
-				pauseAndUnwind(); // see `follow`
+				conflict(state->trace.recordAhead()); // see `followTo`
 				return;
 			}
 			throw RuntimeException("Invalid region() " + attributes.toString() + describeCurrentFunction() +
@@ -225,6 +228,11 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 
 	// the body may have released or re-keyed destructors this scope registered; take the updated list back
 	activeDestructors = std::move(child.activeDestructors);
+	if (session_->outcome_ != Outcome::Traced) {
+		child.state.reset();
+		pauseAndUnwind(); // the function is traced again
+		return;
+	}
 
 	if (trace.blocks[exit].preds.empty()) {
 		throw RuntimeException("Invalid region() " + attributes.toString() + describeCurrentFunction() +
@@ -281,7 +289,7 @@ void NirTracer::initConstructScope(NirTracer& parent, uint32_t entry, uint32_t e
 	region.exitBlock = exit;
 	region.attributes = {};
 	region.exitSnapshot.reset();
-	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_);
+	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_, session_->careful_);
 	state.emplace(TraceScope {recorder, parent.state->trace, region.explorer, parent.state->options});
 }
 
@@ -303,6 +311,9 @@ void NirTracer::runConstructScope(std::function<void()>& scopeBody, uint32_t ent
 	// the scope may have released or re-keyed destructors this scope registered; take the updated list back
 	activeDestructors = std::move(child.activeDestructors);
 	child.state.reset();
+	if (session_->outcome_ != Outcome::Traced) {
+		throw finishPass(); // the function is traced again
+	}
 }
 
 void NirTracer::requestRestart() {
@@ -317,7 +328,7 @@ void NirTracer::restartScope() {
 	restart_ = false;
 	auto& region = regionState();
 	region.exitSnapshot.reset();
-	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_);
+	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_, session_->careful_);
 	// the restarting pass is paused, and not an explored path
 	--session_->stats_.iterations;
 	++session_->stats_.constructRestarts;

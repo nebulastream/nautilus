@@ -139,32 +139,42 @@ val<int64_t> clampToZero(val<int64_t> x) {
 ```
 
 A native `c ? x : y` works where its value initializes a `val`. As an operand it does not, because it only picks which of
-the two variables the operation refers to, and both paths share the operation. The compilation fails with `NAUT-T006`:
+the two variables the operation refers to, and both paths share the operation. The tracer notices that and keeps the paths
+apart: each gets code of its own up to the end of the function. That is right, but it is more code, and with more than
+`tracing.maxPathSplits` such branches in a function (default 4) the compilation fails with `NAUT-T006`:
 
 ```cpp
 val<int64_t> picked(val<bool> c, val<int64_t> x, val<int64_t> y) {
-    // return 1 + (c ? x : y);      // NAUT-T006
+    // return 1 + (c ? x : y);      // everything from here on twice
     val<int64_t> value = c ? x : y; // a copy, or select(c, x, y)
     return 1 + value;
 }
 ```
 
-A literal can differ per path, as in `x + (c ? 5 : 11)`, but only where the operation that takes it is the first one after
-the branch. The paths merge at the first operation they share, and a plain C++ value that differs between them behind that
-point is not noticed: the compiled function uses the one of the first path on both. C++ does not say which operand of `+` is
-evaluated first, so `x * 3 + (c ? 5 : 11)` may pick its literal before the multiplication. Initialize a `val` with the
-literal, or use `select`:
+A literal can differ per path, as in `x + (c ? 5 : 11)`. It costs nothing where the operation that takes it is the first one
+after the branch. Behind another operation it keeps the paths apart too. C++ does not say which operand of `+` is evaluated
+first, so `x * 3 + (c ? 5 : 11)` may pick its literal before the multiplication. Initialize a `val` with the literal, or use
+`select`:
 
 ```cpp
 val<int64_t> scaled(val<bool> c, val<int64_t> x) {
-    // return x * 3 + (c ? 5 : 11);  // may add 5 on both paths
+    // return x * 3 + (c ? 5 : 11);  // may have the rest of the function twice
     val<int64_t> offset = c ? 5 : 11; // or select(c, val<int64_t>(5), val<int64_t>(11))
     return x * 3 + offset;
 }
 ```
 
-The check does not see a reference such as `const auto& r = c ? x : y` that is used only in the body of a `region()` or an
-explicit construct, because that body is traced once.
+The same holds for a plain C++ variable that a branch on a `val` sets: a `static_val` keeps it a part of what the tracer
+compares, without a second trace.
+
+The check does not see
+
+- a reference such as `const auto& r = c ? x : y`, or a plain variable, that is used only in the body of a `region()` or an
+  explicit construct, because that body is traced once;
+- a plain variable that an arm of an explicit `If` sets: C++ runs both arms, one after the other;
+- a plain variable that a loop over a `val` changes in every iteration, because the tracer follows the body once;
+- a difference on a path that the tracer did not follow. It takes each side of each branch, not every combination of them.
+  Only once it has found a difference does it compare more of them, and the second iteration of loops.
 
 ## How It Works
 
