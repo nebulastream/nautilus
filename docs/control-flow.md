@@ -202,14 +202,47 @@ val<int64_t> clampedSum(val<int64_t*> data, val<int64_t> n, val<int64_t> limit) 
 | `If(c, then)`, `If(c, then, else)` | a branch; the arms are lambdas |
 | `val<T> v = If(c, [&] { return a; }, [&] { return b; })` | the value form: only the taken arm is evaluated |
 | `While(cond, body)` | `cond` returns a fresh `val<bool>` |
-| `While(…, attributes)`, `For(…, attributes)` | the same loop with `LoopAttributes`, see below |
+| `While(…, attributes)`, `For(…, attributes)`, `ForEach(…, attributes)` | the same loop with `LoopAttributes`, see below |
 | `annotateLoop(attributes)` | the `LoopAttributes` of the native loop whose body it is called in, see below |
 | `For(begin, end, body)`, `For(begin, end, step, body)` | a counted loop over `[begin, end)`; `body` gets the index |
 | `For(init, cond, step, body)` | the three-clause loop |
-| `Break()`, `Continue()` | leave the innermost explicit loop, or start its next iteration (`For` runs the step first) |
+| `ForEach(range, body)` | a loop over the elements of a range; `body` gets the element, see below |
+| `ForEach(first, last, body)` | the same over iterators; `body` gets the iterator |
+| `Break()`, `Continue()` | leave the innermost explicit loop, or start its next iteration (`For` and `ForEach` run the step first) |
 | `Return(v)` | return `v` from the traced function; the function still needs its own `return` for C++ |
 
-**Loop attributes.** `While` and every `For` take a `LoopAttributes` as their last argument: what you know about the
+**Ranges.** `ForEach` is the range-based `for` without the traced branch per iteration. The range has `begin()` and
+`end()`, as members or as functions found by their argument, and its iterators have `*`, `++` and a `!=` that returns a
+`val<bool>`. The end can have a type of its own. The vector of the [std plugin](std-plugin.md) is such a range:
+
+<!-- example: given val<std::vector<int64_t>>& values -->
+```cpp
+#include <nautilus/std/vector.h>
+
+val<int64_t> sum = 0;
+ForEach(values, [&](val<int64_t> value) {
+    If(value < 0, [&] { Continue(); });
+    sum = sum + value;
+});
+```
+
+With two iterators the body gets the iterator instead of the element, for a loop that starts at a saved position or keeps
+the position of an element. The loop advances a copy of the first iterator, and takes the end once:
+
+<!-- example: given val<std::vector<int64_t>>& values -->
+```cpp
+val<int64_t> duplicates = 0;
+ForEach(values.begin(), values.end(), [&](auto& first) {
+    auto next = first;
+    ++next;
+    ForEach(next, values.end(), [&](auto& second) { If(*first == *second, [&] { duplicates = duplicates + 1; }); });
+});
+```
+
+A range whose `!=` returns a `bool`, such as a `std::vector<val<T>>`, has a length that is known while tracing. `ForEach`
+does not compile for it: a C++ loop over a [`static_val` or `static_iterable`](static-val.md) unrolls it.
+
+**Loop attributes.** `While`, `ForEach` and every `For` take a `LoopAttributes` as their last argument: what you know about the
 loop, or want for it, that the compiler cannot find in the loop itself. Without it only the options of the engine say
 such things, for every loop of a module at once.
 

@@ -6,6 +6,7 @@
 #include "nautilus/val.hpp"
 #include <concepts>
 #include <functional>
+#include <iterator>
 #include <source_location>
 #include <type_traits>
 
@@ -23,6 +24,7 @@
  *   For(val<int32_t>(0), n, [&](val<int32_t> i) { sum = sum + i; });
  *   While([&] { return a != b; }, [&] { If(a > b, [&] { Break(); }); ... });
  *   For(val<int64_t>(0), n, [&](val<int64_t> i) { out[i] = in[i] * 2; }, LoopAttributes {.noOverlap = true});
+ *   ForEach(list, [&](val<int64_t> element) { sum = sum + element; });
  * @endcode
  *
  * Each construct emits its blocks directly. The arms, the loop header, the body and the step are scopes of their own,
@@ -294,6 +296,82 @@ void For(InitFn&& init, CondFn&& cond, StepFn&& step, BodyFn&& body, const LoopA
 	cf_detail::requireNoResult<std::invoke_result_t<BodyFn&>>();
 	init();
 	cf_detail::loop(cond, &step, body, attributes);
+}
+
+namespace cf_detail {
+/// An iterator and its end that a traced loop can use: whether they differ is only known when the compiled code runs.
+template <typename Iterator, typename Sentinel>
+concept traced_iteration = requires(Iterator& iterator, const Sentinel& last) {
+	{ iterator != last } -> std::same_as<val<bool>>;
+	++iterator;
+	*iterator;
+};
+
+/// `begin(range)` and `end(range)`, as the range-based `for` finds them. An argument without them drops the overload.
+namespace range_access {
+using std::begin;
+using std::end;
+
+template <typename Range>
+auto first(Range& range) -> decltype(begin(range)) {
+	return begin(range);
+}
+template <typename Range>
+auto last(Range& range) -> decltype(end(range)) {
+	return end(range);
+}
+} // namespace range_access
+} // namespace cf_detail
+
+/**
+ * @brief Explicit loop over the iterators in [@p first, @p last): `for (; first != last; ++first) body(first)`.
+ *
+ * For a loop that needs the iterator itself, such as one that starts at a saved position or keeps the position of an
+ * element. @p last can have another type than @p first.
+ *
+ * @param first The first iterator. The loop advances a copy of it.
+ * @param last The end. It is not evaluated again: the body must not move it.
+ * @param bodyFn Callable emitting the loop body, called with a reference to the iterator.
+ * @param attributes What the author says about the loop.
+ */
+template <typename Iterator, typename Sentinel, typename BodyFn>
+    requires std::invocable<BodyFn&, Iterator&>
+void ForEach(Iterator first, Sentinel last, BodyFn&& bodyFn, const LoopAttributes& attributes = {}) {
+	cf_detail::requireNoResult<std::invoke_result_t<BodyFn&, Iterator&>>();
+	static_assert(cf_detail::traced_iteration<Iterator, Sentinel>,
+	              "ForEach needs an iterator with `*`, `++` and a `!=` that returns a val<bool>. Where `!=` returns a "
+	              "bool, as for a std::vector, the length is known while tracing: use a C++ loop over a static_val or "
+	              "static_iterable, which is unrolled");
+	auto condFn = [&]() {
+		return first != last;
+	};
+	auto stepFn = [&]() {
+		++first;
+	};
+	auto body = [&]() {
+		bodyFn(first);
+	};
+	cf_detail::loop(condFn, &stepFn, body, attributes);
+}
+
+/**
+ * @brief Explicit loop over the elements of a range: `for (auto&& element : range) body(element)`.
+ *
+ * A native range-based `for` over such a range is a traced branch per iteration, which the tracer explores by running
+ * the function again.
+ *
+ * @param range An object with `begin()` and `end()`, as members or found by their argument. Their iterators have `*`,
+ * `++` and a `!=` that returns a `val<bool>`; the end can have a type of its own.
+ * @param bodyFn Callable emitting the loop body, called with `*iterator`.
+ * @param attributes What the author says about the loop.
+ */
+template <typename Range, typename BodyFn>
+    requires requires(Range& range, BodyFn& body) { body(*cf_detail::range_access::first(range)); }
+void ForEach(Range&& range, BodyFn&& bodyFn, const LoopAttributes& attributes = {}) {
+	cf_detail::requireNoResult<decltype(bodyFn(*cf_detail::range_access::first(range)))>();
+	ForEach(
+	    cf_detail::range_access::first(range), cf_detail::range_access::last(range),
+	    [&](auto& iterator) { bodyFn(*iterator); }, attributes);
 }
 
 /**

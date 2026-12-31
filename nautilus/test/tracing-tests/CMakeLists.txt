@@ -3,6 +3,7 @@ nautilus_add_test(nautilus-tracing-unit-tests SOURCES
         ArenaTest.cpp
         ChunkPoolTest.cpp
         FlatTraceTest.cpp
+        ForEachTraceTest.cpp
         NirTracerFrontendTest.cpp
         NirTracerPointersTest.cpp
         NirTracerTest.cpp
