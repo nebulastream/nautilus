@@ -4,9 +4,11 @@
 #include <cstdio>
 #include <exception>
 #include <nautilus/Engine.hpp>
+#include <nautilus/RuntimeBinding.hpp>
 #include <nautilus/aot/Emit.hpp>
 #include <nautilus/data.hpp>
 #include <nautilus/function.hpp>
+#include <nautilus/nautilus_function.hpp>
 #include <nautilus/val_func.hpp>
 
 using namespace nautilus;
@@ -60,6 +62,31 @@ val<double> quotient(val<double> a, val<float> b) {
 	return a / val<double>(b);
 }
 
+/// The state that the kernels of the modules `stateful` and `single` have; the objects of the generator only stand for
+/// those of the program.
+struct State {
+	int64_t total = 0;
+	int32_t calls = 0;
+};
+
+engine::CompiledModule compileStateful(engine::NautilusModule module, State& state) {
+	RuntimeBindings bindings;
+	const auto total = bindings.bind<int64_t>("operator/total", &state.total);
+	const auto calls = bindings.bind<int32_t>("calls", &state.calls);
+	module.setRuntimeBindings(bindings);
+	NautilusFunction count {"count", [calls](val<int32_t> by) { *calls.get() += by; }};
+	module.registerFunction<val<int64_t>(val<int64_t*>, val<int64_t>)>(
+	    "accumulate", [total, &count](val<int64_t*> values, val<int64_t> size) {
+		    for (val<int64_t> i = 0; i < size; i = i + 1) {
+			    *total.get() += values[i];
+			    count(val<int32_t>(1));
+		    }
+		    return *total.get();
+	    });
+	module.registerFunction<val<int64_t>(val<int64_t>)>("negate", [](val<int64_t> value) { return -value; });
+	return module.compile();
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -83,6 +110,13 @@ int main(int argc, char** argv) {
 		module.registerFunction("narrow", narrow);
 		module.registerFunction("quotient", quotient);
 		aot::emit(module.compile()).writeTo(argv[1]);
+
+		State state;
+		aot::emit(compileStateful(engine.createModule("stateful"), state)).writeTo(std::string(argv[1]) + "_stateful");
+		aot::EmitOptions options;
+		options.bindings = aot::EmitOptions::Bindings::Symbols;
+		aot::emit(compileStateful(engine.createModule("single"), state), options)
+		    .writeTo(std::string(argv[1]) + "_single");
 	} catch (const std::exception& e) {
 		std::fprintf(stderr, "%s\n", e.what());
 		return 1;

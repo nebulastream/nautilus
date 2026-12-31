@@ -1,12 +1,21 @@
 // A program that uses the kernels of Generator.cpp and links nothing of Nautilus but its runtime.
 #include "HostFunctions.h"
 #include "kernels.h"
+#include "kernels_single.h"
+#include "kernels_stateful.h"
 #include <cstdio>
 #include <nautilus/exceptions/ArithmeticException.hpp>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <vector>
 
 extern "C" int64_t aot_test_sum_from_c(void);
+
+extern "C" {
+int64_t single_binding_operator_total = 100;
+int32_t single_binding_calls = 0;
+}
 
 namespace {
 
@@ -50,6 +59,34 @@ int main() {
 		arithmetic = true;
 	}
 	check(arithmetic, "a division by zero throws the exception of the runtime");
+
+	// two instances of one object at the same time
+	struct Instance {
+		int64_t total = 0;
+		int32_t calls = 0;
+	};
+	Instance instances[2];
+	std::vector<std::thread> threads;
+	for (int i = 0; i < 2; ++i) {
+		threads.emplace_back([&instance = instances[i], i] {
+			const stateful_bindings bindings = {.calls = &instance.calls, .operator_total = &instance.total};
+			int64_t values[] = {1, 2, 3 + i};
+			for (int round = 0; round < 1000; ++round) {
+				(void) stateful_accumulate(&bindings, values, 3);
+			}
+		});
+	}
+	for (auto& thread : threads) {
+		thread.join();
+	}
+	check(instances[0].total == 6000 && instances[1].total == 7000, "bindings of a caller");
+	check(instances[0].calls == 3000 && instances[1].calls == 3000, "a function that a kernel gives its bindings");
+	check(stateful_negate(nullptr, 5) == -5, "a kernel that uses no binding");
+
+	int64_t values[] = {4, 5};
+	check(single_accumulate(values, 2) == 109, "a binding that this program defines");
+	check(single_binding_calls == 2, "a second one");
+	check(single_negate(5) == -5, "a kernel without bindings in a module with some");
 
 	if (failures == 0) {
 		std::puts("aot: all checks passed");

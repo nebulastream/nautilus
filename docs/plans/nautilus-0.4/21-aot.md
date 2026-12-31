@@ -180,6 +180,7 @@ location where the debug sections have one.
 | `NAUT-A006` | an exported signature with an extension type | pass it by pointer |
 | `NAUT-A007` | a module with no NIR (interpreted), or the target is not supported (§4.6) | |
 | `NAUT-A008` | code spliced by the `inlining` plugin's LLVM hooks without portable names ([07 §2](07-serialization.md)) | |
+| `NAUT-A009` | the address of a function that uses a runtime binding, in the mode `context` (§4.4) | the mode `symbols`, or pass it what it needs |
 
 - **`aot::linkSymbolNamer()`** is the namer of a generator (`engine.setSymbolNamer`, before the first compile): it
   names an address by its **link symbol** (`dladdr`, exact match, external linkage, as `dlSymbolNamer`). The
@@ -397,7 +398,7 @@ Each is one PR against `nautilus-0.4` or its successor, in this order; A1 and A2
 | A1 | **Runtime split.** `nautilus-rt` with the `nautilus_rt_*` helpers and the ABI symbol; `libnautilus` links it. Audit of the in-tree plugin fallbacks: which are free of the core. **Done**, §6.2 | every existing test passes; `nautilus-rt-tests` links the runtime without `nautilus`; the audit is a table in this document |
 | A2 | **Symbol policy in the MLIR payload lowering.** The lowering takes the names from a policy object; `loader` reproduces today's objects. **Done**, §6.3 | payload objects are byte-identical before and after |
 | A3 | **`aot::emit` for modules without bindings and intrinsics.** Eligibility and `NAUT-A` codes, policy `linker`, native personality, object profile `linkable`, header. **Done**, §6.4 | a test links an emitted object into an executable *that does not link `nautilus`* and calls it; exceptions of a callee reach `catch` |
-| A4 | **Bindings.** The context pass, and the `symbols` mode | two instances of one object with different bindings run concurrently under TSan |
+| A4 | **Bindings.** The context pass, and the `symbols` mode. **Done**, §6.5 | two instances of one object with different bindings run concurrently under TSan |
 | A5 | **Intrinsics and plugin runtimes.** `IntrinsicInfo::linkName`; runtime libraries of `std` and `builtin` as far as A1 allows | the program tests that use those plugins pass ahead of time (§6.1) |
 | A6 | **Build integration.** `nautilus_add_aot_library`, `nautilus-aot`, installed CMake package with `nautilus::rt`; `docs/aot.md` with a compiled example; C API entry points | a project outside the tree builds with the installed package; `nautilus-doc-examples` builds the guide |
 | A7 | **More targets.** ELF AArch64, Mach-O AArch64 | A3's tests on the ARM and macOS legs |
@@ -520,10 +521,26 @@ What differs from the plan above:
   §4.2 says. Both codes have the same hint.
 - **A generator also installs a resolver** (§3): the engine compiles the module before `emit` sees it, and that code needs
   the addresses of what was named.
-- **A module with runtime bindings** is a `NotImplementedException` until A4.
 
 Open: an intrinsic handler that emits a call by name (`memcmp`) relies on the list of system symbols
 (`PayloadObject.cpp`), which is written for glibc and libgcc.
+
+### 6.5 A4 as built
+
+`passes/BindingContext.*` is the pass, and `EmitOptions::bindings` chooses the mode. What the plan above does not say, or
+says differently:
+
+- **The addresses are loaded at the entry of a function**, once for each binding that it uses, so that a loop does not
+  load them whatever the optimizer knows about its stores. After inlining, the loads of a callee are inside the loop of its
+  caller; the struct is not marked `noalias`, so LLVM may leave them there.
+- **The fields are sorted by identity**, not in the order of the schema, which is that of the first use in the code: a
+  change of a kernel does not reorder the struct.
+- **Every exported function has the parameter**, also if it uses no binding, so that all kernels of a module have one
+  convention. Internal functions have it only if they need it.
+- **A function whose address is taken** keeps its type. If it is exported and uses no binding, the address is that of a
+  copy without the parameter. If it uses one, it is `NAUT-A009` in the mode `context`.
+- **In the mode `symbols`** the header has a macro for each binding, `<prefix>binding_<identity>`, since the symbol encodes
+  the identity in hexadecimal.
 
 ## 7. Later: hybrid AOT and JIT
 

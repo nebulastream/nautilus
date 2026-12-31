@@ -16,14 +16,29 @@ bool isCIdentifier(std::string_view name);
 /// in `RequiredSymbol::signature`.
 std::string callSignatures(const nir::Module& module, std::string_view symbol);
 
+/// How the header presents a runtime binding.
+struct Binding {
+	std::string identity;
+	/// A C identifier, unique among the bindings.
+	std::string field;
+	uint32_t size;
+	uint32_t align;
+	/// The symbol of the object; empty if its address is a field of the struct of bindings.
+	std::string symbol;
+};
+
+/// The bindings of @p module that the entries @p order of its table stand for, without symbols.
+std::vector<Binding> describeBindings(const nir::Module& module, const std::vector<uint32_t>& order);
+
 struct Target {
 	std::string triple;
 	std::string cpu;
 	std::string features;
 };
 
-/// The header for the exported functions of @p module.
+/// The header for the exported functions of @p module. Without symbols, @p bindings are the fields of the struct that
+/// the first parameter of each function points to.
 std::string writeHeader(const nir::Module& module, const std::string& prefix, const Target& target,
-                        const std::vector<RequiredSymbol>& requiredSymbols);
+                        const std::vector<RequiredSymbol>& requiredSymbols, const std::vector<Binding>& bindings);
 
 } // namespace nautilus::aot

@@ -24,9 +24,9 @@ void defineDataObjects(llvm::Module& llvmModule, const nir::Module& module,
 std::vector<std::string> referredIntrinsics(const llvm::Module& llvmModule, const nir::Module& module,
                                             const std::vector<nir::PayloadImport>& imports);
 
-/// After the optimizer: gives the exported functions, the `pointers` entries and the personality routine their link
-/// names, and adds the reference to the runtime. No two of the names that `request` leads to may be equal, except
-/// those of `pointers` entries, which then become one symbol.
+/// After the optimizer: gives the exported functions, the `pointers` entries, the bindings and the personality routine
+/// their link names, and adds the reference to the runtime. No two of the names that `request` leads to may be equal,
+/// except those of `pointers` entries, which then become one symbol.
 void giveLinkNames(llvm::Module& llvmModule, const nir::Module& module, const std::vector<nir::PayloadImport>& imports,
                    const nirbackend::LinkableRequest& request);
 

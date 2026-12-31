@@ -11,6 +11,7 @@
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
 #include "nautilus/function.hpp"
+#include "nautilus/nautilus_function.hpp"
 #include "nautilus/nir/Image.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include <catch2/catch_all.hpp>
@@ -185,7 +186,8 @@ TEST_CASE("aot: a module that runs interpreted is NAUT-A007") {
 	CHECK(errorOf(module.compile()).code() == "NAUT-A007");
 }
 
-TEST_CASE("aot: runtime bindings are not supported") {
+#ifdef NAUTILUS_AOT_OBJECTS
+TEST_CASE("aot: runtime bindings are a parameter or symbols") {
 	int32_t value = 10;
 	RuntimeBindings bindings;
 	auto state = bindings.bind<int32_t>("state", &value);
@@ -194,8 +196,70 @@ TEST_CASE("aot: runtime bindings are not supported") {
 	module.setRuntimeBindings(bindings);
 	module.registerFunction<val<int32_t>()>("f", [state]() -> val<int32_t> { return *state.get(); });
 	const auto compiled = module.compile();
-	CHECK_THROWS_AS(aot::emit(compiled), RuntimeException);
+	const auto context = aot::emit(compiled);
+	INFO(context.header);
+	CHECK(context.header.find("typedef struct bindings {\n\tvoid* state; /* 'state', 4 bytes, aligned to 4 */\n") !=
+	      std::string::npos);
+	CHECK(context.header.find("int32_t f(const bindings* bindings);") != std::string::npos);
+	const auto isBinding = [](const auto& symbol) {
+		return symbol.provider == aot::RequiredSymbol::Provider::Application;
+	};
+	CHECK(std::none_of(context.requiredSymbols.begin(), context.requiredSymbols.end(), isBinding));
+	CHECK(context.object == aot::emit(saveModule(compiled)).object);
+
+	const auto symbols = aot::emit(compiled, {.bindings = aot::EmitOptions::Bindings::Symbols});
+	INFO(symbols.header);
+	const auto name = runtime_binding::symbolName("state");
+	CHECK(symbols.header.find("#define binding_state " + name + "\n") != std::string::npos);
+	CHECK(symbols.header.find("int32_t f(void);") != std::string::npos);
+	const auto symbol = std::find_if(symbols.requiredSymbols.begin(), symbols.requiredSymbols.end(), isBinding);
+	REQUIRE(symbol != symbols.requiredSymbols.end());
+	CHECK(symbol->name == name);
 }
+
+TEST_CASE("aot: the fields of the bindings are names in C") {
+	int32_t values[5] = {};
+	RuntimeBindings bindings;
+	std::vector<RuntimeBinding<int32_t>> handles;
+	const char* identities[] = {"a/b", "a.b", "7*/", "while", "z"};
+	for (int i = 0; i < 5; ++i) {
+		handles.push_back(bindings.bind<int32_t>(identities[i], &values[i]));
+	}
+	auto engine = testing::makeEngine(testing::availableBackends().front());
+	auto module = engine.createModule();
+	module.setRuntimeBindings(bindings);
+	module.registerFunction<val<int32_t>()>("f", [handles]() -> val<int32_t> {
+		val<int32_t> sum = 0;
+		for (static_val<size_t> i = 0; i < handles.size(); ++i) {
+			sum += *handles[i].get();
+		}
+		return sum;
+	});
+	const auto header = aot::emit(module.compile()).header;
+	INFO(header);
+	for (const char* field :
+	     {"void* _7__; /* '7?/',", "void* a_b; /* 'a.b',", "void* a_b_2; /* 'a/b',", "void* while_;", "void* z;"}) {
+		CHECK(header.find(field) != std::string::npos);
+	}
+}
+
+TEST_CASE("aot: a function with bindings whose address is taken is NAUT-A009") {
+	int64_t value = 10;
+	RuntimeBindings bindings;
+	auto state = bindings.bind<int64_t>("state", &value);
+	auto engine = testing::makeEngine(testing::availableBackends().front());
+	auto module = engine.createModule();
+	module.setRuntimeBindings(bindings);
+	NautilusFunction callback {"callback", [state](val<int64_t> a) -> val<int64_t> { return a + *state.get(); }};
+	module.registerFunction<val<int64_t>(val<int64_t>)>("f", [&callback](val<int64_t> a) -> val<int64_t> {
+		val<int64_t (*)(int64_t)> pointer = callback.getFuncPtr();
+		return pointer(a);
+	});
+	const auto compiled = module.compile();
+	CHECK(errorOf(compiled).code() == "NAUT-A009");
+	CHECK_FALSE(aot::emit(compiled, {.bindings = aot::EmitOptions::Bindings::Symbols}).object.empty());
+}
+#endif
 
 TEST_CASE("aot: bytes that are no image") {
 	const std::vector<uint8_t> bytes(64, 1);

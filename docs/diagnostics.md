@@ -75,6 +75,7 @@ hint, and the message names the function and, if it was recorded, the source lin
 | `NAUT-A006` | exports a function that takes or returns a value of an extension type, such as a vector. | Pass it by pointer. |
 | `NAUT-A007` | has no NIR, since it runs interpreted; or this build has no `mlir` backend, or makes no objects on this platform. | Compile with `engine.compilation=true`, with a build that has `mlir`, on Linux. |
 | `NAUT-A008` | is compiled with `mlir.inline_invoke_calls`: the inlining plugin would copy code of this process into the object. | Compile it without the option. |
+| `NAUT-A009` | takes the address of a function that uses a runtime binding, directly or in what it calls. The binding is a parameter of the function, which a call through the address does not pass. | Set `EmitOptions::bindings` to `Symbols`, or pass the function what it needs. |
 
 ## Verifier (`NIR-V`)
 

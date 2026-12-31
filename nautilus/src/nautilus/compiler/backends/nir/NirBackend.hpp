@@ -95,7 +95,7 @@ struct LinkableRequest {
 struct LinkableResult {
 	struct Undefined {
 		std::string name;
-		/// `Pointer` for a name of the module, `RuntimeHelper` or `SystemSymbol`.
+		/// `Pointer` for a name of the module, `Binding`, `RuntimeHelper` or `SystemSymbol`.
 		nir::ImportClass cls;
 	};
 	std::vector<uint8_t> object;
@@ -124,8 +124,9 @@ public:
 	[[nodiscard]] virtual PayloadResult compilePayload(const std::shared_ptr<const nir::Module>& module,
 	                                                   const CompileContext& context) const;
 
-	/// Compiles `module`, which has no imports, no runtime bindings and no raw address, into an object for the linker
-	/// of a program that has no engine. A name of a `pointers` entry is the symbol that the object refers to.
+	/// Compiles `module`, which has no imports and no raw address, into an object for the linker of a program that
+	/// has no engine. A name of a `pointers` entry is the symbol that the object refers to; for a binding it is
+	/// `runtime_binding::symbolName`.
 	[[nodiscard]] virtual LinkableResult compileLinkable(const std::shared_ptr<const nir::Module>& module,
 	                                                     const LinkableRequest& request,
 	                                                     const CompileContext& context) const;

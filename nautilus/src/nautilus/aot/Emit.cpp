@@ -1,14 +1,15 @@
 #include "nautilus/aot/Emit.hpp"
 #include "nautilus/ModuleImage.hpp"
+#include "nautilus/RuntimeBindingInfo.hpp"
 #include "nautilus/aot/Header.hpp"
 #include "nautilus/common/ProcessImage.hpp"
 #include "nautilus/compiler/CompilationPipeline.hpp"
-#include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/link/ModuleRegistry.hpp"
 #include "nautilus/nir/Artifact.hpp"
 #include "nautilus/nir/Eligibility.hpp"
 #include "nautilus/nir/ImageLoader.hpp"
+#include "nautilus/passes/BindingContext.hpp"
 #include "nautilus/persist/ImageLoading.hpp"
 #include "nautilus/persist/Persistence.hpp"
 #include "nautilus/rt/runtime.h"
@@ -221,16 +222,49 @@ std::vector<Diagnostic> diagnose(const Source& source, const std::string& prefix
 	                                            : "this build of Nautilus has no MLIR backend");
 }
 
+/// Decides how the functions of `source` find their runtime bindings, and changes the module for that.
+std::vector<Binding> bindingsOf(Source& source, const std::string& prefix, EmitOptions::Bindings mode) {
+	const auto module = source.module;
+	if (module->bindings.empty()) {
+		return {};
+	}
+	auto context = passes::bindingsToContext(*module);
+	auto bindings = describeBindings(*module, context.fields);
+	if (mode == EmitOptions::Bindings::Symbols) {
+		for (auto& binding : bindings) {
+			binding.symbol = runtime_binding::symbolName(binding.identity);
+		}
+		return bindings;
+	}
+	std::vector<Diagnostic> found;
+	for (const auto f : context.refused) {
+		found.push_back({"NAUT-A009",
+		                 "the address of the function '" + std::string(module->name(module->functions[f].nameId)) +
+		                     "' is taken, and it uses a runtime binding, which it would get as a parameter",
+		                 "set EmitOptions::bindings to Symbols, or pass it what it needs"});
+	}
+	for (const auto& function : module->functions) {
+		if (function.visibility == static_cast<uint8_t>(nir::Visibility::Exported) &&
+		    module->name(function.nameId) == "bindings") {
+			found.push_back({"NAUT-A004",
+			                 "the exported function '" + prefix + "bindings' has the name of the struct of bindings",
+			                 "register it under another name"});
+		}
+	}
+	if (!found.empty()) {
+		throw EmitError(std::move(found));
+	}
+	source.module = std::make_shared<const nir::Module>(std::move(context.module));
+	return bindings;
+}
+
 Emitted emitSource(Source source, const EmitOptions& options) {
 	const auto prefix = options.prefix.value_or(source.name.empty() ? std::string() : source.name + "_");
 	if (auto found = diagnose(source, prefix); !found.empty()) {
 		throw EmitError(std::move(found));
 	}
+	const auto bindings = bindingsOf(source, prefix, options.bindings);
 	const auto& module = *source.module;
-	if (!module.bindings.empty()) {
-		throw NotImplementedException("aot::emit: the module has runtime bindings, which cannot be compiled ahead of "
-		                              "time yet; pass the addresses as parameters");
-	}
 	if (options.targetCpu.empty()) {
 		throw std::invalid_argument("aot::emit: EmitOptions::targetCpu is empty");
 	}
@@ -250,7 +284,9 @@ Emitted emitSource(Source source, const EmitOptions& options) {
 	for (const auto& undefined : result.undefined) {
 		auto provider = RequiredSymbol::Provider::System;
 		std::string signature;
-		if (undefined.cls == nir::ImportClass::Pointer) {
+		if (undefined.cls == nir::ImportClass::Binding) {
+			provider = RequiredSymbol::Provider::Application;
+		} else if (undefined.cls == nir::ImportClass::Pointer) {
 			provider = RequiredSymbol::Provider::Application;
 			signature = callSignatures(module, undefined.name);
 		} else if (undefined.cls == nir::ImportClass::RuntimeHelper) {
@@ -258,7 +294,8 @@ Emitted emitSource(Source source, const EmitOptions& options) {
 		}
 		emitted.requiredSymbols.push_back({undefined.name, provider, std::move(signature)});
 	}
-	emitted.header = writeHeader(module, prefix, {result.triple, result.cpu, result.features}, emitted.requiredSymbols);
+	emitted.header =
+	    writeHeader(module, prefix, {result.triple, result.cpu, result.features}, emitted.requiredSymbols, bindings);
 	return emitted;
 }
 

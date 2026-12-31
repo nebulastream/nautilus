@@ -41,6 +41,16 @@ struct EmitOptions {
 	std::optional<std::string> prefix = {};
 	/// `generic` (the baseline of the architecture), `host`, or the name of a CPU as LLVM knows it.
 	std::string targetCpu = "generic";
+	/// Where the emitted functions get the addresses of the runtime bindings (`RuntimeBindings`) of the module from.
+	enum class Bindings : uint8_t {
+		/// From their caller: every function has a first parameter more, a pointer to a struct with an address for each
+		/// binding, which the header declares as `<prefix>bindings`. Calls with different structs are independent.
+		Context,
+		/// From the linker: each binding is an object that the application defines, once per program. The header has a
+		/// macro `<prefix>binding_<identity>` for its symbol. The functions have the parameters they were traced with.
+		Symbols,
+	};
+	Bindings bindings = Bindings::Context;
 };
 
 /// Something the object refers to and the program that links it has to provide.
@@ -104,7 +114,7 @@ private:
  * options give equal bytes. An exception that a called function throws reaches the caller of the emitted one.
  *
  * @throws EmitError if something in the module is valid in this process only, or has no link name
- * @throws RuntimeException for a module with runtime bindings, which are not supported yet
+ * @throws RuntimeException if the module cannot be compiled for another reason
  */
 Emitted emit(const engine::CompiledModule& module, const EmitOptions& options = {});
 

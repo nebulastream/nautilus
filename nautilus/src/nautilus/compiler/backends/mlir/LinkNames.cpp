@@ -1,4 +1,5 @@
 #include "nautilus/compiler/backends/mlir/LinkNames.hpp"
+#include "nautilus/RuntimeBindingInfo.hpp"
 #include "nautilus/compiler/backends/mlir/ExceptionPersonality.hpp"
 #include "nautilus/nir/ExtensionIds.hpp"
 #include <algorithm>
@@ -114,6 +115,9 @@ void giveLinkNames(llvm::Module& llvmModule, const nir::Module& module, const st
 		}
 		if (import.cls == nir::ImportClass::Pointer) {
 			external.emplace_back(declared, std::string(module.name(module.pointers.at(import.index).nameId)));
+		} else if (import.cls == nir::ImportClass::Binding) {
+			external.emplace_back(declared,
+			                      runtime_binding::symbolName(module.name(module.bindings.at(import.index).nameId)));
 		} else if (import.symbol == PAYLOAD_PERSONALITY) {
 			// a linked object has unwind tables that the system knows, so it needs no bridge
 			external.emplace_back(declared, PERSONALITY);

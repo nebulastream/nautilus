@@ -1,4 +1,5 @@
 // Objects for the linker of a program without an engine (docs/plans/nautilus-0.4/21-aot.md §4).
+#include "nautilus/RuntimeBindingInfo.hpp"
 #include "nautilus/compiler/backends/mlir/LLVMIROptimizer.hpp"
 #include "nautilus/compiler/backends/mlir/LinkNames.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRNirBackend.hpp"
@@ -75,9 +76,15 @@ nirbackend::LinkableResult MLIRNirBackend::compileLinkable(const std::shared_ptr
 			named.emplace(module->name(pointer.nameId));
 		}
 	}
+	std::set<std::string> bound;
+	for (const auto& binding : module->bindings) {
+		bound.insert(runtime_binding::symbolName(module->name(binding.nameId)));
+	}
 	for (const auto& name : info.undefined) {
 		if (named.contains(name)) {
 			result.undefined.push_back({name, nir::ImportClass::Pointer});
+		} else if (bound.contains(name)) {
+			result.undefined.push_back({name, nir::ImportClass::Binding});
 		} else if (name == PAYLOAD_THROW_ARITH || name == request.runtimeVersion) {
 			result.undefined.push_back({name, nir::ImportClass::RuntimeHelper});
 		} else if (name == PERSONALITY || isSystemSymbol(name)) {
