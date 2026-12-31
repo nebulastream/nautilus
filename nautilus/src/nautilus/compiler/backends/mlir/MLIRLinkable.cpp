@@ -22,7 +22,7 @@ nirbackend::LinkableResult MLIRNirBackend::compileLinkable(const std::shared_ptr
 		result.reason = reason;
 		return result;
 	};
-	if (!platformHasPayloads()) {
+	if (!platformHasLinkableObjects()) {
 		return refuse("target");
 	}
 	const auto& options = compileContext.options;
@@ -66,7 +66,7 @@ nirbackend::LinkableResult MLIRNirBackend::compileLinkable(const std::shared_ptr
 
 	// The object profile of a payload fits here as well. What it does not accept, or a symbol that nothing explains, is
 	// a mistake of this backend: an application must never get such an object.
-	const auto info = inspectPayloadObject(result.object);
+	const auto info = platformHasPayloads() ? inspectPayloadObject(result.object) : inspectMachOObject(result.object);
 	if (!info.error.empty()) {
 		throw std::logic_error("mlir: the object cannot be given to a linker: " + info.error);
 	}

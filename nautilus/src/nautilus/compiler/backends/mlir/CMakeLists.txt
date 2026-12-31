@@ -55,6 +55,7 @@ if (ENABLE_MLIR_BACKEND)
             LinkNames.cpp
             MLIRLinkable.cpp
             ObjectCompiler.cpp
+            MachOObject.cpp
             PayloadObject.cpp
             SymbolPolicy.cpp
             ExceptionPersonality.cpp

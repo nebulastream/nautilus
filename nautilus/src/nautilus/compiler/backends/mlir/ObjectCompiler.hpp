@@ -19,12 +19,21 @@ namespace nautilus::compiler::mlir {
 
 constexpr auto OBJECT_CODEGEN_LEVEL = llvm::CodeGenOptLevel::Aggressive;
 
-/// Whether the backend makes objects here: ELF on x86-64 and AArch64.
+/// Whether the backend makes payloads here: ELF on x86-64 and AArch64.
 constexpr bool platformHasPayloads() {
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 	return true;
 #else
 	return false;
+#endif
+}
+
+/// Whether it makes objects for a linker here: those, and Mach-O on Apple silicon.
+constexpr bool platformHasLinkableObjects() {
+#if defined(__APPLE__) && defined(__aarch64__)
+	return true;
+#else
+	return platformHasPayloads();
 #endif
 }
 

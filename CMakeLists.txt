@@ -290,10 +290,15 @@ if (ENABLE_PROFILING_PLUGIN AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     disable_target_warnings(perf-cpp)
 endif ()
 
-# Objects for a linker (aot::emit) are made by the MLIR backend, for ELF.
-if (ENABLE_COMPILER AND ENABLE_MLIR_BACKEND AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
-        AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
+# Objects for a linker (aot::emit) are made by the MLIR backend, for ELF and for Mach-O on Apple silicon; C++ source by
+# the cpp backend.
+if (ENABLE_COMPILER AND ENABLE_MLIR_BACKEND
+        AND ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
+        OR (APPLE AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")))
     set(NAUTILUS_AOT_OBJECTS ON)
+endif ()
+if (ENABLE_COMPILER AND ENABLE_C_BACKEND)
+    set(NAUTILUS_AOT_SOURCE ON)
 endif ()
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NautilusPluginRuntime.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NautilusAot.cmake)
@@ -349,7 +354,7 @@ if (ENABLE_C_API_SHARED_LIBRARY)
     # after the plugins that it contains
     add_subdirectory(plugins/c-api/shared)
 endif ()
-if (ENABLE_COMPILER AND ENABLE_MLIR_BACKEND)
+if (ENABLE_COMPILER AND (ENABLE_MLIR_BACKEND OR ENABLE_C_BACKEND))
     # after the plugins whose operations it knows
     add_subdirectory(tools/aot)
 endif ()
