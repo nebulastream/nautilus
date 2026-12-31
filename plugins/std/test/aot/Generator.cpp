@@ -5,6 +5,7 @@
 #include <exception>
 #include <nautilus/Engine.hpp>
 #include <nautilus/aot/Emit.hpp>
+#include <nautilus/data.hpp>
 #include <nautilus/std/atomic.h>
 #include <nautilus/std/bit.h>
 #include <nautilus/std/cmath.h>
@@ -77,6 +78,7 @@ val<uint64_t> appendTwice(val<std::string*> text, val<std::string*> suffix) {
 	val<std::string> result(text), appended(suffix);
 	result.append(appended);
 	result.append(appended);
+	result.append(constData("!"));
 	val<uint64_t> size = result.size();
 	result.release();
 	appended.release();

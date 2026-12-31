@@ -80,8 +80,8 @@ int main() {
 	containers_copy_rows(const_cast<std::vector<Row>*>(&rows), &copies);
 	check(copies.size() == 100 && copies.back().text == rows.back().text, true, "a vector of a class");
 	std::string start = "a", suffix(40, 'b');
-	check(containers_append_twice(&start, &suffix), int64_t(81), "a string");
-	check(start == "a" + suffix + suffix, true, "its characters");
+	check(containers_append_twice(&start, &suffix), int64_t(82), "a string");
+	check(start == "a" + suffix + suffix + "!", true, "its characters");
 	bool thrown = false;
 	try {
 		containers_at(&values, 5000);

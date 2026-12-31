@@ -91,6 +91,9 @@ the function calls with `invoke` has to be a function that the linker finds in t
 So a function in a source file belongs in a library that both link: `LIBRARIES runtime` for the generator, and
 `target_link_libraries(application PRIVATE kernels runtime)`. The generator only needs its address and does not call it.
 
+Data of the generator is an address too. A string literal or a table goes into the object with
+[`constData`](constant-data.md), as in `constData("text")`; what changes at run time is a parameter or a binding.
+
 ### Templates and inline functions
 
 An instance of a template, such as what `val<std::vector<T>>` calls, or an `inline` function is in the generator, and
@@ -118,8 +121,6 @@ void evens(val<std::vector<int64_t>*> out, val<int64_t> count) {
 - Only `GENERATOR` is copied from, not `LIBRARIES`. Code with a state of the program belongs in a library.
 - A global variable that is initialized when a program starts is copied without that. The build warns about it.
 - The header lists the copied functions like others that it needs.
-- A string literal in a traced function is an address without a name and is refused. Declare it as
-  `extern const char TEXT[]` and define it in the library of the application.
 - On macOS nothing is copied: the application has to use the same instances itself.
 
 The comment at the top of the header lists what the application has to define, and `Emitted::requiredSymbols` has the
