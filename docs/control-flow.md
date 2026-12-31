@@ -298,6 +298,19 @@ compiled function that the call is in, so where the call stands matters:
   later one decides `vectorize` and `unroll` if it gives them, and a promise stays once it is made.
 - Outside every loop the call says nothing, as it does in a function that runs without being compiled.
 
+**Constant conditions.** What C++ knows while the function is traced, such as whether a column can have nulls, is a
+`bool`. It can stand in the condition, without an `if` around the construct:
+
+<!-- example: given bool nullable, val<bool> null, val<int64_t> value, val<int64_t> sum, val<int64_t> nulls -->
+```cpp
+If(nullable && null, [&] { nulls = nulls + 1; }, [&] { sum = sum + value; });
+```
+
+If `nullable` is false, the condition is constant and the compiled code has only the second arm, without a branch. If it
+is true, the `If` is one on `null`. This holds for every condition that is constant in the trace, also one that is kept
+in a `val<bool>`. Both arms are traced first, so an arm that cannot be traced, or a large one that is rarely needed, is
+still worth an `if` on the `bool`.
+
 **Mixing with native control flow.** Every arm, loop header, body and step is a scope of its own, as a `region()` body
 is. A native `if` inside an arm replays only that arm, and a native `if` outside a construct skips the construct when
 the enclosing function runs again; it is never recorded twice. A function written entirely with explicit constructs
