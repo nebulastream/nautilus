@@ -188,7 +188,7 @@ same control flow explicitly, and the tracer records it in one pass:
 
 val<int64_t> clampedSum(val<int64_t*> data, val<int64_t> n, val<int64_t> limit) {
     val<int64_t> sum = 0;
-    For(val<int64_t>(0), n, [&](val<int64_t> i) {
+    For(0, n, [&](val<int64_t> i) {
         If(data[i] < 0, [&] { Continue(); });
         sum = sum + data[i];
         If(sum > limit, [&] { Break(); });
@@ -204,12 +204,24 @@ val<int64_t> clampedSum(val<int64_t*> data, val<int64_t> n, val<int64_t> limit) 
 | `While(cond, body)` | `cond` returns a fresh `val<bool>` |
 | `While(…, attributes)`, `For(…, attributes)`, `ForEach(…, attributes)` | the same loop with `LoopAttributes`, see below |
 | `annotateLoop(attributes)` | the `LoopAttributes` of the native loop whose body it is called in, see below |
-| `For(begin, end, body)`, `For(begin, end, step, body)` | a counted loop over `[begin, end)`; `body` gets the index |
+| `For(begin, end, body)`, `For(begin, end, step, body)` | a counted loop over `[begin, end)`; `body` gets the index, see below |
 | `For(init, cond, step, body)` | the three-clause loop |
 | `ForEach(range, body)` | a loop over the elements of a range; `body` gets the element, see below |
 | `ForEach(first, last, body)` | the same over iterators; `body` gets the iterator |
 | `Break()`, `Continue()` | leave the innermost explicit loop, or start its next iteration (`For` and `ForEach` run the step first) |
 | `Return(v)` | return `v` from the traced function; the function still needs its own `return` for C++ |
+
+**The type of the index.** The bounds and the step of a counted loop are numbers of C++, `val`s, elements `p[i]` or
+`static_val`s. The index is a `val` of their common type, in which C++ would compare them:
+
+<!-- example: given uint64_t size, val<int64_t> n, val<uint64_t> sum, val<int64_t> total -->
+```cpp
+For(0, 2 * size, [&](val<uint64_t> i) { sum = sum + i; });  // int and uint64_t: a val<uint64_t>
+For(0, n, 2, [&](val<int64_t> i) { total = total + i; });   // int and val<int64_t>: a val<int64_t>
+```
+
+As in C++, a small type becomes an `int` next to a literal (`For(0, val<uint8_t>(9), ...)` counts in a `val<int>`), and a
+negative bound next to an unsigned one is a large number.
 
 **Ranges.** `ForEach` is the range-based `for` without the traced branch per iteration. The range has `begin()` and
 `end()`, as members or as functions found by their argument, and its iterators have `*`, `++` and a `!=` that returns a
