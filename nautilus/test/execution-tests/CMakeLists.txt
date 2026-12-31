@@ -33,6 +33,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         ArenaMemoryTest.cpp
         RegionTest.cpp
         RemovedOptionsTest.cpp
+        ShortCircuitInterpretedTest.cpp
         ShortCircuitTracingTest.cpp
         SourceLocationsTest.cpp
 )

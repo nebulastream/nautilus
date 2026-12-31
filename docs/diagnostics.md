@@ -21,7 +21,7 @@ example:
 NAUT-T001 constant loop at Query.cpp:42: the loop condition does not depend on a val; use a val loop variable, or static_val to unroll
 ```
 
-Errors (`NAUT-T001`, `NAUT-T004` to `NAUT-T010`) fail the compilation with the text above as the message. Warnings
+Errors (`NAUT-T001`, `NAUT-T004` to `NAUT-T011`) fail the compilation with the text above as the message. Warnings
 (`NAUT-T002`, `NAUT-T003`) do not: they are collected in the statistics of the compilation (`diagnostics.count`,
 `diagnostics.<n>.code`, `.message`, `.hint`, `.location`).
 
@@ -44,6 +44,7 @@ Every code has a test that triggers it (`nautilus/test/execution-tests/TracingDi
 | `NAUT-T008` | error, with `tracing.sanitize=true` | **Invalid operand.** An operand is a `val` that this path did not compute: it was made outside of the traced function, kept from another path or from an earlier trace, or destroyed. | Pass the value as an argument. Do not keep a `val` in a global, a static or a captured variable, and do not move an object out of the body of a loop, whose next iteration uses its storage; to carry a value from one path to another, assign it to a `val` that is declared before the branch. |
 | `NAUT-T009` | error, with `tracing.sanitize=true` | **Invalid `static_val`.** A `static_val` was moved or returned, or it outlives the code that made it, so the tracer reads its value from memory that is not in use. | Make it a local variable of the traced code. |
 | `NAUT-T010` | error | **Implicit branch.** A `val` was converted to `bool` (a native `if`, `while`, `for` or `?:`) in a module with `tracing.requireExplicitControlFlow=true`. The branch can also be in a library the function calls. An **implicit loop** is a native loop around an explicit construct or a `region()`. | `If`, `While`, `For` (`nautilus/control_flow.hpp`) or `select`; a `static_val` loop variable to unroll; or do not set the option. |
+| `NAUT-T011` | error | **Value of a skipped operand.** With `tracing.shortCircuit=true`, a value made in the right operand of a `&&` or `\|\|` is used after the operator, where it does not exist if the operand was skipped. Typically the destructor of a temporary `val<Class>`, which C++ runs at the end of the full expression; or a `val` outside the operand that the operand initialized. | Make the object before the `&&` or `\|\|`, or in an `If` on the left operand. |
 
 ## Device code (`NAUT-G`)
 

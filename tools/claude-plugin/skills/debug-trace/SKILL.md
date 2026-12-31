@@ -22,6 +22,7 @@ description: Find out why a function written with `val<T>` traces slowly, fails 
    - `NAUT-T005` an exit that is not inside an explicit loop, or that leaves a region().
    - `NAUT-T006` to `NAUT-T009` the traced function depends on C++ state that the tracer does not see.
    - `NAUT-T010` a native branch on a `val` with `tracing.requireExplicitControlFlow`: `If`/`While`/`For` or `select`.
+   - `NAUT-T011` a temporary object in the right operand of `&&` or `||` with `tracing.shortCircuit`: make it before.
    When the compiled function returns something else than the interpreter, trace it with `tracing.sanitize=true`: it
    checks every step and names the operation where a run of the function differs from its recording.
 4. **Look at the trace** when the codes do not explain it: `dump.after_nir_tracing=true;dump.console=true` prints the

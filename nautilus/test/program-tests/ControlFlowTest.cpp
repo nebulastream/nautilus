@@ -1,6 +1,7 @@
 #include "ControlFlowFunctions.hpp"
 #include "NestedIfBenchmarks.hpp"
 #include "ProgramTest.hpp"
+#include "nautilus/val_enum.hpp"
 
 namespace nautilus::engine {
 
@@ -191,16 +192,8 @@ PROGRAM_TEST("control-flow-tests/complexLogicalExpressions", complexLogicalExpre
 	f.matchesInterpreter(someInts);
 }
 
-// Re-enabled under short-circuit semantics: the (10 / value) divide is
-// only emitted on the `value != 0` branch, so f(0) returns 0 instead of
-// faulting on integer divide-by-zero.
+// Not with 0: without tracing.shortCircuit both operands are evaluated (ShortCircuitTest.cpp has the guards).
 PROGRAM_TEST("control-flow-tests/shortCircuitEvaluation", shortCircuitEvaluation) {
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
-	REQUIRE(f(0) == 0);
-	REQUIRE(f(10) == 0);
-	REQUIRE(f(5) == 1);
-	REQUIRE(f(4) == 1);
-#endif
 	f.matchesInterpreter(positiveInts);
 }
 
@@ -257,6 +250,51 @@ PROGRAM_TEST("control-flow-tests/withBranchProbability", withBranchProbability) 
 
 PROGRAM_TEST("control-flow-tests/ifElseIfOnly", ifElseIfOnly) {
 	f.matchesInterpreter(someInts);
+}
+
+namespace {
+
+enum class Side : int32_t { Left = 3, Right = 5 };
+
+/// Both arms only assign a variable. A compiler that merges them into one assignment of `c ? a : b` leaves the tracer
+/// with one operation for two paths (`tracing::traceAssignment`).
+template <typename T>
+val<T> assignInArms(val<bool> c, val<T> a, val<T> b) {
+	val<T> r = b;
+	if (c) {
+		r = a;
+	} else {
+		r = b;
+	}
+	return r;
+}
+
+} // namespace
+
+PROGRAM_TEST("control-flow-tests/assignIntInArms", assignInArms<int64_t>) {
+	REQUIRE(f(true, 10, 20) == 10);
+	REQUIRE(f(false, 10, 20) == 20);
+}
+
+PROGRAM_TEST("control-flow-tests/assignDoubleInArms", assignInArms<double>) {
+	REQUIRE(f(true, 1.5, 2.5) == 1.5);
+	REQUIRE(f(false, 1.5, 2.5) == 2.5);
+}
+
+PROGRAM_TEST("control-flow-tests/assignBoolInArms", assignInArms<bool>) {
+	REQUIRE(f(true, true, false));
+	REQUIRE_FALSE(f(false, true, false));
+}
+
+PROGRAM_TEST("control-flow-tests/assignPointerInArms", assignInArms<int32_t*>) {
+	int32_t values[] = {1, 2};
+	REQUIRE(f(true, values, values + 1) == values);
+	REQUIRE(f(false, values, values + 1) == values + 1);
+}
+
+PROGRAM_TEST("control-flow-tests/assignEnumInArms", assignInArms<Side>) {
+	REQUIRE(static_cast<Side>(f(true, Side::Left, Side::Right)) == Side::Left);
+	REQUIRE(static_cast<Side>(f(false, Side::Left, Side::Right)) == Side::Right);
 }
 
 PROGRAM_TEST("control-flow-tests/compoundAssignment", compoundAssignment) {

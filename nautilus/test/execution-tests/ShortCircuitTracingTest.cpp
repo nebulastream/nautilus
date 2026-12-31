@@ -17,8 +17,7 @@
 #include <string>
 #include <vector>
 
-// with ENABLE_SHORT_CIRCUIT_BOOL the operators are the built-in ones, which the tracer sees as branches
-#if defined(ENABLE_TRACING) && !defined(ENABLE_SHORT_CIRCUIT_BOOL)
+#ifdef ENABLE_TRACING
 
 namespace nautilus::engine {
 

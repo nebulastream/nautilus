@@ -361,4 +361,54 @@ PROGRAM_TEST("string/stringViews", stringViews) {
 	}
 }
 
+// ---- strings in the right operand of `&&` that tracing.shortCircuit skips
+
+val<bool> isLong(val<const char*> text) {
+	val<std::string> owner(text);
+	val<std::string> copy = owner;
+	copy.append("!");
+	val<std::string> moved = std::move(copy);
+	owner = std::move(moved);
+	val<std::string_view> view = owner;
+	return view.size() > val<size_t>(4);
+}
+
+val<bool> longStringInOperand(val<const char*> text) {
+	return text != nullptr && isLong(text);
+}
+
+// Compiled, these are NAUT-T011: C++ destroys the temporaries after the operator.
+val<bool> temporaryStringInOperand(val<const char*> text) {
+	return text != nullptr && val<std::string>(text).append("!").size() > val<size_t>(4);
+}
+val<bool> temporaryViewInOperand(val<const char*> text) {
+	return text != nullptr && val<std::string_view>(text).size() > val<size_t>(3);
+}
+
+#ifdef ENABLE_TRACING
+testing::ProgramOptions skipsOperands() {
+	testing::ProgramOptions options;
+	options.tweak = [](engine::Options& engineOptions) {
+		engineOptions.setOption("tracing.shortCircuit", true);
+	};
+	return options;
+}
+
+PROGRAM_TEST_WITH("string/longStringInOperand", ({skipsOperands()}), longStringInOperand) {
+	REQUIRE_FALSE(f(nullptr));
+	REQUIRE_FALSE(f("abc"));
+	REQUIRE(f("a string that does not fit into the object itself"));
+}
+
+TEST_CASE("Temporary strings in a skipped operand of an interpreted function") {
+	auto engine = testing::makeEngine("interpreter", skipsOperands().tweak);
+	for (auto* function : {temporaryStringInOperand, temporaryViewInOperand}) {
+		auto f = engine.registerFunction(function);
+		REQUIRE_FALSE(f(nullptr));
+		REQUIRE_FALSE(f("abc"));
+		REQUIRE(f("a string that does not fit into the object itself"));
+	}
+}
+#endif
+
 } // namespace nautilus::engine
