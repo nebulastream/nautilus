@@ -482,13 +482,6 @@ TEST_CASE("Diagnostics: NAUT-T007 paths that diverge after a merge", "[diagnosti
 		INFO(message);
 		CHECK(message.find("NAUT-T007 ") == 0);
 	}
-	SECTION("Without the check, the merge keeps the code of the path traced first") {
-		auto engine = testing::makeEngine(
-		    nirBackend(), [](Options& options) { options.setOption("tracing.checkDivergence", false); });
-		auto f = engine.registerFunction(flagSkipsOperation);
-		// one of the two answers is wrong: both paths run the recorded continuation
-		CHECK((f(20) != (20 + 1 + 5) * 2 || f(1) != 1 + 5));
-	}
 }
 
 TEST_CASE("Diagnostics: NAUT-T006 operands that differ per path", "[diagnostics]") {

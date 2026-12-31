@@ -17,7 +17,7 @@ namespace {
 __attribute__((noinline)) void acquireSlow(ValueRef ref) noexcept {
 	if (auto* alive = aliveFast) {
 		alive->increment(ref);
-	} else if (activeTracer != nullptr && !pausedFast) {
+	} else if (activeTracer != nullptr && !passOverFast) {
 		activeTracer->allocateValRef(ref);
 	}
 }
@@ -35,7 +35,7 @@ void releaseValRef(ValueRef ref) noexcept {
 			return;
 		}
 	}
-	if (activeTracer != nullptr && !pausedFast) {
+	if (activeTracer != nullptr && !passOverFast) {
 		activeTracer->freeValRef(ref); // a value of an enclosing region
 	}
 }

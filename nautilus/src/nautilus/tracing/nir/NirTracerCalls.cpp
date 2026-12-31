@@ -132,8 +132,7 @@ uint32_t NirTracer::importedCallee(std::string_view moduleName, std::string_view
 
 TypedValueRef& NirTracer::traceImportedCall(std::string_view moduleName, std::string_view functionName, Type resultType,
                                             const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return dummyRef_;
 	}
 	return traceOperation(
@@ -187,8 +186,7 @@ uint32_t NirTracer::cleanupList() {
 
 TypedValueRef& NirTracer::traceCall(void* fptn, Type resultType, const std::vector<TypedValueRef>& arguments,
                                     FunctionAttributes fnAttrs) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return dummyRef_;
 	}
 	return traceOperation([&] { return operandsOf(arguments, fptn); },
@@ -203,8 +201,7 @@ TypedValueRef& NirTracer::traceCall(void* fptn, Type resultType, const std::vect
 TypedValueRef& NirTracer::traceCallWithExceptionHandling(void* fptn, Type resultType,
                                                          const std::vector<TypedValueRef>& arguments,
                                                          FunctionAttributes fnAttrs, void* captureFunc) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return dummyRef_;
 	}
 	return traceOperation([&] { return operandsOf(arguments, fptn); },
@@ -219,8 +216,7 @@ TypedValueRef& NirTracer::traceCallWithExceptionHandling(void* fptn, Type result
 TypedValueRef& NirTracer::traceIndirectCall(const TypedValueRef& fnPtrRef, Type resultType,
                                             const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs,
                                             void* captureFunc) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return dummyRef_;
 	}
 	return traceOperation([&] { return operandsOf(arguments, nullptr, fnPtrRef.ref); },
@@ -233,8 +229,7 @@ TypedValueRef& NirTracer::traceIndirectCall(const TypedValueRef& fnPtrRef, Type 
 TypedValueRef& NirTracer::traceIndirectCallWithExceptionHandling(const TypedValueRef& fnPtrRef, Type resultType,
                                                                  const std::vector<TypedValueRef>& arguments,
                                                                  FunctionAttributes fnAttrs, void* captureFunc) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return dummyRef_;
 	}
 	return traceOperation([&] { return operandsOf(arguments, nullptr, fnPtrRef.ref); },
@@ -344,8 +339,7 @@ uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* defi
 TypedValueRef& NirTracer::traceNautilusCall(const NautilusFunctionDefinition* definition,
                                             const std::function<void()>& fwrapper, Type resultType,
                                             const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return dummyRef_;
 	}
 	const auto function = nautilusFunctionIndex(definition, fwrapper, fnAttrs, false);
@@ -361,8 +355,7 @@ TypedValueRef& NirTracer::traceNautilusCallWithExceptionHandling(const NautilusF
                                                                  const std::function<void()>& fwrapper, Type resultType,
                                                                  const std::vector<TypedValueRef>& arguments,
                                                                  FunctionAttributes fnAttrs) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return dummyRef_;
 	}
 	const auto function = nautilusFunctionIndex(definition, fwrapper, fnAttrs, false);
@@ -376,8 +369,7 @@ TypedValueRef& NirTracer::traceNautilusCallWithExceptionHandling(const NautilusF
 
 TypedValueRef& NirTracer::traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
                                                    const std::function<void()>& fwrapper) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	if (passOver_) {
 		return dummyRef_;
 	}
 	const auto function = nautilusFunctionIndex(definition, fwrapper, {}, true);

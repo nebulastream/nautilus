@@ -17,10 +17,9 @@ namespace detail {
 /// is a single `%fs`-relative load in an executable and never goes through an initialization wrapper.
 inline constinit thread_local TracingInterface* activeTracer = nullptr;
 inline constinit thread_local AliveVariableHash* aliveFast = nullptr;
-/// Set while the active tracer's current scope runs a pass that is already finished (paused): the holders of `val<T>`
-/// then neither count nor call the tracer (the minimal paused path, R3 in
-/// docs/plans/nautilus-0.4/01-tracing-frontend.md).
-inline constinit thread_local bool pausedFast = false;
+/// Set while the pass of the active tracer's current scope is over and its body unwinds: the holders of `val<T>` then
+/// neither count nor call the tracer.
+inline constinit thread_local bool passOverFast = false;
 /// Count a reference to a traced value, or give one back. Out of line, so that a `val<T>` costs the code that uses it
 /// only a test of its own reference.
 void acquireValRef(ValueRef ref) noexcept;

@@ -86,8 +86,7 @@ What to keep in mind when changing the tracer:
   its own, which is compared at a merge and in what follows it. A new traced operation passes one to `traceOperation`.
 - An open branch is flipped after a merge only if its snapshot is the recorded one. `traceBool` takes both at one
   unconditional call (`branchSnapshot`): the tag holds the address of the call, and a compiler may copy a conditional one.
-- A traced operation handles a merge with `continueAfterMerge()`, never with `pauseAndUnwind()` alone.
-- `tracing.continueAfterMerge=false` ends passes at their first merge; the fuzzer compares both.
+- A traced operation handles a merge with `continueAfterMerge()`, and what it cannot follow is a divergence (`diverged`).
 
 ## `&&` and `||` (`traceShortCircuit`, `traceShortCircuitEnd`)
 
@@ -115,12 +114,13 @@ operand. Everything recorded in between is the right operand.
 
 ## Features of the tracer
 
-- **Paused passes (R3, R4, R2).** A paused scope publishes `detail::pausedFast` (`syncAlive`), so the holders of `val<T>`
-  skip the reference counting; any new code that relies on `allocateValRef` while paused must say so there.
-  `tracing.unwindPausedPasses` makes `pauseAndUnwind` throw `PausedPass` (derived from nothing), which `runScope`
-  catches; a body that returns after the throw swallowed it (`tracing.unwindFallbacks`). Every place that finishes a pass
-  calls `pauseAndUnwind`, except `traceScopeExit`, which runs after the body. A region or construct in a replay is found
-  by its entry block (`FlatTrace::seekBlock`, `FlatBlock::scopeExit`), not by a snapshot.
+- **Passes (R2).** After a merge a pass follows the recording to the end of the function; what the body then does
+  differently is a divergence (`NAUT-T007`), never a pass that runs on unrecorded. A pass that ends before the end of
+  its body throws `PassOver` (`finishPass`, derived from nothing), which `runScope` catches: explicit exits, constructs
+  that every path leaves, a merge in a loop header, a restart. While it unwinds, `passOver_` is set and published as
+  `detail::passOverFast` (`syncAlive`), so destructors record nothing and the holders of `val<T>` skip the reference
+  counting. A region or construct in a replay is found by its entry block (`FlatTrace::seekBlock`,
+  `FlatBlock::scopeExit`), not by a snapshot.
 - **Explicit constructs (`control_flow.hpp`).** `traceIf`/`traceLoop` run the arms, header, body and step as child scopes
   (`runConstructScope`, kinds in `ScopeKind`) between blocks the construct creates; the construct is memoized by its entry
   block like a region. A construct scope is *optimistic*: `recordSnapshot()` returns the tag-less snapshot (which

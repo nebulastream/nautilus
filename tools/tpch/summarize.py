@@ -10,7 +10,7 @@ CompilationStatistics::toJson). Output: one JSON object with, over all compilati
   copies         recorded copies (tracing.copies)
   operations     recorded operations (tracing.operations)
   ir_operations  operations after the conversion and passes (ir.operations for 0.3, conversion.instructions for 0.4)
-  replayed, paused, snapshots   where the tracer reports them (0.4 only; the keys of 0.3 are absent)
+  replayed, snapshots           where the tracer reports them (0.4 only; the keys of 0.3 are absent)
 
 Usage: summarize.py STATS.jsonl [--baseline BASELINE.json] [--gate]
   --baseline   a summary of 0.3 (the same script on a run against `main`); adds the ratios to it
@@ -40,7 +40,6 @@ def summarize(path):
         "operations": 0,
         "ir_operations": 0,
         "replayed": 0,
-        "paused": 0,
         "snapshots": 0,
     }
     with open(path) as lines:
@@ -58,7 +57,6 @@ def summarize(path):
                 ("operations", ("tracing.operations",)),
                 ("ir_operations", ("conversion.instructions", "ir.operations")),
                 ("replayed", ("tracing.replayedOperations",)),
-                ("paused", ("tracing.pausedOperations",)),
                 ("snapshots", ("tracing.snapshots",)),
             ):
                 value = number(record, *keys)

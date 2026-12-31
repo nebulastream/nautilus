@@ -530,7 +530,6 @@ fuzzer). Each compiling backend runs:
 | `default`              | *(none)* | the backend's shipping defaults, on the NIR pipeline — the baseline peer |
 | `nir-passes`           | `ir.inline`, `ir.enableLICM`, `ir.enableStrengthReduction` and `simd.vectorize` `=true` | the optional passes of the NIR pipeline, all default-**off**, flipped **on** |
 | `force-construct-restarts` | `tracing.forceConstructRestarts=true` | the rollback of the NIR tracer (see "Explicit and implicit control flow") |
-| `one-branch-per-pass`  | `tracing.continueAfterMerge=false` | the recording may not depend on how many branches a pass explores |
 
 Some backends run more:
 

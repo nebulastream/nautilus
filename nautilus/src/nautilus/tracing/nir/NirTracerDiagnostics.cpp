@@ -45,9 +45,9 @@ void NirTracer::fail(const TracingDiagnostic& diagnostic) const {
 	reportDiagnostic(diagnostic, session_->diagnosticsMode_);
 	// The exception unwinds the traced function and runs the destructors of its `val` objects, which trace. On a path
 	// that has left the recording one of them fails again (NAUT-T006), and an exception out of a destructor ends the
-	// process. The scopes are paused instead: nothing that runs until the compilation has failed is recorded.
+	// process. The passes of the scopes end instead: nothing that runs until the compilation has failed is recorded.
 	for (auto* scope = const_cast<NirTracer*>(this); scope != nullptr; scope = scope->parent_) {
-		scope->paused_ = true;
+		scope->passOver_ = true;
 	}
 	const_cast<NirTracer*>(this)->syncAlive();
 	throw RuntimeException(diagnostic.toText());

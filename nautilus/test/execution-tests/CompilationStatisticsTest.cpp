@@ -68,7 +68,7 @@ TEST_CASE("CompilationStatistics: compiled module exposes pipeline stats") {
 	// What tracing counted (M2.0): counters and the first-run/re-run times.
 	for (const auto* key :
 	     {"tracing.iterations", "tracing.replayedOperations", "tracing.snapshots", "tracing.operations",
-	      "tracing.pausedOperations", "tracing.copies", "tracing.copies.construct", "tracing.copies.assign",
+	      "tracing.copies", "tracing.copies.construct", "tracing.copies.assign",
 	      "tracing.copies.explicit", "tracing.scopes", "tracing.maxScopeIterations", "conversion.instructions",
 	      "conversion.phis"}) {
 		INFO("missing key: " << key);
@@ -78,7 +78,7 @@ TEST_CASE("CompilationStatistics: compiled module exposes pipeline stats") {
 	}
 	REQUIRE(std::get<int64_t>(*stats->find("tracing.iterations")) == 1);
 	for (const auto* key : {"tracing.firstRun.ms", "tracing.rerun.ms", "tracing.rerun.follow.ms",
-	                        "tracing.rerun.record.ms", "tracing.rerun.paused.ms"}) {
+	                        "tracing.rerun.record.ms"}) {
 		INFO("missing key: " << key);
 		const auto* value = stats->find(key);
 		REQUIRE(value != nullptr);

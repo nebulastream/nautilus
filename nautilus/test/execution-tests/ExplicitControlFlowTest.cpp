@@ -1270,7 +1270,6 @@ TEST_CASE("Explicit control flow traces in one pass", "[explicit-control-flow][s
 					REQUIRE(stats != nullptr);
 					CHECK(counter(*stats, "tracing.iterations") == 1 + 2 * length); // the function, and two arms per if
 					CHECK(counter(*stats, "tracing.replayedOperations") == 0);
-					CHECK(counter(*stats, "tracing.pausedOperations") == 0);
 					CHECK(counter(*stats, "tracing.constructs") == length);
 					CHECK(counter(*stats, "tracing.constructRestarts") == 0);
 				}
