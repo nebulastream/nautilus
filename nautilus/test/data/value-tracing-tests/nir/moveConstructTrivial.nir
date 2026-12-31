@@ -1,6 +1,9 @@
 nir 1.0
+pointer #p0 = callee local 0x0
+callee #c0 = external #p0 : (ptr, ptr, i64) -> ptr attrs(noUnwind)
 
 func export pressa @execute : () -> i32 sext {
+  alloca 8 align 4
   alloca 8 align 4
 ^b0:
   %0 = alloca 0
@@ -9,11 +12,15 @@ func export pressa @execute : () -> i32 sext {
   %3 = var 10:i32
   %4 = add %0, 4:i64
   [5] store %4, %3
-  %6 = var %0
+  %6 = alloca 1
   %7 = var %6
-  %8 = add %6, 4:i64
-  %9 = load %7 : i32
-  %10 = load %8 : i32
-  %11 = add %9, %10
-  [12] ret %11
+  %8 = var %0
+  %9 = var 8:i64
+  %10 = call #c0(%7, %8, %9)
+  %11 = var %6
+  %12 = add %6, 4:i64
+  %13 = load %11 : i32
+  %14 = load %12 : i32
+  %15 = add %13, %14
+  [16] ret %15
 }
