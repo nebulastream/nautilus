@@ -81,9 +81,8 @@ replays the path to the first open branch, flips it and records; where it merges
 What to keep in mind when changing the tracer:
 
 - `isFollowing()` is true in a replay *and* after a merge. A replay cannot miss the recording; a pass after a merge can
-  (host state that no `static_val` tracks), so everything that follows must end the pass instead of throwing then. The
-  exception is `checkOperands` (`NAUT-T006`): a snapshot does not contain operands, so every operation states a hash of
-  its own, which is compared at a merge and in what follows it. A new traced operation passes one to `traceOperation`.
+  (host state that no `static_val` tracks), which is a divergence (`NAUT-T007`). A snapshot does not contain operands, so
+  every operation states a hash of its own, which is compared at a merge and in what follows it (`NAUT-T006`). A new traced operation passes one to `traceOperation`.
 - An open branch is flipped after a merge only if its snapshot is the recorded one. `traceBool` takes both at one
   unconditional call (`branchSnapshot`): the tag holds the address of the call, and a compiler may copy a conditional one.
 - A traced operation handles a merge with `continueAfterMerge()`, and what it cannot follow is a divergence (`diverged`).

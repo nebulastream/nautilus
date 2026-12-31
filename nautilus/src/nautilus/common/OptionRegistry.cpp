@@ -51,7 +51,6 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"dump.after_nir_legalization", OptionType::Bool, "false", false, {}},
 	    {"tracing.verifyNir", OptionType::Bool, "false", false, {}},
 	    {"tracing.nirAttributesFile", OptionType::String, "", false, {}},
-	    {"tracing.checkOperands", OptionType::Bool, "true", false, {}},
 	    {"tracing.exploreSeed", OptionType::Int, "0", false, {}},
 	    {"tracing.shortCircuit", OptionType::Bool, "false", false, {}},
 	    {"tracing.forceConstructRestarts", OptionType::Bool, "false", false, {}},

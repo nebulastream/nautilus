@@ -56,7 +56,6 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	setFoldStaticConstants(options.getOptionOrDefault("engine.foldStaticConstants", true));
 	recordCopySites_ = options.getOptionOrDefault("dump.copySites", false);
 	copyTags_.clear();
-	checkOperands_ = options.getOptionOrDefault("tracing.checkOperands", true);
 	// `NAUTILUS_EXPLORE_SEED` is the seed of a function whose options set none (the tests set it per process)
 	const char* seedVariable = std::getenv("NAUTILUS_EXPLORE_SEED");
 	const int environmentSeed = seedVariable != nullptr && *seedVariable != '\0' ? std::atoi(seedVariable) : 0;
@@ -315,7 +314,7 @@ Snapshot NirTracer::recordSnapshot(bool force) {
 
 void NirTracer::checkOperands(uint32_t operation, uint32_t operands) {
 	const auto& recorded = state->trace.meta[operation];
-	if (recorded.operands == operands || recorded.operands == 0 || operands == 0 || !session_->checkOperands_) {
+	if (recorded.operands == operands || recorded.operands == 0 || operands == 0) {
 		return;
 	}
 	fail(makeDiagnostic(

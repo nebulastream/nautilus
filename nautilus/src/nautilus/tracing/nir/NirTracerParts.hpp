@@ -107,7 +107,7 @@ inline TypedValueRef& NirTracer::follow(Operands&& operands) {
 		return follow();
 	}
 	const auto id = state->trace.operationAhead();
-	if (id != nir::NONE && session_->checkOperands_) {
+	if (id != nir::NONE) {
 		const auto recorded = state->trace.meta[id].operands;
 		if (recorded != 0 && recorded != operands()) [[unlikely]] {
 			checkOperands(id, operands());
@@ -156,13 +156,13 @@ inline TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&
 		const auto first = trace.nextId();
 		auto& result = onCreation(tag);
 		// without a snapshot no path gets here again
-		if (session_->checkOperands_ && tag.getTag() != nullptr && first < trace.meta.size()) {
+		if (tag.getTag() != nullptr && first < trace.meta.size()) {
 			trace.meta[first].operands = operands();
 		}
 		return result;
 	}
 	// in its own block the operation is reached by a loop that never ends, which checkTag reports
-	if (session_->checkOperands_ && trace.meta[existing].block != trace.currentBlock()) {
+	if (trace.meta[existing].block != trace.currentBlock()) {
 		checkOperands(existing, operands());
 	}
 	trace.checkTag(tag, constants); // merges

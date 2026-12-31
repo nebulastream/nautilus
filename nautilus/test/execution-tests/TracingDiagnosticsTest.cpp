@@ -409,10 +409,9 @@ int rejectedBodies = 0;
 template <typename Body>
 void checkRejectedOrRight(Body body) {
 	static Body traced = body;
-	const auto run = [](bool check, bool c) {
+	const auto run = [](bool c) {
 		auto engine = testing::makeEngine(
 		    nirBackend(), [&](engine::Options& options) {
-			    options.setOption("tracing.checkOperands", check);
 			    // The fixed order reaches every operation of these bodies after the merge and compares it. Another
 			    // order can record code after the merge in one path only, which no pass then compares (the loop).
 			    options.setOption("tracing.exploreSeed", 0);
@@ -423,8 +422,8 @@ void checkRejectedOrRight(Body body) {
 	};
 	bool rejected = false;
 	try {
-		const auto whenTrue = run(true, true);
-		const auto whenFalse = run(true, false);
+		const auto whenTrue = run(true);
+		const auto whenFalse = run(false);
 		CHECK(whenTrue == body(true, 10, 20));
 		CHECK(whenFalse == body(false, 10, 20));
 	} catch (const std::exception& e) {
@@ -433,8 +432,6 @@ void checkRejectedOrRight(Body body) {
 	}
 	if (rejected) {
 		++rejectedBodies;
-		// without the check it has the operands of the first path, which is the true one
-		CHECK(run(false, true) == body(true, 10, 20));
 	}
 }
 
