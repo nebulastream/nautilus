@@ -14,6 +14,7 @@
 #include <initializer_list>
 #include <iosfwd>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace nautilus {
@@ -25,19 +26,17 @@ inline bool inTracer() {
 	return detail::activeTracer != nullptr;
 }
 
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
 namespace detail {
+/// Whether `&&` and `||` skip their right operand in the function that is interpreted on this thread
+/// (`tracing.shortCircuit` of its module).
+inline constinit thread_local bool shortCircuitInterpreted = false;
 /// Set while the active tracer is the one of an OperandSkip.
 inline constinit thread_local bool skippingOperand = false;
 } // namespace detail
-#endif
+
 /// Whether an interpreted function is in an operand of `&&` or `||` that is skipped (OperandSkip).
 inline bool skipsOperand() {
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
 	return detail::skippingOperand;
-#else
-	return false;
-#endif
 }
 
 /// Get the active TracingInterface for the current thread, or nullptr if not tracing.
@@ -102,16 +101,16 @@ struct ActiveTracerGuard {
 	ActiveTracerGuard& operator=(ActiveTracerGuard&&) = delete;
 };
 
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
-/// Skips the right operand of a `&&` or `||` of vals in a function that is interpreted. The operators are overloads, so
-/// C++ evaluates the operand; but a `val` that finds a tracer hands its operations to it instead of doing them. While
-/// the operand is skipped the active tracer is one that ignores them: nothing is loaded, stored, called or assigned.
+/// Skips the right operand of a `&&` or `||` of vals in a function that is interpreted with `tracing.shortCircuit`. The
+/// operators are overloads, so C++ evaluates the operand; but a `val` that finds a tracer hands its operations to it
+/// instead of doing them. While the operand is skipped the active tracer is one that ignores them: nothing is loaded,
+/// stored, called or assigned. Native code runs, as it does while a function is traced.
 ///
-/// Begun when the left operand is evaluated, ended by the operator, or by the destructor if the operand throws. Does
-/// nothing while a function is traced, or inside of an operand that is skipped already.
+/// Begun when the left operand is evaluated, ended by the operator, or by the destructor if the right operand throws.
+/// Does nothing while a function is traced, or inside of an operand that is skipped already.
 class OperandSkip {
 public:
-	explicit OperandSkip(bool skip) : active_(skip && !inTracer()) {
+	explicit OperandSkip(bool skip) : active_(skip && detail::shortCircuitInterpreted && !inTracer()) {
 		if (active_) [[unlikely]] {
 			begin();
 		}
@@ -137,7 +136,21 @@ private:
 	static void begin();
 	bool active_;
 };
-#endif
+
+/// While it lives, the function that is interpreted on this thread skips operands, or does not.
+class InterpretedShortCircuit {
+public:
+	explicit InterpretedShortCircuit(bool skips) : outer_(std::exchange(detail::shortCircuitInterpreted, skips)) {
+	}
+	~InterpretedShortCircuit() {
+		detail::shortCircuitInterpreted = outer_;
+	}
+	InterpretedShortCircuit(const InterpretedShortCircuit&) = delete;
+	InterpretedShortCircuit& operator=(const InterpretedShortCircuit&) = delete;
+
+private:
+	const bool outer_;
+};
 
 TypedValueRef& traceBinaryOp(Op op, Type resultType, TypedValueRef left, TypedValueRef right);
 TypedValueRef& traceUnaryOp(Op op, Type resultType, TypedValueRef input);

@@ -271,7 +271,7 @@ private:
 		if (moved_) {
 			return;
 		}
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
+#ifdef ENABLE_TRACING
 		if (!tracing::inTracer() && value_ptr.value == nullptr) {
 			return; // constructed in an operand of `&&` or `||` that was skipped
 		}

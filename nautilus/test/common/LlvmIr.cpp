@@ -79,12 +79,11 @@ engine::NautilusEngine makeLlvmIrEngine(bool enableIntrinsics, const OptionsTwea
 void compareLlvmIr(const std::filesystem::path& generated, const std::filesystem::path& reference) {
 	REQUIRE(std::filesystem::exists(generated));
 	const auto actual = normalizeLlvmIr(readFile(generated));
-	const auto expectedFile = goldenVariant(reference);
-	if (std::filesystem::exists(expectedFile)) {
+	if (std::filesystem::exists(reference)) {
 		const TemporaryDirectory directory;
 		const auto left = directory.path() + "/generated.ll", right = directory.path() + "/reference.ll";
 		writeFile(left, actual);
-		writeFile(right, normalizeLlvmIr(readFile(expectedFile)));
+		writeFile(right, normalizeLlvmIr(readFile(reference)));
 		if (sameModule(left, right)) {
 			return;
 		}

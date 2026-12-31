@@ -276,7 +276,7 @@ void runSavedStages(const std::function<void(Stage&)>& body, const ProgramOption
 void forEachStage(const std::function<void(Stage&)>& body, const ProgramOptions& options) {
 	if (options.interpreter) {
 		SECTION("interpreter") {
-			auto engine = makeEngine("interpreter");
+			auto engine = makeEngine("interpreter", options.tweak);
 			Stage stage("interpreter", engine);
 			body(stage);
 		}

@@ -191,16 +191,8 @@ PROGRAM_TEST("control-flow-tests/complexLogicalExpressions", complexLogicalExpre
 	f.matchesInterpreter(someInts);
 }
 
-// Re-enabled under short-circuit semantics: the (10 / value) divide is
-// only emitted on the `value != 0` branch, so f(0) returns 0 instead of
-// faulting on integer divide-by-zero.
+// Not with 0: without tracing.shortCircuit both operands are evaluated (ShortCircuitTest.cpp has the guards).
 PROGRAM_TEST("control-flow-tests/shortCircuitEvaluation", shortCircuitEvaluation) {
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
-	REQUIRE(f(0) == 0);
-	REQUIRE(f(10) == 0);
-	REQUIRE(f(5) == 1);
-	REQUIRE(f(4) == 1);
-#endif
 	f.matchesInterpreter(positiveInts);
 }
 

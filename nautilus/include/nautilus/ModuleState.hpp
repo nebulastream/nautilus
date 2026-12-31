@@ -477,6 +477,8 @@ struct ModuleState {
 	std::function<void(const std::string& function, const std::vector<uint32_t>& requested)> signatureCheck;
 	std::shared_ptr<compiler::Executable> executable;
 	std::unordered_map<std::string, std::any> interpretedFunctions;
+	/// `tracing.shortCircuit` of the module, for its interpreted functions. Set before the module is returned.
+	bool shortCircuitInterpreted = false;
 	ModuleVersion version {*this};
 	mutable std::shared_mutex mutex;
 	/// Called by ModuleVersion::fetch_add; added and read with the mutex held exclusively.

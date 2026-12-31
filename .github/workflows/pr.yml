@@ -73,12 +73,11 @@ jobs:
           # The iOS-safe closure path: tbc hands out native function
           # pointers via libffi static trampolines instead of dyncall callbacks,
           # so no runtime-executable memory is allocated. Built nowhere else, so
-          # without this leg the configuration silently rots. The same holds for && and || that short-circuit, which
-          # only the tracing sees: the two do not touch each other and share a leg.
+          # without this leg the configuration silently rots.
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
-            flags: '-DENABLE_FFI_CLOSURES=ON -DENABLE_SHORT_CIRCUIT_BOOL=ON'
+            flags: '-DENABLE_FFI_CLOSURES=ON'
           - os: 'macos-26'
             cc: 'clang'
             cxx: 'clang++'

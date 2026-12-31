@@ -92,7 +92,7 @@ What to keep in mind when changing the tracer:
 ## `&&` and `||` (`traceShortCircuit`, `traceShortCircuitEnd`)
 
 With `tracing.shortCircuit` (off by default: the operator is then `traceBinaryOp` of both operands, and no marker is
-recorded) the compiled code skips the right operand of `&&` and `||`. The operators of `val<T>` are overloads, so C++
+recorded) the right operand of `&&` and `||` is skipped as in C++. The option is the only switch. The operators of `val<T>` are overloads, so C++
 evaluates both operands while tracing. `details::ShortCircuitOperand` (val_bool.hpp), the parameter of the left operand, is constructed when the
 left operand is evaluated, which C++17 guarantees to be before the right one. Its constructor records the *marker*, a
 `var` that copies the left operand, and the operator then calls `traceShortCircuitEnd` with the marker and the right
@@ -111,7 +111,13 @@ operand. Everything recorded in between is the right operand.
   assign the marker and record on until their snapshot is a recorded one, like any two paths.
 - The split truncates and appends to a block that may be older than an open checkpoint, with records that are newer than
   it, so `FlatTrace::rollback` undoes it. `ShortCircuitTracingTest.cpp` runs it with `tracing.forceConstructRestarts`.
-- With `ENABLE_SHORT_CIRCUIT_BOOL` none of this runs: the built-in operators call `traceBool` per operand.
+- A value that is made in the split operand and used behind the join does not dominate its use. Temporaries do that:
+  C++ destroys them at the end of the full expression. `FlatTrace::operandThatIsUsedLater` looks for one in a finished
+  trace that has such a branch, and the function fails with `NAUT-T011`.
+- **Interpreted functions** have no trace. `ShortCircuitOperand::skip` installs a tracer that ignores every operation
+  (`OperandSkip.cpp`) if the left operand decides, until the operator is called. `Module.hpp` says per call whether the
+  function's module has the option (`InterpretedShortCircuit`). A `val` that makes storage or runs native code on its own
+  has to ask `skipsOperand()`, as `val<Class>` does.
 
 ## Features of the tracer
 

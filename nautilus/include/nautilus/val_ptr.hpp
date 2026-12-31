@@ -573,17 +573,11 @@ public:
 	}
 	/// A variable of its own with the value of @p other: the copy and move constructors of `val<T*>`. The implicit copy
 	/// constructor of this class shares the reference.
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
 	/// In a skipped operand of `&&` or `||` the copy leads nowhere: an object that owns what its pointer leads to may
 	/// be destroyed when the operand is not skipped any more, at the end of the full expression.
 	base_ptr_val(details::CopyPointer, const base_ptr_val& other)
 	    : value(tracing::skipsOperand() ? nullptr : other.value), state(tracing::holdCopy(other.state)) {
 	}
-#else
-	base_ptr_val(details::CopyPointer, const base_ptr_val& other)
-	    : value(other.value), state(tracing::holdCopy(other.state)) {
-	}
-#endif
 	explicit base_ptr_val(details::NewStorage)
 	    : value(details::nativeStorage<ValType>()), state(details::tracedStorage<ValType>()) {
 	}
@@ -1332,8 +1326,7 @@ struct truth_of<val<Element&>> {
 } // namespace details
 
 // `&&` and `||` of an element and a value that C++ knows (a literal, a static_val). Those of two values of the trace
-// are the operators of val_bool.hpp, and with ENABLE_SHORT_CIRCUIT_BOOL all of them are.
-#ifndef ENABLE_SHORT_CIRCUIT_BOOL
+// are the operators of val_bool.hpp.
 #define NAUTILUS_ELEMENT_LOGICAL_OPERATOR(OP)                                                                          \
 	template <typename Element, details::is_condition Operand>                                                         \
 	    requires(std::is_arithmetic_v<Element> && !details::traced_condition<Operand>)                                 \
@@ -1352,6 +1345,5 @@ NAUTILUS_ELEMENT_LOGICAL_OPERATOR(&&)
 NAUTILUS_ELEMENT_LOGICAL_OPERATOR(||)
 
 #undef NAUTILUS_ELEMENT_LOGICAL_OPERATOR
-#endif // !ENABLE_SHORT_CIRCUIT_BOOL
 
 } // namespace nautilus

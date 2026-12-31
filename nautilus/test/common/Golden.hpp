@@ -22,10 +22,6 @@ GoldenUpdate goldenUpdate();
 std::string readFile(const std::filesystem::path& file);
 void writeFile(const std::filesystem::path& file, const std::string& content);
 
-/// The file that @p file is compared with in this build. A build with ENABLE_SHORT_CIRCUIT_BOOL traces `&&` and `||` as
-/// branches; where that changes a file, `<name>.shortcircuit<extension>` next to it takes its place.
-std::filesystem::path goldenVariant(const std::filesystem::path& file);
-
 /// Requires that @p actual is the content of @p file, or updates it. A missing file is a failure.
 void checkGolden(const std::filesystem::path& file, const std::string& actual);
 
