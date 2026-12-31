@@ -3,3 +3,4 @@ Nautilus: claude/merge-divergence-0.4 @ f3063ea9, pinned through the vcpkg port,
 workload: nes-systests/operator, execution_mode=COMPILER, -n 2, files of disable.yaml disabled (NAUT-T006)
 rounds: run_round.sh 1 0, run_round.sh 2 2: five configurations at once, three cores of NUMA node 0 each (placement in rN-placement.txt)
 statistics: one JSON line per compiled pipeline (NES_NAUTILUS_STATS_FILE)
+asmjit rounds: run_round.sh a1 0 "engine.backend=asmjit;", run_round.sh a2 2 "engine.backend=asmjit;"
