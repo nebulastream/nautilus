@@ -1,6 +1,8 @@
 #include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
+#include "nautilus/control_flow.hpp"
 #include "nautilus/function.hpp"
+#include "nautilus/region.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_enum.hpp"
@@ -13,6 +15,7 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -615,7 +618,7 @@ TEST_CASE("A struct with a destructor is constructed and destroyed once", "[stru
 			c = std::move(alias);
 			return idOf(c);
 		});
-		checkBalanced(2, [&] { CHECK(moved(3) == 3); });
+		checkBalanced(3, [&] { CHECK(moved(3) == 3); });
 	});
 }
 
@@ -640,7 +643,7 @@ TEST_CASE("A moved-from struct is assigned again", "[struct]") {
 			a.set(&Counted::extra, 9);
 			return idOf(a) * 100 + idOf(b) * 10 + b.get(&Counted::extra);
 		});
-		checkBalanced(2, [&] { CHECK(movedInto(1) == 210); });
+		checkBalanced(3, [&] { CHECK(movedInto(1) == 210); });
 
 		auto swapped = stage.registerFunction(+[](val<int32_t> n) {
 			val<Counted> a(val<int32_t>(1));
@@ -652,8 +655,8 @@ TEST_CASE("A moved-from struct is assigned again", "[struct]") {
 			return idOf(a) * 10 + idOf(b);
 		});
 		checkBalanced(2, [&] { CHECK(swapped(0) == 12); });
-		checkBalanced(2, [&] { CHECK(swapped(1) == 41); });
-		checkBalanced(2, [&] { CHECK(swapped(4) == 56); });
+		checkBalanced(3, [&] { CHECK(swapped(1) == 41); });
+		checkBalanced(6, [&] { CHECK(swapped(4) == 56); });
 	});
 }
 
@@ -693,7 +696,7 @@ TEST_CASE("Structs with a destructor in loops, branches and helpers", "[struct]"
 		});
 		checkBalanced(1, [&] { CHECK(inLoop(0) == -100); });
 		checkBalanced(2, [&] { CHECK(inLoop(1) == 0); });
-		checkBalanced(5, [&] { CHECK(inLoop(4) == 200 + 4 + 6); });
+		checkBalanced(7, [&] { CHECK(inLoop(4) == 200 + 4 + 6); });
 
 		auto inBranch = stage.registerFunction(+[](val<int32_t> x) {
 			val<int32_t> result = 0;
@@ -715,8 +718,8 @@ TEST_CASE("Structs with a destructor in loops, branches and helpers", "[struct]"
 			val<Counted> larger = largerOf(x, y);
 			return idOf(larger);
 		});
-		checkBalanced(2, [&] { CHECK(returned(3, 8) == 8); });
-		checkBalanced(2, [&] { CHECK(returned(8, 3) == 8); });
+		checkBalanced(3, [&] { CHECK(returned(3, 8) == 8); });
+		checkBalanced(3, [&] { CHECK(returned(8, 3) == 8); });
 	});
 }
 
@@ -739,9 +742,148 @@ auto vectorOfStructs(val<int32_t> x) {
 
 } // namespace
 
-// A vector of structs with a destructor.
+// A vector of structs with a destructor. It is moved 7 times by the growth to 8 elements, and made and moved by the
+// push_back.
 PROGRAM_TEST("struct-tests/vectorOfStructs", vectorOfStructs) {
-	checkBalanced(6, [&] { CHECK(f(1) == 2349); });
+	checkBalanced(5 + 7 + 2, [&] { CHECK(f(1) == 2349); });
+}
+
+namespace {
+
+/// Its move can throw, so a std::vector that grows copies its elements.
+struct Copied : Counted {
+	Copied(int32_t id) noexcept : Counted(id) {
+	}
+	Copied(const Copied& other) noexcept(false) = default;
+	Copied& operator=(const Copied& other) noexcept(false) = default;
+};
+static_assert(std::is_nothrow_move_constructible_v<val<Counted>>);
+static_assert(!std::is_nothrow_move_constructible_v<val<Copied>>);
+
+/// The vector moves or copies, and destroys, all its elements at one call site each, in loops that are not unrolled.
+template <typename T>
+auto growingVector(val<int32_t> x) {
+	std::vector<val<T>> objects;
+	for (static_val<int> i = 0; i < 9; ++i) {
+		objects.emplace_back(x + i);
+	}
+	std::vector<val<T>> copies = objects;
+	copies.erase(copies.begin() + 1, copies.begin() + 3);
+	val<int32_t> result = 0;
+	for (static_val<size_t> i = 0; i < copies.size(); ++i) {
+		result = result * 10 + copies[i].get(&T::id);
+	}
+	return result;
+}
+
+} // namespace
+
+PROGRAM_TEST("struct-tests/growingVectorMoves", growingVector<Counted>) {
+	checkBalanced(9 + 15 + 9, [&] { CHECK(f(1) == 1456789); });
+}
+
+PROGRAM_TEST("struct-tests/growingVectorCopies", growingVector<Copied>) {
+	checkBalanced(9 + 15 + 9, [&] { CHECK(f(1) == 1456789); });
+}
+
+namespace {
+
+/// The body of a loop has one stack slot for `candidate`: an object that outlives the iteration cannot take it over.
+auto moveOutOfLoop(val<int32_t> n) {
+	val<Counted> best(val<int32_t>(-1));
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<Counted> candidate((i * 7) % 5);
+		if (candidate.get(&Counted::id) > best.get(&Counted::id)) {
+			best = std::move(candidate);
+		}
+	}
+	return idOf(best);
+}
+
+auto moveOnOnePath(val<int32_t> x) {
+	val<Counted> a(x);
+	val<Counted> b(x + 1);
+	if (x > 5) {
+		a = std::move(b);
+	}
+	if (x > 10) {
+		val<Counted> c = std::move(a);
+		b = c;
+	}
+	return idOf(a) * 100 + idOf(b);
+}
+
+auto moveInExplicitIf(val<int32_t> x) {
+	val<Counted> a(x);
+	val<Counted> b(x + 1);
+	If(x > 5, [&] { a = std::move(b); }, [&] { val<Counted> c = std::move(a); });
+	return idOf(a) * 100 + idOf(b);
+}
+
+auto moveInRegion(val<int32_t> x) {
+	val<Counted> a(x);
+	val<Counted> b(x + 1);
+	region("move", [&] {
+		if (x > 5) {
+			a = std::move(b);
+		} else {
+			val<Counted> c = std::move(b);
+			a = std::move(c);
+			a.set(&Counted::extra, 1);
+		}
+	});
+	return idOf(a) * 100 + idOf(b) + a.get(&Counted::extra);
+}
+
+} // namespace
+
+PROGRAM_TEST("struct-tests/moveOutOfLoop", moveOutOfLoop) {
+	checkBalanced(1, [&] { CHECK(f(0) == -1); });
+	checkBalanced(2, [&] { CHECK(f(1) == 0); });
+	checkBalanced(5, [&] { CHECK(f(4) == 4); });
+	checkBalanced(9, [&] { CHECK(f(8) == 4); });
+}
+
+PROGRAM_TEST("struct-tests/moveOnOnePath", moveOnOnePath) {
+	checkBalanced(2, [&] { CHECK(f(3) == 304); });
+	checkBalanced(2, [&] { CHECK(f(7) == 808); });
+	checkBalanced(3, [&] { CHECK(f(20) == 2121); });
+}
+
+PROGRAM_TEST("struct-tests/moveInExplicitIf", moveInExplicitIf) {
+	checkBalanced(3, [&] { CHECK(f(3) == 304); });
+	checkBalanced(2, [&] { CHECK(f(7) == 808); });
+}
+
+PROGRAM_TEST("struct-tests/moveInRegion", moveInRegion) {
+	checkBalanced(3, [&] { CHECK(f(3) == 405); });
+	checkBalanced(2, [&] { CHECK(f(7) == 808); });
+}
+
+namespace {
+
+struct Unique {
+	std::unique_ptr<int32_t> value;
+	explicit Unique(int32_t value) : value(std::make_unique<int32_t>(value)) {
+	}
+};
+
+auto moveOnlyStruct(val<int32_t> x) {
+	val<Unique> a(x);
+	val<Unique> b = std::move(a);
+	a = val<Unique>(x + 1);
+	std::swap(a, b);
+	const auto read = +[](Unique* u) noexcept {
+		return *u->value;
+	};
+	return invoke(read, &a) * 100 + invoke(read, &b);
+}
+
+} // namespace
+
+// A type without a copy constructor.
+PROGRAM_TEST("struct-tests/moveOnlyStruct", moveOnlyStruct) {
+	CHECK(f(3) == 304);
 }
 
 namespace {
@@ -779,8 +921,8 @@ TEST_CASE("A moved struct is destroyed once when a later call throws", "[struct]
 			invoke(throwIf, fails);
 			return idOf(b);
 		});
-		checkBalanced(1, [&] { CHECK_THROWS_AS(movedOnce(1, true), std::runtime_error); });
-		checkBalanced(1, [&] { CHECK(movedOnce(1, false) == 1); });
+		checkBalanced(2, [&] { CHECK_THROWS_AS(movedOnce(1, true), std::runtime_error); });
+		checkBalanced(2, [&] { CHECK(movedOnce(1, false) == 1); });
 
 		auto reassigned = stage.registerFunction(+[](val<int32_t> x, val<bool> fails) {
 			val<Counted> other(x + 1);
@@ -800,8 +942,8 @@ TEST_CASE("A moved struct is destroyed once when a later call throws", "[struct]
 			invoke(throwIf, fails);
 			return idOf(a) * 10 + idOf(b);
 		});
-		checkBalanced(2, [&] { CHECK_THROWS_AS(swapped(1, true), std::runtime_error); });
-		checkBalanced(2, [&] { CHECK(swapped(1, false) == 21); });
+		checkBalanced(3, [&] { CHECK_THROWS_AS(swapped(1, true), std::runtime_error); });
+		checkBalanced(3, [&] { CHECK(swapped(1, false) == 21); });
 
 		auto inLoop = stage.registerFunction(+[](val<int32_t> n, val<int32_t> failing) {
 			val<Counted> outer(n);

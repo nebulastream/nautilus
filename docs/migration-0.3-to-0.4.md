@@ -20,6 +20,7 @@ plugin.
 | parses trace or IR dumps | the text format is new, see [graphs.md](graphs.md) |
 | writes GPU kernels | on a host without a GPU, set `gpu.device=cpu`; the launch then runs the whole grid, not one thread; see [gpu.md, "Coming from 0.3"](gpu.md#coming-from-03) |
 | uses `val_base` | use `val_view` or `any_val`, see [Vals behind val_base](#vals-behind-val_base) |
+| moves a `val<S>` of a struct that is not trivially copyable | expect the move of C++, see [Moved structs](#moved-structs) |
 | registers intrinsics or IR passes | see [Plugins](#plugins) |
 
 ## Conditions
@@ -38,6 +39,17 @@ With GCC, the same holds for assertions of Catch2: write `REQUIRE(static_cast<bo
 
 The conversion is a traced branch, and the trace does not see the C++ `bool` that it gives. After the paths of the branch
 meet, a second use of the `bool` followed only one of them. A `val<bool>` can be used any number of times.
+
+## Moved structs
+
+A move of a `val<S>` calls the move constructor or move assignment of `S`, or its copy if it has none, and the source is
+destroyed at the end of its scope. In 0.3 the target took over the storage of the source, and the constructor of `S` was
+not called. That was wrong whenever the trace could not see who owned the storage: a move on one side of a branch, or out
+of the body of a loop.
+
+- Constructors and destructors with side effects run once more per move, as in C++.
+- A struct that can be neither moved nor copied cannot be returned by name or stored in a `std::vector<val<S>>` any more.
+  Use a `val<S*>`, or pass a reference to the `val<S>`.
 
 ## Vals behind `val_base`
 

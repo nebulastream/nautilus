@@ -28,8 +28,8 @@
  * | Parameterised construction | Yes       | `val<T>(val<A>, val<B>, …)` — args unwrapped via `unwrap_val_t` |
  * | Copy construction          | Yes       | `memcpy` for trivially-copyable; otherwise `invoke`|
  * | Copy assignment            | Yes       | same as copy construction                          |
- * | Move construction          | Yes       | Transfers the underlying alloca; no new allocation |
- * | Move assignment            | Yes       | `memcpy` for trivially-copyable; otherwise see rule 6 |
+ * | Move construction          | Yes       | `memcpy` for trivially-copyable; otherwise `invoke`|
+ * | Move assignment            | Yes       | same as move construction                          |
  * | Destruction                | Yes       | Non-trivial dtor forwarded through `invoke()`      |
  * | Field read  (`get`)        | Yes       | Returns `val<F&>` for arithmetic/pointer fields    |
  * | Field write (`set`)        | Yes       | Accepts what converts to `F`: val, element or plain |
@@ -70,12 +70,10 @@
  *    (`Engine::Compile`/`CompiledFunction::operator()`). Constructing a `val<ClassType>`
  *    outside an engine call will trigger an assertion failure.
  *
- * 6. **Moved-from objects**: a move construction transfers the storage, so the source has none. It
- *    can be destroyed or assigned to; reading or writing its fields would access the object it was
- *    moved to. A move assignment of a type that is not trivially copyable destroys the target and
- *    transfers the storage too. It must not move an object from the body of a traced loop to one that
- *    outlives the iteration (`best = std::move(candidate)`): the next iteration constructs its object
- *    in the same stack slot. Copy it instead.
+ * 6. **Moved-from objects**: a move is the one of C++. It calls the move constructor or move assignment of `T`, or what
+ *    C++ falls back to, its copy. Both objects keep their storage, and the source is destroyed at the end of its scope,
+ *    in the state that `T` leaves it in. A type that can be neither moved nor copied cannot be moved as a `val` either,
+ *    nor returned from a function by name.
  *
  * 7. **No virtual dispatch inside traced code**: Virtual method calls are not tracked by the
  *    tracer. Use `invoke()` with a non-virtual free function or lambda instead.
@@ -188,14 +186,46 @@ public:
 private:
 	// All data lives behind a traced pointer so that loads, stores and the
 	// alloca itself appear as first-class operations in the IR.
-	// Without an address of its own: moved_ then lies in the padding at its end. Construct it in place, from
-	// details::NewStorage or a val: GCC copies the result of a function into such a member, and a copy is recorded.
-	[[no_unique_address]] val<ValueType*> value_ptr;
+	// It is never assigned to: the object keeps its storage until it is destroyed. Which object owns a storage would be
+	// C++ state that the tracer does not see, and a stack slot belongs to the place that allocates it, so the next
+	// iteration of a loop constructs its object in the storage of this one.
+	val<ValueType*> value_ptr;
 
-	// True after a move transferred ownership of value_ptr to another object.
-	// Suppresses the destructor's traced destruct() call and the heap free so
-	// that the resource is released exactly once.
-	bool moved_ = false;
+	// Tells operations on different objects apart that have one call stack. A std::vector copies, moves and destroys
+	// its elements at one call site, in a loop that the tracer does not see, and a compiler makes one call of the moves
+	// in `if (c) return a; return b;`. Has to exist before the first operation is recorded.
+	struct OneSite {
+		explicit OneSite([[maybe_unused]] const val<ValueType>& object, [[maybe_unused]] uint32_t target = 0)
+#ifdef ENABLE_TRACING
+		    : objects((uint64_t {target} << 32) | uint64_t {object.value_ptr.getState().ref})
+#endif
+		{
+		}
+#ifdef ENABLE_TRACING
+		static_val<uint64_t> objects;
+#endif
+	};
+
+	val(OneSite&&, const val<ValueType>& other) : value_ptr(details::NewStorage {}) {
+		if constexpr (std::is_trivially_copyable_v<ValueType>) {
+			nautilus::memcpy(value_ptr, other.value_ptr, sizeof(ValueType));
+		} else {
+			invoke(copy_construct, value_ptr, other.value_ptr);
+		}
+		register_destructor();
+	}
+
+	val(OneSite&&, val<ValueType>&& other) : value_ptr(details::NewStorage {}) {
+		if constexpr (std::is_trivially_copyable_v<ValueType>) {
+			nautilus::memcpy(value_ptr, other.value_ptr, sizeof(ValueType));
+		} else {
+			static_assert(std::is_move_constructible_v<ValueType>,
+			              "a val<T> is moved like a T, and this T has no move or copy constructor; pass a reference "
+			              "to the val, or a val<T*>");
+			invoke(move_construct, value_ptr, other.value_ptr);
+		}
+		register_destructor();
+	}
 
 	static void construct(ValueType* ptr) noexcept(std::is_nothrow_default_constructible_v<ValueType>) {
 		new (ptr) ValueType();
@@ -225,17 +255,6 @@ private:
 #endif
 	}
 
-	// Hands other's cleanup registration over to this object (see move assignment).
-	void transfer_destructor([[maybe_unused]] const val<ValueType>& other) {
-#ifdef ENABLE_TRACING
-		if constexpr (!std::is_trivially_destructible_v<ValueType>) {
-			if (tracing::inTracer() && !other.moved_) {
-				tracing::transferDestructor(other.value_ptr.getState(), value_ptr.getState());
-			}
-		}
-#endif
-	}
-
 	static void copy_construct(ValueType* dst,
 	                           ValueType* src) noexcept(std::is_nothrow_copy_constructible_v<ValueType>) {
 		new (dst) ValueType(*src);
@@ -254,38 +273,13 @@ private:
 		new (ptr) ValueType(args...);
 	}
 
-	// Constructs the copy of other in the storage that was just allocated for this object.
-	void copy_into_new_storage(const val<ValueType>& other) {
-		if constexpr (std::is_trivially_copyable_v<ValueType>) {
-			nautilus::memcpy(value_ptr, other.value_ptr, sizeof(ValueType));
-		} else {
-			invoke(copy_construct, value_ptr, other.value_ptr);
-		}
-		register_destructor();
+	static void move_construct(ValueType* dst,
+	                           ValueType* src) noexcept(std::is_nothrow_move_constructible_v<ValueType>) {
+		new (dst) ValueType(std::move(*src));
 	}
 
-	// Releases the resources owned by value_ptr (traced destruct + heap free in
-	// interpreter mode) unless this object has been moved-from. Used by both
-	// the destructor and move assignment.
-	void release_storage() {
-		if (moved_) {
-			return;
-		}
-		if constexpr (!std::is_trivially_destructible_v<ValueType>) {
-			unregister_destructor();
-			invoke(destruct, value_ptr);
-		}
-		// Pair the aligned operator new in nautilus_alloca's interpreter
-		// fallback with an aligned operator delete; without the
-		// std::align_val_t overload, ASan flags a new-delete-type-mismatch
-		// for any over-aligned ValueType.
-#ifdef ENABLE_TRACING
-		if (!tracing::inTracer()) {
-			::operator delete(value_ptr.value, std::align_val_t {alignof(ValueType)});
-		}
-#else
-		::operator delete(value_ptr.value, std::align_val_t {alignof(ValueType)});
-#endif
+	static void move_assign(ValueType* dst, ValueType* src) noexcept(std::is_nothrow_move_assignable_v<ValueType>) {
+		*dst = std::move(*src);
 	}
 
 public:
@@ -300,25 +294,13 @@ public:
 
 	// Copy-constructs from another val<ValueType>.
 	// Trivially-copyable types use a traced memcpy; others use copy_construct via invoke().
-	val(const val<ValueType>& other) : value_ptr(details::NewStorage {}) {
-		copy_into_new_storage(other);
+	val(const val<ValueType>& other) : val(OneSite {other}, other) {
 	}
 
-	// Move-constructs from another val<ValueType>.
-	// Transfers the underlying alloca/heap pointer; no new allocation, no copy of
-	// the object. The pointer itself is copied: the source stays a variable that can
-	// be assigned again (std::swap does), and move assignment records that on the
-	// source's reference, which must not be the one of this object too.
-	// The source is left in a moved-from state and its destructor becomes a no-op.
-	//
-	// The landing-pad cleanup registered for the source is re-keyed onto this
-	// object, in place: registering it anew would reorder it after every other value
-	// currently live, wrong when a throw during unwind must run destructors in
-	// reverse construction order.
-	val(val<ValueType>&& other) noexcept : value_ptr(other.value_ptr) {
-		transfer_destructor(other);
-		moved_ = other.moved_;
-		other.moved_ = true;
+	// Move-constructs from another val<ValueType>, which keeps its storage and is destroyed like any other object.
+	// noexcept if that of `T` is, so that a std::vector that grows moves its elements where one of `T` does.
+	val(val<ValueType>&& other) noexcept(std::is_nothrow_move_constructible_v<ValueType>)
+	    : val(OneSite {other}, std::move(other)) {
 	}
 
 	// Constructs the object from one or more traced (val<T>) or plain arguments.
@@ -339,18 +321,7 @@ public:
 
 	// Copy-assigns from another val<ValueType>.
 	// Trivially-copyable types use a traced memcpy; others use copy_assign via invoke().
-	//
-	// An object that was moved from has no storage any more: the pointer still leads to the one of the object it was
-	// moved to. It gets a new storage, holding a copy.
 	val<ValueType>& operator=(const val<ValueType>& other) {
-		if (moved_) {
-			if (std::addressof(other) != this) {
-				value_ptr = details::nautilus_alloca<ValueType>();
-				copy_into_new_storage(other);
-				moved_ = false;
-			}
-			return *this;
-		}
 		if constexpr (std::is_trivially_copyable_v<ValueType>) {
 			nautilus::memcpy(value_ptr, other.value_ptr, sizeof(ValueType));
 		} else {
@@ -359,44 +330,22 @@ public:
 		return *this;
 	}
 
-	// Move-assigns from another val<ValueType>.
-	//
-	// A trivially copyable type is copied into the storage of this object, as C++ does. Taking over the storage of a
-	// source that lives in the body of a traced loop would be wrong: a stack slot belongs to the place that allocates
-	// it, so the next iteration constructs its object in the storage this one would still use.
-	//
-	// Any other type releases this object's storage, then transfers ownership of other's storage. So does an object
-	// that was moved from, which has no storage to copy into; std::swap ends up here twice.
-	//
-	// Unlike the move constructor, `value_ptr` keeps its own SSA identity here:
-	// the assignment is a traced store into this object's existing pointer slot,
-	// which keeps loop-carried val<T>s correct. The landing-pad cleanup that was
-	// registered for other's storage is therefore still keyed on other's slot,
-	// which other's (moved-from) destructor never unregisters. Re-key it onto
-	// this object's slot, in place, so that this object's destructor removes it
-	// and a later throw neither destructs the value a second time nor runs it
-	// out of reverse construction order.
-	val<ValueType>& operator=(val<ValueType>&& other) noexcept {
+	// Move-assigns from another val<ValueType>, as C++ does: into the storage of this object.
+	val<ValueType>& operator=(val<ValueType>&& other) noexcept(std::is_nothrow_move_assignable_v<ValueType>) {
 		if (std::addressof(other) == this) {
 			return *this;
 		}
-		if constexpr (std::is_trivially_copyable_v<ValueType>) {
-			if (!moved_) {
 #ifdef ENABLE_TRACING
-				// An algorithm like std::vector::erase moves all its elements from one call site, in a loop the tracer
-				// does not see: the pair of objects tells the copies apart.
-				static_val<uint64_t> objects =
-				    (uint64_t {value_ptr.getState().ref} << 32) | uint64_t {other.value_ptr.getState().ref};
+		const OneSite site {other, value_ptr.getState().ref};
 #endif
-				return *this = std::as_const(other);
-			}
+		if constexpr (std::is_trivially_copyable_v<ValueType>) {
+			return *this = std::as_const(other);
+		} else {
+			static_assert(std::is_move_assignable_v<ValueType>,
+			              "a val<T> is moved like a T, and this T has no move or copy assignment");
+			invoke(move_assign, value_ptr, other.value_ptr);
+			return *this;
 		}
-		release_storage();
-		value_ptr = other.value_ptr;
-		transfer_destructor(other);
-		moved_ = other.moved_;
-		other.moved_ = true;
-		return *this;
 	}
 
 	/**
@@ -475,11 +424,24 @@ public:
 		return value_ptr;
 	}
 
-	// Destroys the object. For trivially-destructible types the dtor call is elided.
-	// A moved-from val<T> skips both the traced destruct and the heap free so the
-	// resource is released exactly once.
+	// Destroys the object and frees its storage. For trivially-destructible types the dtor call is elided.
 	~val() {
-		release_storage();
+		if constexpr (!std::is_trivially_destructible_v<ValueType>) {
+			[[maybe_unused]] const OneSite site {*this};
+			unregister_destructor();
+			invoke(destruct, value_ptr);
+		}
+		// Pair the aligned operator new in nautilus_alloca's interpreter
+		// fallback with an aligned operator delete; without the
+		// std::align_val_t overload, ASan flags a new-delete-type-mismatch
+		// for any over-aligned ValueType.
+#ifdef ENABLE_TRACING
+		if (!tracing::inTracer()) {
+			::operator delete(value_ptr.value, std::align_val_t {alignof(ValueType)});
+		}
+#else
+		::operator delete(value_ptr.value, std::align_val_t {alignof(ValueType)});
+#endif
 	}
 };
 } // namespace nautilus
