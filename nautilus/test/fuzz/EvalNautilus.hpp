@@ -3,6 +3,7 @@
 #include "Ast.hpp"
 #include "Callees.hpp"
 #include "EvalExtensions.hpp"
+#include "EvalLibrary.hpp"
 #include "Types.hpp"
 #include <array>
 #include <cstdlib>
@@ -18,7 +19,10 @@
 #include <nautilus/static.hpp>
 #include <nautilus/val.hpp>
 #include <nautilus/val_enum.hpp>
+#include <nautilus/val_func.hpp>
+#include <nautilus/val_memcpy.hpp>
 #include <nautilus/val_ptr.hpp>
+#include <nautilus/val_std.hpp>
 #include <optional>
 #include <span>
 #include <string>
@@ -277,6 +281,24 @@ struct TracedEvalContext {
 	OutlinedFunctions<T>* outlined = nullptr;
 	/// The node whose function is being evaluated: its own body must not call it again. -1 in the kernel.
 	int outlinedRoot = -1;
+};
+
+/// The frame of a loop whose body can leave with Break(). A traced body goes on after it, but an interpreted one is
+/// unwound, and a frame that stayed would be the innermost one for the rest of the enclosing loop.
+template <typename T>
+class LoopFrameScope {
+public:
+	LoopFrameScope(TracedEvalContext<T>& ctx, TracedLoopFrame<T> frame) : ctx_(ctx) {
+		ctx_.loopStack.push_back(std::move(frame));
+	}
+	~LoopFrameScope() {
+		ctx_.loopStack.pop_back();
+	}
+	LoopFrameScope(const LoopFrameScope&) = delete;
+	LoopFrameScope& operator=(const LoopFrameScope&) = delete;
+
+private:
+	TracedEvalContext<T>& ctx_;
 };
 
 template <typename T>
@@ -832,6 +854,260 @@ TracedValue<T> stepTraced(uint64_t imm, Target& target) {
 	}
 }
 
+/// Traced mirror of EvalNative.hpp's memoryLength, in bytes.
+template <typename T>
+val<size_t> memoryBytesTraced(const TracedValue<T>& raw, const val<int32_t>& room) {
+	if constexpr (std::is_same_v<T,
+	                             bool>) { // 0 or 1 element, as the modulo of a bool gives; there is always room for 1
+		return select(raw && room > val<int32_t>(0), val<size_t>(sizeof(T)), val<size_t>(size_t(0)));
+	} else {
+		const val<int32_t> length =
+		    clampIndexModTraced<T>(raw, static_cast<val<uint64_t>>(room + val<int32_t>(int32_t(1))));
+		return static_cast<val<size_t>>(length) * val<size_t>(sizeof(T));
+	}
+}
+
+/// Traced mirror of EvalNative.hpp's commonRoom.
+inline val<int32_t> commonRoomTraced(const val<int32_t>& a, const val<int32_t>& b, bool disjoint) {
+	const val<int32_t> room = val<int32_t>(int32_t(BUFFER_ELEMS)) - select(a > b, a, b);
+	if (!disjoint) {
+		return room;
+	}
+	const val<int32_t> distance = select(a > b, a - b, b - a);
+	return select(distance < room, distance, room);
+}
+
+template <typename T>
+TracedValue<T> combineFieldsTraced(const TracedValue<T>& a, const TracedValue<T>& b) {
+	if constexpr (std::is_same_v<T, bool>) {
+		return a && !b;
+	} else {
+		return a - b;
+	}
+}
+
+/// Kind::CallIndirect, through a pointer of type @p Function.
+template <typename Function, typename T>
+TracedValue<T> callIndirectTraced(const TracedValue<T>& choice, const TracedValue<T>& a, const TracedValue<T>& b) {
+	val<Function> callee = static_cast<Function>(&calleeMin<T>);
+	if (choice != TracedValue<T>(T(0))) {
+		callee = val<Function>(static_cast<Function>(&calleeMix<T>));
+	}
+	return callee(a, b);
+}
+
+/// Kind::ColumnLoop, written as a kernel over columns is.
+template <typename T>
+TracedValue<T> columnLoopTraced(const Node& n, const PtrEvalResult<T>& p, const PtrEvalResult<T>& q,
+                                const TracedValue<T>& x) {
+	const val<int64_t> rows = static_cast<val<int64_t>>(commonRoomTraced(p.index, q.index, false));
+	const Kind op = opOf(n.imm);
+	switch (static_cast<ColumnLoopOp>(varOf(n.imm))) {
+	case ColumnLoopOp::Update:
+		for (val<int64_t> i = 0; i < rows; i = i + 1) {
+			const val<T&> target = p.ptr[i];
+			assignTraced<T>(op, target, x);
+		}
+		return x;
+	case ColumnLoopOp::Transform:
+		for (val<int64_t> i = 0; i < rows; i = i + 1) {
+			TracedValue<T> row = q.ptr[i];
+			assignTraced<T>(op, row, x);
+			p.ptr[i] = row;
+		}
+		return x;
+	case ColumnLoopOp::SumIf: {
+		TracedValue<T> acc = x;
+		for (val<int64_t> i = 0; i < rows; i = i + 1) {
+			const TracedValue<T> row = q.ptr[i];
+			if (row < x) {
+				acc = acc + row;
+			}
+		}
+		return acc;
+	}
+	case ColumnLoopOp::SumSelect: {
+		TracedValue<T> acc = x;
+		for (val<int64_t> i = 0; i < rows; i = i + 1) {
+			const TracedValue<T> row = q.ptr[i];
+			acc = select(row < x, TracedValue<T>(acc + row), acc);
+		}
+		return acc;
+	}
+	default: { // Append
+		val<int64_t> count = 0;
+		for (val<int64_t> i = 0; i < rows; i = i + 1) {
+			const TracedValue<T> row = q.ptr[i];
+			if (row < x) {
+				p.ptr[count] = row;
+				count = count + 1;
+			}
+		}
+		return static_cast<TracedValue<T>>(count);
+	}
+	}
+}
+
+/// The mirror of evalNativeRuntime.
+template <typename T>
+TracedValue<T> evalNautilusRuntime(const Ast& ast, int idx, std::span<const TracedValue<T>> args,
+                                   TracedEvalContext<T>& ctx) {
+	const Node& n = ast.nodes[idx];
+	constexpr bool isBool = std::is_same_v<T, bool>;
+	switch (n.kind) {
+	case Kind::LoadAs:
+		if constexpr (isBool) {
+			__builtin_unreachable();
+		} else {
+			const PtrEvalResult<T> p = evalNautilusPtr<T>(ast, n.kid[0], args, ctx);
+			return dispatchAnyType(accessType(n.imm), [&]<typename U>() -> TracedValue<T> {
+				if constexpr (sizeof(U) > sizeof(T)) {
+					__builtin_unreachable();
+				} else {
+					const val<U*> view = static_cast<val<U*>>(p.ptr);
+					const TracedValue<U> part = view[accessLane(n.imm)];
+					const TracedValue<T> converted = convertTraced<U, T>(part);
+					if constexpr (std::is_floating_point_v<T>) {
+						const TracedValue<T> whole = *p.ptr;
+						return select(whole != whole, TracedValue<T>(T(0)), converted);
+					} else {
+						return converted;
+					}
+				}
+			});
+		}
+	case Kind::StoreAs:
+		if constexpr (isBool) {
+			__builtin_unreachable();
+		} else {
+			const PtrEvalResult<T> p = evalNautilusPtr<T>(ast, n.kid[0], args, ctx);
+			TracedValue<T> v = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+			if constexpr (std::is_floating_point_v<T>) {
+				v = select(v != v, TracedValue<T>(T(0)), v);
+			}
+			return dispatchAnyType(accessType(n.imm), [&]<typename U>() -> TracedValue<T> {
+				if constexpr (sizeof(U) > sizeof(T)) {
+					__builtin_unreachable();
+				} else {
+					const TracedValue<U> part = convertTraced<T, U>(v);
+					const val<U*> view = static_cast<val<U*>>(p.ptr);
+					view[accessLane(n.imm)] = part;
+					return convertTraced<U, T>(part);
+				}
+			});
+		}
+	case Kind::MemMove: {
+		const PtrEvalResult<T> to = evalNautilusPtr<T>(ast, n.kid[0], args, ctx);
+		const PtrEvalResult<T> from = evalNautilusPtr<T>(ast, n.kid[1], args, ctx);
+		const TracedValue<T> raw = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
+		const val<size_t> bytes = memoryBytesTraced<T>(raw, commonRoomTraced(to.index, from.index, flagOf(n.imm)));
+		if (flagOf(n.imm)) {
+			nautilus::memcpy(static_cast<val<void*>>(to.ptr), static_cast<val<const void*>>(from.ptr), bytes);
+		} else {
+			nautilus::memmove(static_cast<val<void*>>(to.ptr), static_cast<val<const void*>>(from.ptr), bytes);
+		}
+		return *to.ptr;
+	}
+	case Kind::MemFill: {
+		const PtrEvalResult<T> to = evalNautilusPtr<T>(ast, n.kid[0], args, ctx);
+		const TracedValue<T> raw = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+		const val<size_t> bytes = memoryBytesTraced<T>(raw, val<int32_t>(int32_t(BUFFER_ELEMS)) - to.index);
+		nautilus::memset(static_cast<val<void*>>(to.ptr), val<int>(static_cast<int>(n.imm)), bytes);
+		return *to.ptr;
+	}
+	case Kind::MemCompare: {
+		const PtrEvalResult<T> a = evalNautilusPtr<T>(ast, n.kid[0], args, ctx);
+		const PtrEvalResult<T> b = evalNautilusPtr<T>(ast, n.kid[1], args, ctx);
+		const TracedValue<T> raw = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
+		const val<size_t> bytes = memoryBytesTraced<T>(raw, commonRoomTraced(a.index, b.index, false));
+		const val<int> order =
+		    nautilus::memcmp(static_cast<val<const void*>>(a.ptr), static_cast<val<const void*>>(b.ptr), bytes);
+		if constexpr (isBool) {
+			return order != val<int>(0);
+		} else {
+			return select(order < val<int>(0), TracedValue<T>(T(-1)),
+			              select(order > val<int>(0), TracedValue<T>(T(1)), TracedValue<T>(T(0))));
+		}
+	}
+	case Kind::CallIndirect: {
+		const TracedValue<T> choice = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+		const TracedValue<T> a = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+		const TracedValue<T> b = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
+		return flagOf(n.imm) ? callIndirectTraced<T (*)(T, T), T>(choice, a, b)
+		                     : callIndirectTraced<T (*)(T, T) noexcept, T>(choice, a, b);
+	}
+	case Kind::CallMayThrow:
+		return invoke(&calleeMayThrow<T>, evalNautilusGeneric<T>(ast, n.kid[0], args, ctx));
+	case Kind::Scoped: {
+		const PtrEvalResult<T> p = evalNautilusPtr<T>(ast, n.kid[0], args, ctx);
+		const TracedValue<T> atExit = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+		const val<ScopeGuard<T>> guard(p.ptr, atExit);
+		return evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
+	}
+	case Kind::LocalStruct: {
+		const TracedValue<T> first = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+		const TracedValue<T> second = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+		val<LocalPair<T>> pair;
+		pair.set(&LocalPair<T>::first, first);
+		pair.set(&LocalPair<T>::second, second);
+		const auto field = [](val<LocalPair<T>>& from, T LocalPair<T>::* member) -> TracedValue<T> {
+			return from.get(member);
+		};
+		switch (static_cast<LocalStructOp>(n.imm)) {
+		case LocalStructOp::Copy: {
+			val<LocalPair<T>> copy = pair;
+			pair.set(&LocalPair<T>::first, second); // the copy keeps the old value
+			return combineFieldsTraced<T>(field(copy, &LocalPair<T>::first), field(pair, &LocalPair<T>::first));
+		}
+		case LocalStructOp::Escape:
+			invoke(&calleeExchange<T>, &pair);
+			break;
+		default:
+			break;
+		}
+		return combineFieldsTraced<T>(field(pair, &LocalPair<T>::first), field(pair, &LocalPair<T>::second));
+	}
+	case Kind::LibUnary:
+		return libUnaryTraced<T>(static_cast<LibUnary>(n.imm), evalNautilusGeneric<T>(ast, n.kid[0], args, ctx));
+	case Kind::LibBinary: {
+		const TracedValue<T> l = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+		const TracedValue<T> r = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+		return libBinaryTraced<T>(static_cast<LibBinary>(n.imm), l, r);
+	}
+	case Kind::LibTernary: {
+		const TracedValue<T> a = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+		const TracedValue<T> b = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+		const TracedValue<T> c = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
+		return libTernaryTraced<T>(a, b, c);
+	}
+	case Kind::Overflow: {
+		const TracedValue<T> l = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+		const TracedValue<T> r = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+		return overflowTraced<T>(static_cast<OverflowOp>(n.imm), l, r);
+	}
+	case Kind::ShiftRotate:
+		if constexpr (std::is_integral_v<T> && !isBool) {
+			using U = std::make_unsigned_t<T>;
+			const TracedValue<U> u = static_cast<TracedValue<U>>(evalNautilusGeneric<T>(ast, n.kid[0], args, ctx));
+			const auto left = static_cast<U>(n.imm);
+			const auto right = static_cast<U>(sizeof(T) * 8 - n.imm);
+			return static_cast<TracedValue<T>>((u << TracedValue<U>(left)) | (u >> TracedValue<U>(right)));
+		} else {
+			__builtin_unreachable();
+		}
+	case Kind::ColumnLoop:
+		if constexpr (isBool) {
+			__builtin_unreachable();
+		} else {
+			const PtrEvalResult<T> p = evalNautilusPtr<T>(ast, n.kid[0], args, ctx);
+			const PtrEvalResult<T> q = evalNautilusPtr<T>(ast, n.kid[1], args, ctx);
+			return columnLoopTraced<T>(n, p, q, evalNautilusGeneric<T>(ast, n.kid[2], args, ctx));
+		}
+	default:
+		__builtin_unreachable();
+	}
+}
+
 /// The nodes of the extended grammar that have a value (Kind::Seq.. in Ast.hpp), the mirror of evalNativeExtended.
 template <typename T>
 TracedValue<T> evalNautilusExtended(const Ast& ast, int idx, std::span<const TracedValue<T>> args,
@@ -978,7 +1254,7 @@ TracedValue<T> evalNautilusExtended(const Ast& ast, int idx, std::span<const Tra
 			__builtin_unreachable();
 		}
 	default:
-		__builtin_unreachable();
+		return evalNautilusRuntime<T>(ast, idx, args, ctx);
 	}
 }
 
@@ -1064,13 +1340,13 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 			val<int32_t> trips = 0;
 			While([&] { return trips < val<int32_t>(LOOP_MAX_TRIPS); },
 			      [&] {
-				      ctx.loopStack.push_back(
-				          TracedLoopFrame<T> {static_cast<TracedValue<T>>(trips), acc.get(idx), trips});
-				      TracedValue<T> condVal = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
-				      // the host state is balanced on every path: the body is run once in C++ whatever Break does
-				      If(condVal == TracedValue<T>(T(0)), [&] { Break(); });
-				      acc.set(evalNautilusGeneric<T>(ast, n.kid[2], args, ctx));
-				      ctx.loopStack.pop_back();
+				      {
+					      const LoopFrameScope<T> frame(
+					          ctx, TracedLoopFrame<T> {static_cast<TracedValue<T>>(trips), acc.get(idx), trips});
+					      TracedValue<T> condVal = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+					      If(condVal == TracedValue<T>(T(0)), [&] { Break(); });
+					      acc.set(evalNautilusGeneric<T>(ast, n.kid[2], args, ctx));
+				      }
 				      TracedLoopSignal<T>& sig = ctx.signalStack.back();
 				      val<bool> doBreak = sig.breakRequested;
 				      sig.breakRequested = val<bool>(false);

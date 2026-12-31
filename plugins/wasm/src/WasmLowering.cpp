@@ -1,11 +1,16 @@
 #include "WasmLowering.hpp"
+#include "VectorWriter.hpp"
 #include "WasmWriter.hpp"
 #include "nautilus/nir/ControlFlow.hpp"
 #include "nautilus/nir/Inst.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <functional>
 #include <map>
+#include <queue>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -25,7 +30,7 @@ constexpr uint32_t MAX_INLINE_DEPTH = 24;
 
 /// The address of the first data object of a self-contained module without a stack: not 0, which is the null pointer.
 constexpr uint64_t FIRST_ADDRESS = 1024;
-constexpr uint64_t PAGE_SIZE = 65536;
+constexpr uint64_t PAGE_BYTES = 65536;
 
 uint64_t alignUp(uint64_t value, uint64_t align) {
 	return (value + align - 1) & ~(align - 1);
@@ -39,6 +44,8 @@ ValueType publicType(ValType type) {
 		return ValueType::I64;
 	case ValType::F32:
 		return ValueType::F32;
+	case ValType::V128:
+		return ValueType::V128;
 	default:
 		return ValueType::F64;
 	}
@@ -52,6 +59,8 @@ ValType binaryType(ValueType type) {
 		return ValType::I64;
 	case ValueType::F32:
 		return ValType::F32;
+	case ValueType::V128:
+		return ValType::V128;
 	default:
 		return ValType::F64;
 	}
@@ -191,8 +200,20 @@ constexpr KnownIntrinsic KNOWN_INTRINSICS[] = {
 
 class Lowering {
 public:
-	Lowering(const nir::Module& module, const Options& options)
-	    : m_(module), options_(options), address_(options.memory64 ? ValType::I64 : ValType::I32) {
+	Lowering(const nir::Module& module, const Options& options, const HostProcess* process)
+	    : m_(module), options_(options), process_(process), address_(options.memory64 ? ValType::I64 : ValType::I32),
+	      pointer_(process != nullptr ? ValType::I64 : address_),
+	      vectors_(module, code_,
+	               {.value = [this](nir::Ref ref) { emitValue(ref); },
+	                .address = [this](nir::Ref ref) { emitAddress(ref); },
+	                .firstLocal = [this](nir::Ref ref) { return local_[ref]; },
+	                .newLocal = [this](ValType type) { return newLocal(type); }},
+	               {.memory64 = options.memory64,
+	                .packTable = process != nullptr ? addressOf(process->packTable) : 0,
+	                .readableNull = process != nullptr || !options.importMemory}) {
+		if (process_ != nullptr && !options.importMemory) {
+			broken("a module for this process has its memory");
+		}
 	}
 
 	Module run() {
@@ -216,10 +237,13 @@ public:
 private:
 	const nir::Module& m_;
 	const Options& options_;
-	/// The type of an address of the memory: of the stack pointer, of the globals that hold addresses, and of a `ptr`
-	/// in a signature. Inside a function a `ptr` is an `i64` in both modes, so that arithmetic on addresses is the
-	/// 64-bit arithmetic of NIR; a 32-bit memory takes the lower half where it is accessed.
+	const HostProcess* const process_;
+	/// The type of an address of the memory where it is accessed. Inside a function a `ptr` is an `i64` in both modes,
+	/// so that arithmetic on addresses is the 64-bit arithmetic of NIR; a 32-bit memory takes the lower half.
 	const ValType address_;
+	/// The type of a `ptr` in a signature, of the stack pointer, and of the globals that hold addresses. It is
+	/// `address_`, except in a process with 64-bit pointers in a 32-bit memory.
+	const ValType pointer_;
 
 	// ---- the module ------------------------------------------------------------------------------------------
 
@@ -275,18 +299,35 @@ private:
 
 	/// The type of a value in a signature.
 	ValType abiType(TypeId type) const {
-		return type == TypeId::Ptr ? address_ : valueType(type);
+		return type == TypeId::Ptr ? pointer_ : valueType(type);
 	}
 	bool narrowAddress() const {
 		return address_ == ValType::I32;
+	}
+	bool narrowPointer() const {
+		return pointer_ == ValType::I32;
+	}
+	/// Whether the function table has 64-bit indices: that of a process with a 64-bit memory.
+	bool wideTable() const {
+		return process_ != nullptr && options_.memory64;
 	}
 
 	FunctionType functionType(const nir::SignatureRecord& signature) const {
 		FunctionType type;
 		for (uint32_t p = 0; p < signature.paramCount; ++p) {
-			type.params.push_back(publicType(abiType(nir::typeOf(m_.paramType(signature, p)))));
+			const TypeId param = nir::typeOf(m_.paramType(signature, p));
+			if (VectorWriter::isVector(param)) {
+				type.params.insert(type.params.end(), VectorWriter::partsOf(param), ValueType::V128);
+			} else {
+				type.params.push_back(publicType(abiType(param)));
+			}
 		}
-		if (nir::typeOf(signature.result) != TypeId::Void) {
+		if (const TypeId result = nir::typeOf(signature.result); VectorWriter::isVector(result)) {
+			if (VectorWriter::partsOf(result) != 1) {
+				throw WasmError("extension", "a function that returns a vector of more than 16 bytes");
+			}
+			type.result = ValueType::V128;
+		} else if (result != TypeId::Void) {
 			type.result = publicType(abiType(nir::typeOf(signature.result)));
 		}
 		return type;
@@ -360,16 +401,54 @@ private:
 		return std::string(m_.name(pointer.nameId));
 	}
 
+	static uint64_t addressOf(const void* pointer) {
+		return reinterpret_cast<uintptr_t>(pointer);
+	}
+	uint32_t importFromTable(const void* function, const FunctionType& type, std::string description) {
+		return importFunction(HostProcess::MODULE, std::to_string(addressOf(function)), Import::Role::NativeFunction,
+		                      type, std::move(description));
+	}
+	/// The address of a callee whose address is known while the module is lowered.
+	const void* calleeAddress(const nir::CalleeRecord& callee) const {
+		switch (static_cast<CalleeKind>(callee.kind)) {
+		case CalleeKind::Internal:
+			return process_->function(callee.target);
+		case CalleeKind::External:
+			return process_->pointer(callee.target);
+		case CalleeKind::Intrinsic:
+			return process_->intrinsic(static_cast<uint32_t>(&callee - m_.callees.data()));
+		default:
+			unsupported("the address of an imported function");
+		}
+	}
+	/// The signature of the thunk of an imported callee: the address to call comes first.
+	static FunctionType thunkType(FunctionType type) {
+		type.params.insert(type.params.begin(), ValueType::I64);
+		return type;
+	}
+
 	uint32_t calleeFunction(uint32_t index) {
 		const auto& callee = m_.callees.at(index);
 		if (callee.kind == static_cast<uint8_t>(CalleeKind::Internal)) {
 			return NONE; // known once the imports are counted
+		}
+		if (process_ != nullptr && callee.kind == static_cast<uint8_t>(CalleeKind::Imported)) {
+			// called through its slot
+			const auto type = functionType(m_.signatures.at(callee.signature));
+			typeIndex(type);
+			typeIndex(thunkType(type));
+			usesTable_ = true;
+			return NONE;
 		}
 		if (calleeImport_[index] != NONE) {
 			return calleeImport_[index];
 		}
 		const auto type = functionType(m_.signatures.at(callee.signature));
 		const auto description = interfaceOf(m_.signatures.at(callee.signature));
+		if (process_ != nullptr) {
+			calleeImport_[index] = importFromTable(calleeAddress(callee), type, description);
+			return calleeImport_[index];
+		}
 		uint32_t function = NONE;
 		switch (static_cast<CalleeKind>(callee.kind)) {
 		case CalleeKind::External:
@@ -442,6 +521,9 @@ private:
 				usesStack_ = usesStack_ || (block.flags & nir::BLOCK_LANDING_PAD) != 0;
 			}
 			for (const auto& inst : m_.functionInsts(f)) {
+				if (VectorWriter::writes(inst.op) || VectorWriter::isVector(static_cast<TypeId>(inst.type))) {
+					continue;
+				}
 				if (inst.op >= nir::FIRST_EXTENSION_OP || nir::isExtension(static_cast<TypeId>(inst.type))) {
 					throw WasmError("extension", "the function '" + std::string(m_.name(m_.functions[f].nameId)) +
 					                                 "' has an extension type or operation; legalize the module first");
@@ -453,6 +535,9 @@ private:
 					}
 					break;
 				case N::FuncAddr:
+					if (process_ != nullptr) {
+						break; // a constant
+					}
 					// the address of an intrinsic is the one of its import, also if its calls are instructions
 					calleeFunction(inst.a);
 					if (calleeSlot_[inst.a] == NONE) {
@@ -474,22 +559,30 @@ private:
 					}
 					break;
 				case N::BindAddr:
-					if (std::find(bindings.begin(), bindings.end(), inst.a) == bindings.end()) {
+					if (process_ == nullptr && std::find(bindings.begin(), bindings.end(), inst.a) == bindings.end()) {
 						bindings.push_back(inst.a);
 					}
 					break;
 				case N::PtrConst:
-					if (inst.a != NONE && std::find(pointers.begin(), pointers.end(), inst.a) == pointers.end()) {
+					if (process_ == nullptr && inst.a != NONE &&
+					    std::find(pointers.begin(), pointers.end(), inst.a) == pointers.end()) {
 						pointers.push_back(inst.a);
 					}
 					break;
 				case N::DataAddr:
-					usesData_ = true;
+					usesData_ = process_ == nullptr;
 					break;
 				default:
 					break;
 				}
 			}
+		}
+		if (process_ != nullptr) {
+			throwArith_ = needsThrow ? importFromTable(process_->throwArith, FunctionType {}, "") : NONE;
+			fmod_ = needsFmod ? importFromTable(process_->fmod,
+			                                    FunctionType {{ValueType::F64, ValueType::F64}, ValueType::F64}, "")
+			                  : NONE;
+			needsThrow = needsFmod = false;
 		}
 		if (needsThrow) {
 			throwArith_ = importFunction(options_.importModule, "nautilus_rt_throw_arith", Import::Role::Runtime,
@@ -502,10 +595,10 @@ private:
 		}
 		if (options_.importMemory) {
 			if (usesStack_) {
-				stackPointer_ = importGlobal("__stack_pointer", Import::Role::Linkage, address_, true);
+				stackPointer_ = importGlobal("__stack_pointer", Import::Role::Linkage, pointer_, true);
 			}
 			if (usesData_) {
-				memoryBase_ = importGlobal("__memory_base", Import::Role::Linkage, address_, false);
+				memoryBase_ = importGlobal("__memory_base", Import::Role::Linkage, pointer_, false);
 			}
 			if (!elements_.empty()) {
 				// an index of the table, which has 32-bit indices in both modes
@@ -516,11 +609,11 @@ private:
 		// mutable, so that the host of a self-contained module can set it once the memory exists.
 		for (const uint32_t b : bindings) {
 			const auto& binding = m_.bindings.at(b);
-			bindingGlobal_[b] = importGlobal(std::string(m_.name(binding.nameId)), Import::Role::Binding, address_,
+			bindingGlobal_[b] = importGlobal(std::string(m_.name(binding.nameId)), Import::Role::Binding, pointer_,
 			                                 true, binding.size, binding.align);
 		}
 		for (const uint32_t p : pointers) {
-			pointerGlobal_[p] = importGlobal(pointerName(p, "traced address"), Import::Role::Address, address_, true);
+			pointerGlobal_[p] = importGlobal(pointerName(p, "traced address"), Import::Role::Address, pointer_, true);
 		}
 		for (const auto& data : m_.data) {
 			dataAlign_ = std::max(dataAlign_, data.align);
@@ -561,10 +654,12 @@ private:
 	uint32_t f_ = 0;
 	std::span<const nir::Inst> insts_;
 	std::span<const nir::BlockRecord> blocks_;
-	Bytes code_;     ///< the instructions of the body
-	Bytes function_; ///< locals and body, as the code section wants them
-	uint32_t paramCount_ = 0;
-	std::vector<ValType> locals_; ///< the locals after the parameters
+	Bytes code_;                       ///< the instructions of the body
+	Bytes function_;                   ///< locals and body, as the code section wants them
+	uint32_t argCount_ = 0;            ///< the parameters in NIR
+	std::vector<uint32_t> paramLocal_; ///< the first local of each
+	uint32_t paramCount_ = 0;          ///< the locals of all of them
+	std::vector<ValType> locals_;      ///< the locals after the parameters
 	std::vector<uint32_t> useCount_, user_, local_, blockOf_, evalPosition_, writersBefore_;
 	std::vector<uint8_t> inline_, forced_, depth_;
 	std::vector<uint8_t> low_; ///< whether a 64-bit value is held as its lower 32 bits (`analyzeWidths`)
@@ -602,6 +697,8 @@ private:
 	};
 	std::vector<Action> actions_;
 
+	VectorWriter vectors_;
+
 	void op(uint8_t code) {
 		code_.u8(code);
 	}
@@ -633,18 +730,20 @@ private:
 		op(op::I64_CONST);
 		code_.s64(static_cast<int64_t>(bits));
 	}
+	/// An address or an offset as an operand of arithmetic on what is a pointer in a signature.
 	void addressConst(uint64_t address) {
-		if (narrowAddress()) {
+		if (narrowPointer()) {
 			i32Const(static_cast<uint32_t>(address));
 		} else {
 			i64Const(address);
 		}
 	}
-	/// An address of the memory, which is on the stack, as the value of a `ptr` or as the lower 32 bits of one.
+	/// A pointer of a signature or a global, which is on the stack, as the value of a `ptr` or as the lower 32 bits
+	/// of one.
 	void addressToPointer(bool low) {
-		if (narrowAddress() && !low) {
+		if (narrowPointer() && !low) {
 			op(op::I64_EXTEND_I32_U);
-		} else if (!narrowAddress() && low) {
+		} else if (!narrowPointer() && low) {
 			op(op::I32_WRAP_I64);
 		}
 	}
@@ -750,6 +849,9 @@ private:
 
 	/// Whether the value of an instruction is the same wherever in its block it is computed.
 	bool movable(const nir::Inst& inst) const {
+		if (inst.op >= nir::FIRST_EXTENSION_OP || VectorWriter::isVector(static_cast<TypeId>(inst.type))) {
+			return false;
+		}
 		switch (static_cast<N>(inst.op)) {
 		case N::Call:
 			return isPureInline(inst);
@@ -831,6 +933,16 @@ private:
 				f(ref);
 			}
 		};
+		auto pointer = [&](nir::Ref ref) {
+			if (!narrowPointer()) {
+				f(ref);
+			}
+		};
+		if (VectorWriter::writes(inst.op)) {
+			vectors_.forEachScalar(inst,
+			                       [&](nir::Ref ref, bool isAddress, bool) { isAddress ? address(ref) : f(ref); });
+			return;
+		}
 		switch (static_cast<N>(inst.op)) {
 		case N::Br:
 		case N::CondBr:
@@ -862,7 +974,7 @@ private:
 			return;
 		case N::Ret:
 			if (inst.a != NONE) {
-				typeOfRef(inst.a) == TypeId::Ptr ? address(inst.a) : f(inst.a);
+				typeOfRef(inst.a) == TypeId::Ptr ? pointer(inst.a) : f(inst.a);
 			}
 			return;
 		case N::Call:
@@ -875,12 +987,19 @@ private:
 			if (known != nullptr && !low) {
 				f(arguments[0]); // the result
 			}
-			for (uint32_t i = 0; i < arguments.size(); ++i) {
-				// the length of a copy is an address-sized integer
-				typeOfRef(arguments[i]) == TypeId::Ptr || (known != nullptr && i == 2) ? address(arguments[i])
-				                                                                       : f(arguments[i]);
+			if (wideTable() && static_cast<N>(inst.op) == N::CallIndirect) {
+				f(inst.a); // an index of the table
 			}
-			return; // (a function address is an index of the table, which has 32 bits)
+			for (uint32_t i = 0; i < arguments.size(); ++i) {
+				if (known != nullptr && (typeOfRef(arguments[i]) == TypeId::Ptr || i == 2)) {
+					address(arguments[i]); // of a copy; its length is an address-sized integer
+				} else if (typeOfRef(arguments[i]) == TypeId::Ptr) {
+					pointer(arguments[i]);
+				} else {
+					f(arguments[i]);
+				}
+			}
+			return; // (else a function address is an index of the table that has 32 bits)
 		}
 		default:
 			break;
@@ -919,7 +1038,7 @@ private:
 		// a parameter of the function has the type of the signature
 		for (uint32_t p = 0; p < blocks_[0].argCount; ++p) {
 			auto& low = low_[blocks_[0].first + p];
-			low = low && narrowAddress() && static_cast<TypeId>(insts_[blocks_[0].first + p].type) == TypeId::Ptr;
+			low = low && narrowPointer() && static_cast<TypeId>(insts_[blocks_[0].first + p].type) == TypeId::Ptr;
 		}
 
 		std::vector<uint32_t> widened;
@@ -943,12 +1062,26 @@ private:
 		}
 	}
 
+	bool isVector(uint32_t id) const {
+		return VectorWriter::isVector(static_cast<TypeId>(insts_[id].type));
+	}
 	/// The type of the local or of the stack entry that holds a value.
 	ValType heldType(uint32_t id) const {
 		return low_[id] ? ValType::I32 : valueType(static_cast<TypeId>(insts_[id].type));
 	}
 
-	/// Use counts, the values that stay on the operand stack, and the locals of the others.
+	/// Calls `f` for each value that the code of an instruction reads.
+	template <class F>
+	void forEachReadRef(const nir::Inst& inst, F&& f) const {
+		if (const auto factors = vectors_.extendedFactors(inst)) {
+			f(factors->a);
+			f(factors->b);
+			return;
+		}
+		nir::forEachRef(inst, m_.extra.data(), nir::Level::SSA, f);
+	}
+
+	/// Use counts, the values that stay on the operand stack, and the locals of the parameters.
 	void analyze() {
 		const auto n = static_cast<uint32_t>(insts_.size());
 		useCount_.assign(n, 0);
@@ -963,10 +1096,15 @@ private:
 		}
 		for (uint32_t i = 0; i < n; ++i) {
 			const auto& inst = insts_[i];
-			nir::forEachRef(inst, m_.extra.data(), nir::Level::SSA, [&](const nir::Ref& ref) {
+			forEachReadRef(inst, [&](const nir::Ref& ref) {
 				if (nir::isValueRef(ref)) {
 					++useCount_[ref];
 					user_[ref] = i;
+				}
+			});
+			vectors_.forEachScalar(inst, [&](nir::Ref ref, bool, bool severalTimes) {
+				if (nir::isValueRef(ref) && severalTimes) {
+					forced_[ref] = 1;
 				}
 			});
 			// the operands of a checked division are read by the check and by the division
@@ -986,8 +1124,8 @@ private:
 				}
 			}
 			const auto operation = static_cast<N>(inst.op);
-			const bool writes =
-			    operation == N::Store || (operation == N::Call && !isPureInline(inst)) || operation == N::CallIndirect;
+			const bool writes = operation == N::Store || (operation == N::Call && !isPureInline(inst)) ||
+			                    operation == N::CallIndirect || VectorWriter::writesMemory(inst.op);
 			writersBefore_[i + 1] = writersBefore_[i] + (writes ? 1 : 0);
 		}
 
@@ -1022,21 +1160,174 @@ private:
 		// a parameter is its local, except a `ptr` that arrives as a 32-bit address and is needed as 64 bits
 		for (uint32_t p = 0; p < blocks_[0].argCount; ++p) {
 			const uint32_t id = blocks_[0].first + p;
-			if (static_cast<TypeId>(insts_[id].type) != TypeId::Ptr || !narrowAddress() || low_[id]) {
+			if (static_cast<TypeId>(insts_[id].type) != TypeId::Ptr || !narrowPointer() || low_[id]) {
 				local_[blocks_[0].first + p] = p;
 			}
 		}
-		// locals of one type are neighbours, so that their declaration is four entries
-		for (const ValType type : {ValType::I32, ValType::I64, ValType::F32, ValType::F64}) {
-			for (uint32_t i = 0; i < n; ++i) {
+	}
+
+	/// The locals of the values that are not kept on the stack. Values that are never needed at the same time share
+	/// one: engines keep the state of every local for every branch, which one local per value makes quadratic.
+	///
+	/// A value lives from its definition to its last use, with the blocks in reverse postorder. If a branch
+	/// back leads to a block in between, it also lives up to that branch: the code from there on may need it again. As
+	/// a definition dominates its uses and forward branches lead forward in the order, that covers every point at which
+	/// the value is needed, whatever the structure of the loops is.
+	void assignLocals() {
+		const auto n = static_cast<uint32_t>(insts_.size());
+		// an instruction reads at the even position and writes at the odd one after it
+		std::vector<uint32_t> position(n, NONE);
+		uint32_t next = 0;
+		for (const uint32_t b : order_.blocks) {
+			for (uint32_t k = 0; k < blocks_[b].count; ++k) {
+				position[blocks_[b].first + k] = next;
+				next += 2;
+			}
+		}
+		// the start of each block that is branched back to, and the end of the last block that does it
+		std::vector<std::pair<uint32_t, uint32_t>> backward;
+		for (const uint32_t b : order_.blocks) {
+			uint32_t end = 0;
+			for (const uint32_t from : predecessors_[b]) {
+				if (order_.index[from] != NONE && order_.index[from] >= order_.index[b]) {
+					end = std::max(end, position[blocks_[from].first + blocks_[from].count - 1] + 1);
+				}
+			}
+			if (end != 0) {
+				backward.emplace_back(position[blocks_[b].first], end);
+			}
+		}
+
+		std::vector<uint32_t> lastUse(n, 0);
+		// a value and the block parameter that it is passed to: in the same local, nothing has to be copied
+		std::vector<uint32_t> partner(n, NONE);
+		auto passed = [&](uint32_t target, std::span<const uint32_t> arguments) {
+			for (uint32_t i = 0; i < arguments.size(); ++i) {
+				if (const uint32_t parameter = blocks_[target].first + i; nir::isValueRef(arguments[i])) {
+					partner[parameter] = arguments[i];
+					partner[arguments[i]] = parameter;
+				}
+			}
+		};
+		for (const uint32_t b : order_.blocks) {
+			for (uint32_t i = blocks_[b].first + blocks_[b].argCount; i < blocks_[b].first + blocks_[b].count; ++i) {
 				const auto& inst = insts_[i];
-				if (local_[i] != NONE || inline_[i] || !producesValue(inst)) {
+				// what is kept on the stack is computed where it is used
+				const uint32_t use = position[inline_[i] ? evalPosition_[i] : i];
+				forEachReadRef(inst, [&](const nir::Ref& ref) {
+					if (nir::isValueRef(ref)) {
+						lastUse[ref] = std::max(lastUse[ref], use);
+					}
+				});
+				if (static_cast<N>(inst.op) == N::Br) {
+					const uint32_t* list = m_.extra.data() + inst.c;
+					passed(inst.a, {list + 1, list[0]});
+				} else if (static_cast<N>(inst.op) == N::CondBr) {
+					const auto list = nir::condBrList(m_.extra.data() + inst.c);
+					passed(inst.b, {list.trueArgs().data(), list.trueArgc()});
+					passed(list.falseBlock(), {list.falseArgs().data(), list.falseArgc()});
+				}
+			}
+		}
+		auto endOf = [&](uint32_t id, uint32_t start) {
+			uint32_t end = std::max(lastUse[id], start);
+			for (auto branch = std::upper_bound(backward.begin(), backward.end(), std::pair {start, NONE});
+			     branch != backward.end() && branch->first <= end; ++branch) {
+				end = std::max(end, branch->second);
+			}
+			return end;
+		};
+
+		struct Local {
+			ValType type;
+			bool free;
+			uint32_t parts = 1; ///< a vector has several locals in a row
+
+			bool holds(const Local& other) const {
+				return type == other.type && parts == other.parts;
+			}
+		};
+		std::vector<Local> locals; // the parameters, then the others
+		// by type, those of vectors by the number of parts; may contain some that are in use again
+		std::array<std::vector<uint32_t>, 7> freeLocals;
+		auto freeOf = [&](const Local& local) -> std::vector<uint32_t>& {
+			switch (local.type) {
+			case ValType::I32:
+				return freeLocals[0];
+			case ValType::I64:
+				return freeLocals[1];
+			case ValType::F32:
+				return freeLocals[2];
+			case ValType::F64:
+				return freeLocals[3];
+			default:
+				return freeLocals[3 + std::bit_width(local.parts)];
+			}
+		};
+		auto localFor = [&](uint32_t id) {
+			return isVector(id) ? Local {ValType::V128, true, vectors_.partsOf(id)} : Local {heldType(id), true};
+		};
+		using Use = std::pair<uint32_t, uint32_t>; // the end, and the local
+		std::priority_queue<Use, std::vector<Use>, std::greater<>> used;
+		for (uint32_t p = 0; p < argCount_; ++p) {
+			const uint32_t id = blocks_[0].first + p;
+			locals.push_back(localFor(id));
+			locals.back().free = false;
+			if (local_[id] == p) {
+				used.emplace(endOf(id, 0), p);
+			} // else its value is moved to another local at the entry
+		}
+		for (const uint32_t b : order_.blocks) {
+			const auto& block = blocks_[b];
+			for (uint32_t i = block.first; i < block.first + block.count; ++i) {
+				const bool parameter = i - block.first < block.argCount;
+				if (local_[i] != NONE || inline_[i] || !producesValue(insts_[i]) || (useCount_[i] == 0 && !parameter)) {
 					continue;
 				}
-				const bool blockArgument = static_cast<N>(inst.op) == N::BlockArg;
-				if ((useCount_[i] != 0 || blockArgument) && heldType(i) == type) {
-					local_[i] = newLocal(type);
+				// the parameters of a block are written together, before anything in it
+				const uint32_t start = parameter ? position[block.first] : position[i] + 1;
+				for (; !used.empty() && used.top().first < start; used.pop()) {
+					const uint32_t local = used.top().second;
+					locals[local].free = true;
+					freeOf(locals[local]).push_back(local);
 				}
+				const Local wanted = localFor(i);
+				auto& candidates = freeOf(wanted);
+				uint32_t local = partner[i] == NONE ? NONE : local_[partner[i]];
+				if (local != NONE && !(locals[local].free && locals[local].holds(wanted))) {
+					local = NONE;
+				}
+				for (; local == NONE && !candidates.empty(); candidates.pop_back()) {
+					if (locals[candidates.back()].free) {
+						local = candidates.back();
+					}
+				}
+				if (local == NONE) {
+					local = static_cast<uint32_t>(locals.size());
+					locals.push_back(wanted);
+				}
+				locals[local].free = false;
+				local_[i] = local;
+				used.emplace(endOf(i, start), local);
+			}
+		}
+
+		// locals of one type are neighbours, so that their declaration is an entry for each
+		std::vector<uint32_t> index(locals.size());
+		std::copy(paramLocal_.begin(), paramLocal_.end(), index.begin());
+		for (const ValType type : {ValType::I32, ValType::I64, ValType::F32, ValType::F64, ValType::V128}) {
+			for (uint32_t local = argCount_; local < locals.size(); ++local) {
+				if (locals[local].type == type) {
+					index[local] = newLocal(type);
+					for (uint32_t part = 1; part < locals[local].parts; ++part) {
+						newLocal(type);
+					}
+				}
+			}
+		}
+		for (auto& local : local_) {
+			if (local != NONE) {
+				local = index[local];
 			}
 		}
 	}
@@ -1332,6 +1623,32 @@ private:
 		op(static_cast<uint8_t>(base + offsets[predicate] + (ordered && isUnsigned ? 1 : 0)));
 	}
 
+	/// Floats are chosen as integers with the same bits: engines make a branch of a `select` of floats, and a
+	/// conditional move of one of integers.
+	void emitSelect(const nir::Inst& inst, bool low) {
+		const auto type = static_cast<TypeId>(inst.type);
+		if (!nir::isFloat(type)) {
+			emitValue(inst.b, low);
+			emitValue(inst.c, low);
+			emitValue(inst.a);
+			op(op::SELECT);
+			return;
+		}
+		for (const nir::Ref ref : {inst.b, inst.c}) {
+			if (!nir::isConstRef(ref)) {
+				emitValue(ref);
+				op(type == TypeId::F64 ? op::I64_REINTERPRET_F64 : op::I32_REINTERPRET_F32);
+			} else if (type == TypeId::F64) {
+				i64Const(m_.consts.record(ref).bits);
+			} else {
+				i32Const(static_cast<uint32_t>(m_.consts.record(ref).bits));
+			}
+		}
+		emitValue(inst.a);
+		op(op::SELECT);
+		op(type == TypeId::F64 ? op::F64_REINTERPRET_I64 : op::F32_REINTERPRET_I32);
+	}
+
 	void emitCast(const nir::Inst& inst, bool low) {
 		const auto kind = nir::castKind(inst.flags);
 		const auto from = typeOfRef(inst.a);
@@ -1499,8 +1816,12 @@ private:
 	/// A value as the signature passes it: a narrow integer extended as its type word says (13 §4.5.1), a `ptr` as
 	/// an address.
 	void emitAbiValue(nir::Ref ref, nir::TypeWord word) {
+		if (VectorWriter::isVector(nir::typeOf(word))) {
+			vectors_.push(ref);
+			return;
+		}
 		if (nir::typeOf(word) == TypeId::Ptr) {
-			emitAddress(ref);
+			emitValue(ref, narrowPointer());
 			return;
 		}
 		emitValue(ref);
@@ -1583,6 +1904,19 @@ private:
 		broken("an intrinsic without an instruction");
 	}
 
+	void callTable(const FunctionType& type) {
+		op(op::CALL_INDIRECT);
+		code_.u32(typeIndex(type));
+		code_.u32(0);
+	}
+	/// The address that the slot of an import holds, as a pointer or as an index of the function table.
+	void loadSlot(const HostProcess::ImportSlot& slot, bool asIndex) {
+		pointerConst(addressOf(slot.cell), narrowAddress());
+		op(asIndex && !wideTable() ? op::I32_LOAD : op::I64_LOAD);
+		code_.u32(2);
+		code_.u32(0);
+	}
+
 	/// The call with its arguments; the result is left as the lowering holds values.
 	void emitCall(const nir::Inst& inst, bool low) {
 		if (const auto* known = inlineOf(inst)) {
@@ -1592,15 +1926,32 @@ private:
 		const bool indirect = static_cast<N>(inst.op) == N::CallIndirect;
 		const auto& signature = m_.signatures.at(indirect ? inst.b : m_.callees.at(inst.a).signature);
 		const auto arguments = nir::callList(m_.extra.data() + inst.c).args();
+		auto type = functionType(signature);
+		HostProcess::ImportSlot slot;
+		if (!indirect && process_ != nullptr && m_.callees[inst.a].kind == static_cast<uint8_t>(CalleeKind::Imported)) {
+			slot = process_->import(m_.callees[inst.a].target);
+			if (nir::callList(m_.extra.data() + inst.c).unwind() == nir::NO_UNWIND) {
+				slot.thunk = nullptr;
+			}
+			if (slot.thunk != nullptr) {
+				loadSlot(slot, false);
+				type = thunkType(std::move(type));
+			}
+		}
 		for (uint32_t i = 0; i < arguments.size(); ++i) {
 			emitAbiValue(arguments[i], m_.paramType(signature, i));
 		}
 		if (indirect) {
 			// a function address is an index of the table
-			emitLow(inst.a);
-			op(op::CALL_INDIRECT);
-			code_.u32(typeIndex(functionType(signature)));
-			code_.u32(0);
+			emitValue(inst.a, !wideTable());
+			callTable(type);
+		} else if (slot.cell != nullptr) {
+			if (slot.thunk != nullptr) {
+				pointerConst(addressOf(slot.thunk), !wideTable());
+			} else {
+				loadSlot(slot, true);
+			}
+			callTable(type);
 		} else {
 			op(op::CALL);
 			code_.u32(calleeIndex(inst.a));
@@ -1611,7 +1962,11 @@ private:
 	/// Leaves the value on the stack as `heldType` says.
 	void emitExpression(uint32_t id) {
 		const bool low = low_[id] && hasLowForm(insts_[id]);
-		emitOperation(insts_[id], low);
+		if (VectorWriter::writes(insts_[id].op)) {
+			vectors_.write(id, NONE);
+		} else {
+			emitOperation(insts_[id], low);
+		}
 		if (low_[id] && !low) {
 			op(op::I32_WRAP_I64);
 		}
@@ -1692,10 +2047,7 @@ private:
 			emitCompare(inst);
 			return;
 		case N::Select:
-			emitValue(inst.b, low);
-			emitValue(inst.c, low);
-			emitValue(inst.a);
-			op(op::SELECT);
+			emitSelect(inst, low);
 			return;
 		case N::Cast:
 			emitCast(inst, low);
@@ -1707,7 +2059,7 @@ private:
 			localGet(fpLocal_);
 			if (allocaOffset_[inst.a] != 0) {
 				addressConst(allocaOffset_[inst.a]);
-				intOp(address_, op::ADD);
+				intOp(pointer_, op::ADD);
 			}
 			addressToPointer(low);
 			return;
@@ -1716,6 +2068,10 @@ private:
 			emitCall(inst, low);
 			return;
 		case N::FuncAddr: {
+			if (process_ != nullptr) {
+				pointerConst(addressOf(calleeAddress(m_.callees.at(inst.a))), low);
+				return;
+			}
 			const uint32_t slot = calleeSlot_[inst.a];
 			if (tableBase_ != NONE) {
 				globalGet(tableBase_);
@@ -1732,16 +2088,24 @@ private:
 			return;
 		}
 		case N::BindAddr:
+			if (process_ != nullptr) {
+				pointerConst(addressOf(process_->binding(inst.a)), low);
+				return;
+			}
 			globalGet(bindingGlobal_[inst.a]);
 			addressToPointer(low);
 			return;
 		case N::DataAddr: {
 			const uint64_t offset = m_.data.at(inst.a).byteOffset;
+			if (process_ != nullptr) {
+				pointerConst(addressOf(m_.dataBytes.data() + offset), low);
+				return;
+			}
 			if (memoryBase_ != NONE) {
 				globalGet(memoryBase_);
 				if (offset != 0) {
 					addressConst(offset);
-					intOp(address_, op::ADD);
+					intOp(pointer_, op::ADD);
 				}
 				addressToPointer(low);
 			} else {
@@ -1752,6 +2116,8 @@ private:
 		case N::PtrConst:
 			if (inst.a == NONE) {
 				pointerConst(0, low);
+			} else if (process_ != nullptr) {
+				pointerConst(addressOf(process_->pointer(inst.a)), low);
 			} else {
 				globalGet(pointerGlobal_[inst.a]);
 				addressToPointer(low);
@@ -1767,6 +2133,12 @@ private:
 		const nir::Inst& inst = insts_[id];
 		if (static_cast<N>(inst.op) == N::Store) {
 			emitStore(inst);
+			return;
+		}
+		if (VectorWriter::writes(inst.op) && (isVector(id) || VectorWriter::writesMemory(inst.op))) {
+			if (local_[id] != NONE || VectorWriter::writesMemory(inst.op)) {
+				vectors_.write(id, local_[id]);
+			}
 			return;
 		}
 		const bool call = static_cast<N>(inst.op) == N::Call || static_cast<N>(inst.op) == N::CallIndirect;
@@ -1847,9 +2219,13 @@ private:
 		actions_.push_back(action);
 	}
 
+	/// Whether an argument of an edge is somewhere else than in the local of the parameter.
+	bool isCopied(uint32_t target, uint32_t i, nir::Ref arg) const {
+		return !nir::isValueRef(arg) || inline_[arg] || local_[arg] != local_[blocks_[target].first + i];
+	}
 	bool copies(uint32_t target, const uint32_t* args, uint32_t argc) const {
 		for (uint32_t i = 0; i < argc; ++i) {
-			if (args[i] != blocks_[target].first + i) {
+			if (isCopied(target, i, args[i])) {
 				return true;
 			}
 		}
@@ -1860,13 +2236,25 @@ private:
 	/// before any is written.
 	void emitCopies(uint32_t target, const uint32_t* args, uint32_t argc) {
 		for (uint32_t i = 0; i < argc; ++i) {
-			if (args[i] != blocks_[target].first + i) {
-				emitValue(args[i], low_[blocks_[target].first + i]);
+			const uint32_t parameter = blocks_[target].first + i;
+			if (!isCopied(target, i, args[i])) {
+				continue;
+			}
+			if (isVector(parameter)) {
+				vectors_.pushFor(args[i], parameter);
+			} else {
+				emitValue(args[i], low_[parameter]);
 			}
 		}
 		for (uint32_t i = argc; i-- > 0;) {
-			if (args[i] != blocks_[target].first + i) {
-				localSet(local_[blocks_[target].first + i]);
+			const uint32_t parameter = blocks_[target].first + i;
+			if (!isCopied(target, i, args[i])) {
+				continue;
+			}
+			if (isVector(parameter)) {
+				vectors_.set(local_[parameter], vectors_.partsOf(parameter));
+			} else {
+				localSet(local_[parameter]);
 			}
 		}
 	}
@@ -2096,35 +2484,44 @@ private:
 		blocks_ = m_.functionBlocks(f);
 		const auto& record = m_.functions[f];
 		const auto& signature = m_.signatures[record.signature];
-		paramCount_ = signature.paramCount;
+		argCount_ = signature.paramCount;
+		paramCount_ = 0;
+		paramLocal_.clear();
+		for (uint32_t p = 0; p < argCount_; ++p) {
+			const auto type = nir::typeOf(m_.paramType(signature, p));
+			paramLocal_.push_back(paramCount_);
+			paramCount_ += VectorWriter::isVector(type) ? VectorWriter::partsOf(type) : 1;
+		}
 		locals_.clear();
 		code_.clear();
 		exnLocal_ = sp0Local_ = fpLocal_ = stateLocal_ = scratch_ = NONE;
-		if (blocks_.empty() || blocks_[0].argCount != paramCount_) {
+		if (blocks_.empty() || blocks_[0].argCount != argCount_) {
 			unsupported("a function whose entry block does not take its parameters");
 		}
 
+		vectors_.begin(insts_);
 		analyze();
 		analyzeControlFlow();
+		assignLocals();
 		hasAllocas_ = record.allocaCount != 0;
 		hasPads_ = std::any_of(blocks_.begin(), blocks_.end(),
 		                       [](const auto& block) { return (block.flags & nir::BLOCK_LANDING_PAD) != 0; });
 
 		// a narrow parameter arrives extended as the signature says; inside, its upper bits are clear
-		for (uint32_t p = 0; p < paramCount_; ++p) {
+		for (uint32_t p = 0; p < argCount_; ++p) {
 			const auto type = nir::typeOf(m_.paramType(signature, p));
 			if (isNarrow(type)) {
-				localGet(p);
+				localGet(paramLocal_[p]);
 				mask(type);
-				localSet(p);
-			} else if (local_[blocks_[0].first + p] != p) {
-				localGet(p);
+				localSet(paramLocal_[p]);
+			} else if (local_[blocks_[0].first + p] != paramLocal_[p]) {
+				localGet(paramLocal_[p]);
 				addressToPointer(false);
 				localSet(local_[blocks_[0].first + p]);
 			}
 		}
 		if (hasAllocas_ || hasPads_) {
-			sp0Local_ = newLocal(address_);
+			sp0Local_ = newLocal(pointer_);
 			globalGet(stackPointer_);
 			localSet(sp0Local_);
 		}
@@ -2145,12 +2542,12 @@ private:
 				unsupported("stack slots of more than 2 GiB in one function");
 			}
 			// the frame is below the stack pointer of the caller, at the alignment of its most aligned slot
-			fpLocal_ = newLocal(address_);
+			fpLocal_ = newLocal(pointer_);
 			localGet(sp0Local_);
 			addressConst(alignUp(size, align));
-			intOp(address_, op::SUB);
+			intOp(pointer_, op::SUB);
 			addressConst(~(align - 1));
-			intOp(address_, op::AND);
+			intOp(pointer_, op::AND);
 			localTee(fpLocal_);
 			globalSet(stackPointer_);
 		}
@@ -2261,7 +2658,7 @@ private:
 		Bytes out;
 		out.append(reinterpret_cast<const uint8_t*>("\0asm\1\0\0\0"), 8);
 
-		if (!ownMemory) {
+		if (!ownMemory && process_ == nullptr) {
 			// what a dynamic loader reserves before it instantiates the module (tool conventions, DynamicLinking.md)
 			Bytes info;
 			info.u32(hasData ? m_.dataBytes.size() : 0);
@@ -2314,7 +2711,7 @@ private:
 				imports.name("__indirect_function_table");
 				imports.u8(static_cast<uint8_t>(ExternKind::Table));
 				imports.u8(static_cast<uint8_t>(ValType::FuncRef));
-				limits(imports, 0, false);
+				limits(imports, 0, wideTable());
 				linkage("__indirect_function_table", Import::Kind::Table);
 				++importCount;
 			}
@@ -2362,7 +2759,7 @@ private:
 			}
 			Bytes memory;
 			memory.u32(1);
-			limits(memory, std::max<uint64_t>(1, alignUp(heapBase_, PAGE_SIZE) / PAGE_SIZE), options_.memory64);
+			limits(memory, std::max<uint64_t>(1, alignUp(heapBase_, PAGE_BYTES) / PAGE_BYTES), options_.memory64);
 			out.section(Section::Memory, memory);
 
 			Bytes globals;
@@ -2386,6 +2783,11 @@ private:
 		};
 		for (uint32_t f = 0; f < m_.functions.size(); ++f) {
 			const auto& function = m_.functions[f];
+			if (process_ != nullptr) {
+				// any function can be asked for by name, or have its address taken
+				exportOf(std::to_string(f), ExternKind::Function, functionIndex(f));
+				continue;
+			}
 			if (function.visibility != static_cast<uint8_t>(nir::Visibility::Exported)) {
 				continue;
 			}
@@ -2492,8 +2894,8 @@ private:
 
 } // namespace
 
-Module lower(const nir::Module& module, const Options& options) {
-	return Lowering(module, options).run();
+Module lower(const nir::Module& module, const Options& options, const HostProcess* process) {
+	return Lowering(module, options, process).run();
 }
 
 } // namespace nautilus::wasm::detail

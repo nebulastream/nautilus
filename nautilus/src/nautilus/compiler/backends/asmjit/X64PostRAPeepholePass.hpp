@@ -13,7 +13,7 @@ namespace nautilus::compiler::asmjit {
 ///
 /// Runs as an ordinary ::asmjit::Pass. Because the pass is appended to the
 /// Compiler's pass list AFTER `X86RAPass` (which is registered inside
-/// `x86::Compiler::onAttach`), every operand it observes is either a
+/// `x86::Compiler::on_attach`), every operand it observes is either a
 /// physical register, a memory reference, or an immediate — never a virtual
 /// register. This enables correct same-register detection.
 ///
@@ -34,11 +34,11 @@ namespace nautilus::compiler::asmjit {
 /// `asmjit.peephole.selfMovesRemoved` and `asmjit.peephole.zeroIdiomsApplied`.
 class X64PostRAPeepholePass : public ::asmjit::Pass {
 public:
-	explicit X64PostRAPeepholePass(CompilationStatistics* statistics) noexcept
-	    : ::asmjit::Pass("X64PostRAPeepholePass"), statistics_(statistics) {
+	X64PostRAPeepholePass(::asmjit::BaseBuilder& builder, CompilationStatistics* statistics) noexcept
+	    : ::asmjit::Pass(builder, "X64PostRAPeepholePass"), statistics_(statistics) {
 	}
 
-	::asmjit::Error run(::asmjit::Zone* zone, ::asmjit::Logger* logger) override;
+	::asmjit::Error run(::asmjit::axl::Arena& arena, ::asmjit::Logger* logger) override;
 
 private:
 	CompilationStatistics* statistics_ = nullptr;

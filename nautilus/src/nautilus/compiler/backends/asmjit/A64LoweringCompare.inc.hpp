@@ -66,7 +66,7 @@ static uint32_t flagsFor(CC cond, bool holds) {
 /// The last two operands of a conditional compare whose own condition is `cond`. It compares where the compares
 /// before it leave the result open; where they decide it, it sets flags under which `cond` says so.
 static std::pair<Imm, Imm> chainOperands(const Chained& chained, CC cond) {
-	const CC compareIf = chained.isAnd ? chained.holdsIf : arm::negateCond(chained.holdsIf);
+	const CC compareIf = chained.isAnd ? chained.holdsIf : arm::negate_cond(chained.holdsIf);
 	return {Imm(flagsFor(cond, !chained.isAnd)), Imm(static_cast<uint32_t>(compareIf))};
 }
 
@@ -198,13 +198,13 @@ Test emitBitTest(const nir::Inst& both, bool ifSet, bool allowBitBranch) {
 		} else {
 			// (the register form takes the amount modulo the width)
 			const Gp source = gp(r == both.a ? both.b : both.a), count = gp(shift.b);
-			value = cc.newInt64();
+			value = newInt64(cc);
 			cc.lsr(view(value, ow), view(source, ow), view(count, ow));
 			mask = 1;
 		}
 		break;
 	}
-	if (!value.isValid()) {
+	if (!value.is_valid()) {
 		value = gp(x);
 	}
 	Test test;
@@ -249,7 +249,7 @@ Test emitIntegerCompare(const nir::Inst& cmp, bool allowZeroTest, const Chained*
 	const bool signedOrder = (predicate >= nir::CMP_LT) && !isUnsigned;
 	Gp left = gp(l);
 	if (bits < 32 && type != TypeId::Bool && !isLoadedExtended(l, signedOrder)) {
-		Gp e = cc.newInt64();
+		Gp e = newInt64(cc);
 		extendNarrow(e, left, bits, signedOrder);
 		left = e;
 	} else if (type == TypeId::Bool) {
@@ -300,7 +300,7 @@ Test emitIntegerCompare(const nir::Inst& cmp, bool allowZeroTest, const Chained*
 	}
 	Gp right = gp(r);
 	if (bits < 32 && type != TypeId::Bool && !isLoadedExtended(r, signedOrder)) {
-		Gp e = cc.newInt64();
+		Gp e = newInt64(cc);
 		extendNarrow(e, right, bits, signedOrder);
 		right = e;
 	}
@@ -485,7 +485,7 @@ void lowerIncrement(uint32_t id, const nir::Inst& add, Ref increment) {
 	const Gp source = gp(counter);
 	const CC cond = emitCondition(number.a, false).cond;
 	const Gp d = destGp(id, counter);
-	cc.cinc(view(d, ow), view(source, ow), Imm(static_cast<uint32_t>(ifTrue ? cond : arm::negateCond(cond))));
+	cc.cinc(view(d, ow), view(source, ow), Imm(static_cast<uint32_t>(ifTrue ? cond : arm::negate_cond(cond))));
 	++fusedIncrements_;
 }
 
@@ -501,7 +501,7 @@ void emitBranchOn(const Test& test, bool jumpIfTrue, const Label& target) {
 		branchIfZero ? cc.cbz(*test.zeroReg, target) : cc.cbnz(*test.zeroReg, target);
 		return;
 	}
-	cc.b(jumpIfTrue ? test.cond : arm::negateCond(test.cond), target);
+	cc.b(jumpIfTrue ? test.cond : arm::negate_cond(test.cond), target);
 }
 
 /// The `condbr` that the compare `id` hands its flags to, or NONE when the compare is materialised. That is the
@@ -612,7 +612,7 @@ void lowerSelect(uint32_t id, const nir::Inst& inst) {
 			cc.cmp(gp(inst.a).w(), Imm(0));
 		}
 		if (const auto flag = zeroOrOne(inst.b, inst.c)) {
-			cc.cset(defGp(id).w(), Imm(static_cast<uint32_t>(*flag ? holdsIf : arm::negateCond(holdsIf))));
+			cc.cset(defGp(id).w(), Imm(static_cast<uint32_t>(*flag ? holdsIf : arm::negate_cond(holdsIf))));
 			return;
 		}
 		// (loading a constant leaves the flags alone)
@@ -630,7 +630,7 @@ void lowerSelect(uint32_t id, const nir::Inst& inst) {
 		return;
 	}
 	Gp cond = gp(inst.a);
-	Label falsePath = cc.newLabel(), done = cc.newLabel();
+	Label falsePath = cc.new_label(), done = cc.new_label();
 	AsmReg d = isFp(t) ? AsmReg(defVec(id, t)) : AsmReg(defGp(id));
 	cc.cbz(cond.w(), falsePath);
 	emitMove(d, inst.b);

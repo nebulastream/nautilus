@@ -16,14 +16,14 @@ CallRecord callRecord(const uint32_t* list) const {
 
 Gp emitCurrentExceptionFrame() {
 	FuncSignature sig;
-	sig.setRet(::asmjit::TypeId::kUIntPtr);
-	Gp function = cc.newIntPtr();
+	sig.set_ret(::asmjit::TypeId::kUIntPtr);
+	Gp function = newIntPtr(cc);
 	cc.mov(function, reinterpret_cast<uint64_t>(&currentExceptionFrame));
 	InvokeNode* node = nullptr;
-	cc.invoke(&node, function, sig);
+	cc.invoke(Out(node), function, sig);
 	// (a copy of its own, for a register that survives the calls)
-	Gp result = cc.newIntPtr(), frame = cc.newIntPtr();
-	node->setRet(0, result);
+	Gp result = newIntPtr(cc), frame = newIntPtr(cc);
+	node->set_ret(0, result);
 	cc.mov(frame, result);
 	return frame;
 }
@@ -33,8 +33,8 @@ void emitCheckPending(uint32_t unwind) {
 		return;
 	}
 	const Label target = unwindLabel(unwind);
-	const Gp frame = F().exceptionFrame.isValid() ? F().exceptionFrame : emitCurrentExceptionFrame();
-	Gp pending = cc.newIntPtr();
+	const Gp frame = F().exceptionFrame.is_valid() ? F().exceptionFrame : emitCurrentExceptionFrame();
+	Gp pending = newIntPtr(cc);
 	cc.ldr(pending, a64::ptr(frame, static_cast<int32_t>(offsetof(ExceptionFrame, pending))));
 	cc.cbnz(pending, target);
 }
@@ -79,7 +79,7 @@ std::vector<AsmReg> argumentRegisters(const nir::SignatureRecord& sig, std::span
 
 void setInvokeArguments(InvokeNode* node, size_t first, const std::vector<Operand>& args) {
 	for (size_t i = 0; i < args.size(); ++i) {
-		node->_setArg(first + i, 0, args[i]);
+		node->_set_arg(first + i, 0, args[i]);
 	}
 }
 
@@ -89,10 +89,10 @@ void bindCallResult(InvokeNode* node, uint32_t id, TypeId type) {
 	}
 	if (isFp(type)) {
 		Vec r = defVec(id, type);
-		node->setRet(0, r);
+		node->set_ret(0, r);
 	} else {
 		Gp r = defGp(id);
-		node->setRet(0, r);
+		node->set_ret(0, r);
 		if (type == TypeId::Bool) {
 			// the callee guarantees the low byte only
 			cc.uxtb(r.w(), r.w());
@@ -150,10 +150,10 @@ void lowerCall(uint32_t id, const nir::Inst& inst) {
 		}
 		const auto& args = callArguments(sig, record.args, false);
 		// blr takes a register: the label's address is built with adr
-		Gp target = cc.newIntPtr();
+		Gp target = newIntPtr(cc);
 		cc.adr(target, nodes_.at(callee.target)->label());
 		InvokeNode* node = nullptr;
-		cc.invoke(&node, target, signatureOf(sig));
+		cc.invoke(Out(node), target, signatureOf(sig));
 		setInvokeArguments(node, 0, args);
 		bindCallResult(node, id, type);
 		emitCheckPending(record.unwind);
@@ -202,21 +202,21 @@ void emitImportedCall(const nir::CalleeRecord& callee, const nir::SignatureRecor
 	if (host_.imports == nullptr) {
 		throw RuntimeException("asmjit: the module calls an imported function but was not linked");
 	}
-	Gp slot = cc.newIntPtr();
+	Gp slot = newIntPtr(cc);
 	cc.mov(slot, reinterpret_cast<uint64_t>(host_.imports->address(callee.target)));
-	Gp entry = cc.newIntPtr();
+	Gp entry = newIntPtr(cc);
 	cc.ldar(entry, a64::ptr(slot));
 	const auto& args = callArguments(sig, record.args, true);
 	InvokeNode* node = nullptr;
 	void* thunk = record.unwind != nir::NO_UNWIND ? host_.imports->captureThunk(callee.target) : nullptr;
 	if (thunk != nullptr) {
-		Gp thunkReg = cc.newIntPtr();
+		Gp thunkReg = newIntPtr(cc);
 		cc.mov(thunkReg, reinterpret_cast<uint64_t>(thunk));
-		cc.invoke(&node, thunkReg, signatureOf(sig, true));
-		node->setArg(0, entry);
+		cc.invoke(Out(node), thunkReg, signatureOf(sig, true));
+		node->set_arg(0, entry);
 		setInvokeArguments(node, 1, args);
 	} else {
-		cc.invoke(&node, entry, signatureOf(sig));
+		cc.invoke(Out(node), entry, signatureOf(sig));
 		setInvokeArguments(node, 0, args);
 	}
 	bindCallResult(node, id, type);
@@ -228,15 +228,15 @@ void emitNativeCall(const nir::SignatureRecord& sig, void* target, void* thunk, 
 	const auto& args = callArguments(sig, record.args, true);
 	InvokeNode* node = nullptr;
 	if (thunk != nullptr) {
-		Gp thunkReg = cc.newIntPtr();
+		Gp thunkReg = newIntPtr(cc);
 		cc.mov(thunkReg, reinterpret_cast<uint64_t>(thunk));
-		cc.invoke(&node, thunkReg, signatureOf(sig, true));
-		node->setArg(0, Imm(reinterpret_cast<uint64_t>(target)));
+		cc.invoke(Out(node), thunkReg, signatureOf(sig, true));
+		node->set_arg(0, Imm(reinterpret_cast<uint64_t>(target)));
 		setInvokeArguments(node, 1, args);
 	} else {
-		Gp targetReg = cc.newIntPtr();
+		Gp targetReg = newIntPtr(cc);
 		cc.mov(targetReg, reinterpret_cast<uint64_t>(target));
-		cc.invoke(&node, targetReg, signatureOf(sig));
+		cc.invoke(Out(node), targetReg, signatureOf(sig));
 		setInvokeArguments(node, 0, args);
 	}
 	bindCallResult(node, id, type);
@@ -254,13 +254,13 @@ void lowerCallIndirect(uint32_t id, const nir::Inst& inst) {
 		if (record.thunk == nir::NONE) {
 			throw RuntimeException("asmjit: an indirect call that may throw names no capture thunk");
 		}
-		Gp thunkReg = cc.newIntPtr();
+		Gp thunkReg = newIntPtr(cc);
 		cc.mov(thunkReg, reinterpret_cast<uint64_t>(nirbackend::resolvePointer(m_, record.thunk, host_)));
-		cc.invoke(&node, thunkReg, signatureOf(sig, true));
-		node->setArg(0, target);
+		cc.invoke(Out(node), thunkReg, signatureOf(sig, true));
+		node->set_arg(0, target);
 		setInvokeArguments(node, 1, args);
 	} else {
-		cc.invoke(&node, target, signatureOf(sig));
+		cc.invoke(Out(node), target, signatureOf(sig));
 		setInvokeArguments(node, 0, args);
 	}
 	bindCallResult(node, id, type);

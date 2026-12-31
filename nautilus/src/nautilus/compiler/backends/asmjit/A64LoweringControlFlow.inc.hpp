@@ -9,9 +9,9 @@ using Edge = std::pair<uint32_t, std::span<const uint32_t>>;
 static constexpr uint32_t MAX_SELECTS = 2; ///< of the conditional moves for one `if`
 
 struct Copy {
-	BaseReg dst;
+	Reg dst;
 	Ref src;
-	BaseReg reg {}; ///< read instead of the register of `src` when valid
+	Reg reg {}; ///< read instead of the register of `src` when valid
 };
 
 void emitEdge(uint32_t target, std::span<const uint32_t> args) {
@@ -23,8 +23,8 @@ void emitEdge(uint32_t target, std::span<const uint32_t> args) {
 	emitParallelCopy(std::move(copies));
 }
 
-void emitMoveRegs(const BaseReg& dst, const BaseReg& src) {
-	if (dst.isGp()) {
+void emitMoveRegs(const Reg& dst, const Reg& src) {
+	if (dst.is_gp()) {
 		cc.mov(dst.as<Gp>().x(), src.as<Gp>().x());
 	} else if (auto* extension = extensions_.ownerOf(dst)) {
 		extension->move(dst, src);
@@ -35,16 +35,16 @@ void emitMoveRegs(const BaseReg& dst, const BaseReg& src) {
 
 void emitParallelCopy(std::vector<Copy> copies) {
 	struct Move {
-		BaseReg dst;
-		BaseReg src;
+		Reg dst;
+		Reg src;
 	};
 	std::vector<Move> moves;
 	std::vector<Copy> constants;
 	for (auto& copy : copies) {
-		if (!copy.reg.isValid() && constOf(copy.src).has_value()) {
+		if (!copy.reg.is_valid() && constOf(copy.src).has_value()) {
 			constants.push_back(copy);
 		} else {
-			const auto& src = copy.reg.isValid() ? copy.reg : regOf(copy.src);
+			const auto& src = copy.reg.is_valid() ? copy.reg : regOf(copy.src);
 			if (src.id() != copy.dst.id()) {
 				moves.push_back({copy.dst, src});
 			}
@@ -79,12 +79,12 @@ void emitParallelCopy(std::vector<Copy> copies) {
 			if (done[i]) {
 				continue;
 			}
-			const BaseReg dst = moves[i].dst;
+			const Reg dst = moves[i].dst;
 			auto* extension = extensions_.ownerOf(dst);
-			BaseReg temp = dst.isGp()             ? BaseReg(cc.newInt64())
-			               : extension != nullptr ? extension->newRegisterLike(dst)
-			               : dst.size() == 4      ? BaseReg(cc.newVecS())
-			                                      : BaseReg(cc.newVecD());
+			Reg temp = dst.is_gp()            ? Reg(newInt64(cc))
+			           : extension != nullptr ? extension->newRegisterLike(dst)
+			           : dst.size() == 4      ? Reg(cc.new_vec_s())
+			                                  : Reg(cc.new_vec_d());
 			emitMoveRegs(temp, dst);
 			for (size_t j = 0; j < moves.size(); ++j) {
 				if (!done[j] && moves[j].src.id() == dst.id()) {
@@ -96,7 +96,7 @@ void emitParallelCopy(std::vector<Copy> copies) {
 	}
 	for (const auto& copy : constants) {
 		const auto bits = *constOf(copy.src);
-		if (copy.dst.isGp()) {
+		if (copy.dst.is_gp()) {
 			cc.mov(copy.dst.as<Gp>().x(), Imm(bits));
 		} else {
 			loadFloatConst(copy.dst.as<Vec>(), bits, typeOfRef(copy.src));
@@ -183,7 +183,7 @@ void emitBranchToExits(const Test& test, const BranchThreading::Exit& onTrue, co
 		emitBranch(test, {onTrue.target, onTrue.args}, {onFalse.target, onFalse.args});
 		return;
 	}
-	const Label elsePath = cc.newLabel();
+	const Label elsePath = cc.new_label();
 	emitBranchOn(test, false, elsePath);
 	emitExit(onTrue);
 	cc.b(f.labels[onTrue.target]);
@@ -502,7 +502,7 @@ bool tryConvertIf(uint32_t id, const nir::Inst& inst, Edge onTrue, Edge onFalse)
 		f.converted[arm.block] = 1; // lowered here, and never entered
 		f.block = arm.block;
 		if (arm.loads) {
-			guardedLoads_ = onTrueSide ? *early : arm::negateCond(*early);
+			guardedLoads_ = onTrueSide ? *early : arm::negate_cond(*early);
 		}
 		const auto& block = f.blocks[arm.block];
 		for (uint32_t k = 0; k + 1 < block.count; ++k) {
@@ -517,7 +517,7 @@ bool tryConvertIf(uint32_t id, const nir::Inst& inst, Edge onTrue, Edge onFalse)
 			// an amount that has no register after all (it is part of an address, say): as before
 			if (op.id != nir::NONE && f.blockOf[op.id] == arm.block && !constOf(op.amount).has_value() &&
 			    !isExtendedIndexDeferred(op.amount) &&
-			    !(nir::isValueRef(op.amount) && f.deferred[op.amount] == 0 && f.regs[op.amount].isValid())) {
+			    !(nir::isValueRef(op.amount) && f.deferred[op.amount] == 0 && f.regs[op.amount].is_valid())) {
 				lowerInstruction(op.id);
 				op.id = nir::NONE;
 			}
@@ -543,7 +543,7 @@ bool tryConvertIf(uint32_t id, const nir::Inst& inst, Edge onTrue, Edge onFalse)
 				onTrueReg[selects] = gpOrZero(yes.args[i]);
 				onFalseReg[selects] = gpOrZero(no.args[i]);
 			}
-			chosen[selects] = cc.newInt64();
+			chosen[selects] = newInt64(cc);
 			widths[selects] = opBitsOf(typeOfRef(yes.args[i]));
 			copy.reg = chosen[selects];
 			++selects;
@@ -561,13 +561,13 @@ bool tryConvertIf(uint32_t id, const nir::Inst& inst, Edge onTrue, Edge onFalse)
 				continue;
 			}
 			const Gp base = view(onTrueReg[k], widths[k]);
-			const CC applies = op.onTrue ? holdsIf : arm::negateCond(holdsIf);
+			const CC applies = op.onTrue ? holdsIf : arm::negate_cond(holdsIf);
 			if (op.isIncrement()) {
-				cc.csinc(d, base, base, Imm(static_cast<uint32_t>(arm::negateCond(applies))));
+				cc.csinc(d, base, base, Imm(static_cast<uint32_t>(arm::negate_cond(applies))));
 				continue;
 			}
 			// (none of these changes the flags)
-			const Gp amount = view(cc.newInt64(), widths[k]);
+			const Gp amount = view(newInt64(cc), widths[k]);
 			cc.csel(amount, view(onFalseReg[k], widths[k]), view(Gp(xzr), widths[k]),
 			        Imm(static_cast<uint32_t>(applies)));
 			switch (op.op) {
@@ -683,7 +683,7 @@ void emitBranch(const Test& test, Edge onTrue, Edge onFalse) {
 		return;
 	}
 	// edges with arguments: the copies follow the branch, and moves leave the flags alone
-	Label elsePath = cc.newLabel();
+	Label elsePath = cc.new_label();
 	emitBranchOn(test, false, elsePath);
 	emitEdge(trueBlock, trueArgs);
 	cc.b(f.labels[trueBlock]);
@@ -704,7 +704,7 @@ void lowerRet(const nir::Inst& inst) {
 				emitMove(AsmReg(r), inst.a);
 				f.inlineResult = AsmReg(r);
 			} else {
-				Gp r = cc.newInt64();
+				Gp r = newInt64(cc);
 				emitMove(AsmReg(r), inst.a);
 				f.inlineResult = AsmReg(r);
 			}
@@ -745,7 +745,7 @@ Gp extendedForAbi(Ref ref, nir::TypeWord word) {
 	if (bitsOf(t) == 64 || (t == TypeId::I32 && kind == nir::ExtKind::None) || nir::isFloat(t)) {
 		return g;
 	}
-	Gp e = cc.newInt64();
+	Gp e = newInt64(cc);
 	const bool sign = kind == nir::ExtKind::Sext;
 	switch (bitsOf(t)) {
 	case 8:

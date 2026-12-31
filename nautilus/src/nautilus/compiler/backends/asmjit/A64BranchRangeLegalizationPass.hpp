@@ -21,11 +21,11 @@ namespace nautilus::compiler::asmjit {
 /// `asmjit.legalizedBranches`.
 class A64BranchRangeLegalizationPass : public ::asmjit::Pass {
 public:
-	explicit A64BranchRangeLegalizationPass(CompilationStatistics* statistics) noexcept
-	    : ::asmjit::Pass("A64BranchRangeLegalizationPass"), statistics_(statistics) {
+	A64BranchRangeLegalizationPass(::asmjit::BaseBuilder& builder, CompilationStatistics* statistics) noexcept
+	    : ::asmjit::Pass(builder, "A64BranchRangeLegalizationPass"), statistics_(statistics) {
 	}
 
-	::asmjit::Error run(::asmjit::Zone* zone, ::asmjit::Logger* logger) override;
+	::asmjit::Error run(::asmjit::axl::Arena& arena, ::asmjit::Logger* logger) override;
 
 private:
 	CompilationStatistics* statistics_ = nullptr;

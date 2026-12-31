@@ -9,8 +9,8 @@ target_sources(nautilus-cache PRIVATE
         src/Storage.cpp
         src/Writer.cpp)
 
-if (ENABLE_TRACING)
-    target_sources(nautilus-cache PRIVATE src/CacheCApi.cpp)
+if (TARGET nautilus-c-api)
+    nautilus_plugin_c_api(nautilus-cache src/CacheCApi.cpp)
 endif ()
 
 # The identity of the source that generates and loads native code, for `engine.cache.acrossBuilds`. It is made again

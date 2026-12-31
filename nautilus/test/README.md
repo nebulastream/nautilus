@@ -111,7 +111,7 @@ A function whose IR contains an address, such as that of a global, cannot have o
 | `program-tests/` | the programs of the core, a file per category |
 | `execution-tests/` | the engine, options, threads, tiers, and what single backends do |
 | `aot-tests/` | compiling ahead of time, with a program that links the result without `nautilus` |
-| `tracing-tests/`, `nir-tests/`, `pass-tests/`, `extension-tests/`, `c-api-tests/`, `val-tests/` | one part of the library each |
+| `tracing-tests/`, `nir-tests/`, `pass-tests/`, `extension-tests/`, `val-tests/` | one part of the library each |
 | `api-compat/` | 0.3's tests, frozen: they show that programs written for 0.3 still work, and are not edited |
 | `data/` | reference files |
 | `fuzz/`, `benchmark/`, `baselines/` | the differential fuzzer, benchmarks, recorded numbers |

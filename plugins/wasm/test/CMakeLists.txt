@@ -4,7 +4,15 @@ find_program(NAUTILUS_WASM_NODE_EXECUTABLE NAMES node nodejs DOC "Node.js, which
 
 nautilus_add_test(nautilus-wasm-tests LIBRARIES nautilus-wasm
         INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../src ${nautilus_SOURCE_DIR}/nautilus/src
-        SOURCES WasmTest.cpp)
+        SOURCES WasmTest.cpp IfConversionTest.cpp LoopFunctionsTest.cpp)
+add_dependencies(nautilus-wasm-tests nautilus-nir-run)
+target_compile_definitions(nautilus-wasm-tests PRIVATE
+        NAUTILUS_NIR_RUN="$<TARGET_FILE:nautilus-nir-run>"
+        NAUTILUS_NIR_RUN_DIRECTORY="${nautilus_SOURCE_DIR}/nautilus/test/data/nir-run"
+        NAUTILUS_WASM_NIR_RUN_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/data/nir-run")
+if (ENABLE_TBC_BACKEND)
+    nautilus_nir_run_tests(${CMAKE_CURRENT_SOURCE_DIR}/data/nir-run)
+endif ()
 set(WASM_TEST_TARGETS nautilus-wasm-tests)
 
 # static initializers register the operations of a plugin: only this binary links others, so that the tests above show
@@ -26,11 +34,18 @@ if (NAUTILUS_WASM_NODE_EXECUTABLE)
 
     # the `; run` directives that nautilus-nir-run checks on the native backends, and those of this plugin
     file(GLOB WASM_NIR_TESTS CONFIGURE_DEPENDS
-            ${nautilus_SOURCE_DIR}/nautilus/test/data/nir-run/*.nir ${CMAKE_CURRENT_SOURCE_DIR}/data/*.nir)
+            ${nautilus_SOURCE_DIR}/nautilus/test/data/nir-run/*.nir ${CMAKE_CURRENT_SOURCE_DIR}/data/*.nir
+            ${CMAKE_CURRENT_SOURCE_DIR}/data/nir-run/*.nir)
+    if (ENABLE_SIMD_PLUGIN)
+        file(GLOB WASM_VECTOR_TESTS CONFIGURE_DEPENDS ${nautilus_SOURCE_DIR}/plugins/simd/test/data/nir-run/*.nir)
+        list(APPEND WASM_NIR_TESTS ${WASM_VECTOR_TESTS})
+    endif ()
     foreach (file ${WASM_NIR_TESTS})
         get_filename_component(name ${file} NAME_WE)
         if (file MATCHES "^${CMAKE_CURRENT_SOURCE_DIR}/")
             set(name plugin-${name})
+        elseif (file MATCHES "/plugins/simd/")
+            set(name simd-${name})
         endif ()
         foreach (mode "" memory64 import-memory "memory64;import-memory")
             string(REPLACE ";" "-" suffix "${mode}")

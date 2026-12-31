@@ -1,4 +1,4 @@
-#include "nautilus/api/c/EngineInternal.hpp"
+#include "EngineInternal.hpp"
 #include "nautilus/c/specialization.h"
 #include "nautilus/specialization/profile.hpp"
 #include "nautilus/specialization/specialized_module.hpp"

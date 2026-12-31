@@ -80,7 +80,7 @@ CondCode emitSplitCondition(uint32_t id, const Label& decided) {
 	const bool isAnd = static_cast<N>(inst.op) == N::And;
 	const auto jump = [&](Ref left) {
 		const auto cond = emitOperandFlags(left);
-		cc.j(isAnd ? negateCond(cond) : cond, decided);
+		cc.j(isAnd ? negate_cond(cond) : cond, decided);
 	};
 	if ((F().fusedCompare[id] & kRangeCheck) == 0) {
 		jump(inst.a);
@@ -108,7 +108,7 @@ CondCode emitLogicalFlags(uint32_t id, const nir::Inst& inst) {
 			return emitRangeCheck(range);
 		}
 		left = range.left;
-		right = cc.newInt64();
+		right = newInt64(cc);
 		cc.xor_(right.r32(), right.r32());
 		cc.set(emitRangeCheck(range), right.r8());
 	} else {
@@ -118,7 +118,7 @@ CondCode emitLogicalFlags(uint32_t id, const nir::Inst& inst) {
 		cc.test(gp(left).r8(), right.r8());
 		return CondCode::kNotZero;
 	}
-	Gp either = cc.newInt64();
+	Gp either = newInt64(cc);
 	cc.mov(either, gp(left));
 	cc.or_(either.r8(), right.r8());
 	return CondCode::kNotZero;
@@ -129,7 +129,7 @@ CondCode emitRangeCheck(const RangeCheck& range) {
 	const unsigned bits = bitsOf(typeOfRef(range.x));
 	Gp x = gp(range.x);
 	if (range.lo != 0) {
-		Gp moved = cc.newInt64();
+		Gp moved = newInt64(cc);
 		cc.lea(moved, x86::ptr(x, static_cast<int32_t>(0 - range.lo)));
 		x = moved;
 	}
@@ -248,14 +248,14 @@ void findRangeCheck(uint32_t id) {
 void materialiseCondition(uint32_t id) {
 	// `setcc` writes the low byte only: on a register that is not zeroed first it depends on the old value,
 	// which the register allocator then keeps alive (around a loop, with a spill and a reload)
-	Gp d = cc.newInt64();
+	Gp d = newInt64(cc);
 	cc.xor_(d.r32(), d.r32());
 	cc.set(emitFlags(id), d.r8());
 	F().regs[id] = d;
 }
 
 void emitUcomis(Ref left, Ref right, bool single) {
-	const Xmm l = xmm(left);
+	const Vec l = xmm(left);
 	if (const auto mem = fpMemOperand(right)) {
 		single ? cc.ucomiss(l, *mem) : cc.ucomisd(l, *mem);
 	} else {
@@ -356,7 +356,7 @@ CondCode emitBitTest(const nir::Inst& both) {
 	if (isFoldedLoad(x)) { // (of a mask that is an immediate: foldsIntoTest)
 		Mem mem = takeLoad(x);
 		if (mask <= 0xFF) {
-			mem.setSize(1);
+			mem.set_size(1);
 			cc.test(mem, static_cast<int8_t>(mask));
 		} else {
 			cc.test(mem, static_cast<int32_t>(mask));
@@ -398,7 +398,7 @@ CondCode emitIntegerCompare(const nir::Inst& cmp) {
 			const auto expected = constOf(r == cmp.a ? cmp.b : cmp.a);
 			const bool wantsZero = extendBits(*expected, bitsOf(typeOfRef(r)), false) == 0;
 			const auto isSet = emitBitTest(F().insts[r]);
-			return (predicate == nir::CMP_EQ) == wantsZero ? negateCond(isSet) : isSet;
+			return (predicate == nir::CMP_EQ) == wantsZero ? negate_cond(isSet) : isSet;
 		}
 	}
 	const auto type = typeOfRef(cmp.a);
@@ -582,7 +582,7 @@ void lowerCompare(uint32_t id, const nir::Inst& inst) {
 	}
 	const auto type = typeOfRef(inst.a);
 	if (isOneCondition(inst)) {
-		if (canReuse(inst.a) && F().regs[inst.a].isGp()) {
+		if (canReuse(inst.a) && F().regs[inst.a].is_gp()) {
 			const auto cond = emitFlags(id);
 			Gp d = destGp(id, inst.a);
 			cc.set(cond, d.r8());
@@ -592,7 +592,7 @@ void lowerCompare(uint32_t id, const nir::Inst& inst) {
 		return materialiseCondition(id);
 	}
 	// `eq` and `ne` of floats read the parity flag, set for an unordered result, on top of ZF
-	Gp d = cc.newInt64(), ordered = cc.newInt64();
+	Gp d = newInt64(cc), ordered = newInt64(cc);
 	cc.xor_(d.r32(), d.r32());
 	cc.xor_(ordered.r32(), ordered.r32());
 	emitUcomis(inst.a, inst.b, type == TypeId::F32);
@@ -627,12 +627,12 @@ bool lowerMinMax(uint32_t id, const nir::Inst& inst, const nir::Inst& cmp, TypeI
 		return false;
 	}
 	const bool single = t == TypeId::F32;
-	Xmm d = newXmm(t);
+	Vec d = newXmm(t);
 	cc.movaps(d, xmm(inst.b));
 	if (const auto mem = constOf(inst.c).has_value() ? fpMemOperand(inst.c) : std::nullopt) {
 		isMin ? (single ? cc.minss(d, *mem) : cc.minsd(d, *mem)) : (single ? cc.maxss(d, *mem) : cc.maxsd(d, *mem));
 	} else {
-		const Xmm r = xmm(inst.c);
+		const Vec r = xmm(inst.c);
 		isMin ? (single ? cc.minss(d, r) : cc.minsd(d, r)) : (single ? cc.maxss(d, r) : cc.maxsd(d, r));
 	}
 	F().regs[id] = d;
@@ -665,10 +665,10 @@ void lowerSelect(uint32_t id, const nir::Inst& inst) {
 				}
 				return;
 			}
-			Gp d = cc.newInt64();
+			Gp d = newInt64(cc);
 			cc.xor_(d.r32(), d.r32());
 			const auto cond = emitCondition();
-			cc.set(*flag ? cond : negateCond(cond), d.r8());
+			cc.set(*flag ? cond : negate_cond(cond), d.r8());
 			F().regs[id] = d;
 			return;
 		}
@@ -685,7 +685,7 @@ void lowerSelect(uint32_t id, const nir::Inst& inst) {
 			}
 		}
 		const auto cond = emitCondition();
-		cc.cmov(negateCond(cond), view(d, ow), view(falseValue, ow));
+		cc.cmov(negate_cond(cond), view(d, ow), view(falseValue, ow));
 		return;
 	}
 	if (fused && isFp(t) && isFp(typeOfRef(cmp->a)) && lowerMinMax(id, inst, *cmp, t)) {
@@ -695,15 +695,15 @@ void lowerSelect(uint32_t id, const nir::Inst& inst) {
 	if ((F().fusedCompare[id] & kBranch) != 0) {
 		++branchedSelects_;
 	} else if (selectCmov_ && isFp(t)) {
-		const Xmm mask = emitSelectMask(cmp, t, emitCondition);
+		const Vec mask = emitSelectMask(cmp, t, emitCondition);
 		if ((F().fusedCompare[id] & kFactor) != 0) {
 			return lowerFactoredSelect(id, inst, mask, t);
 		}
 		return chooseByMask(id, inst, mask, t);
 	}
-	Label falsePath = cc.newLabel(), done = cc.newLabel();
+	Label falsePath = cc.new_label(), done = cc.new_label();
 	AsmReg d = isFp(t) ? AsmReg(defXmm(id, t)) : AsmReg(defGp(id));
-	cc.j(negateCond(emitCondition()), falsePath);
+	cc.j(negate_cond(emitCondition()), falsePath);
 	emitMove(d, inst.b);
 	cc.jmp(done);
 	cc.bind(falsePath);
@@ -749,13 +749,13 @@ void markFloatSelects() {
 
 /// The operation that a select is (kFactor) on the choice by `mask`: `s - (-x & mask)` for `select(c, s + x, s)`,
 /// since `s - 0.0` is `s` for a negative zero, too.
-void lowerFactoredSelect(uint32_t id, const nir::Inst& select, const Xmm& mask, TypeId t) {
+void lowerFactoredSelect(uint32_t id, const nir::Inst& select, const Vec& mask, TypeId t) {
 	const bool single = t == TypeId::F32;
 	const auto [op, common, x, y] = *factorsOf(select);
 	++factoredSelects_;
 	bool subtracts = op == N::Sub;
 	if (x != nir::NONE && y != nir::NONE) {
-		const Xmm chosen = newXmm(t);
+		const Vec chosen = newXmm(t);
 		emitMove(AsmReg(chosen), x);
 		cc.andps(chosen, mask);
 		cc.andnps(mask, xmm(y));
@@ -765,7 +765,7 @@ void lowerFactoredSelect(uint32_t id, const nir::Inst& select, const Xmm& mask, 
 		const uint64_t sign = single ? 0x80000000u : 0x8000000000000000ULL;
 		const uint64_t flipped = op == N::Mul ? one : op == N::Add ? sign : 0;
 		const Ref operand = x != nir::NONE ? x : y;
-		Xmm value = newXmm(t), bits = newXmm(t);
+		Vec value = newXmm(t), bits = newXmm(t);
 		if (flipped == 0) {
 			value = xmm(operand);
 		} else {
@@ -779,7 +779,7 @@ void lowerFactoredSelect(uint32_t id, const nir::Inst& select, const Xmm& mask, 
 		}
 		subtracts |= op == N::Add;
 	}
-	const Xmm d = defXmm(id, t);
+	const Vec d = defXmm(id, t);
 	cc.movaps(d, xmm(common));
 	if (op == N::Mul) {
 		single ? cc.mulss(d, mask) : cc.mulsd(d, mask);
@@ -793,9 +793,9 @@ void lowerFactoredSelect(uint32_t id, const nir::Inst& select, const Xmm& mask, 
 /// The condition of a choice between floats, of the fused compare `cmp` if there is one, as a mask. (There is no
 /// conditional move of float registers.)
 template <typename EmitCondition>
-Xmm emitSelectMask(const nir::Inst* cmp, TypeId t, EmitCondition&& emitCondition) {
+Vec emitSelectMask(const nir::Inst* cmp, TypeId t, EmitCondition&& emitCondition) {
 	const bool single = t == TypeId::F32;
-	Xmm mask = newXmm(t);
+	Vec mask = newXmm(t);
 	// (the SIMD plugin has no VEX form for this one in a function with vectors)
 	if (cmp != nullptr && static_cast<N>(cmp->op) == N::Cmp && typeOfRef(cmp->a) == t && !F().hasExtensions) {
 		++fusedSelects_;
@@ -808,12 +808,12 @@ Xmm emitSelectMask(const nir::Inst* cmp, TypeId t, EmitCondition&& emitCondition
 		if (const auto mem = fpMemOperand(right)) {
 			single ? cc.cmpss(mask, *mem, code) : cc.cmpsd(mask, *mem, code);
 		} else {
-			const Xmm r = xmm(right);
+			const Vec r = xmm(right);
 			single ? cc.cmpss(mask, r, code) : cc.cmpsd(mask, r, code);
 		}
 		return mask;
 	}
-	Gp bits = cc.newInt64();
+	Gp bits = newInt64(cc);
 	cc.xor_(bits.r32(), bits.r32());
 	const auto cond = emitCondition();
 	cc.set(cond, bits.r8());
@@ -823,7 +823,7 @@ Xmm emitSelectMask(const nir::Inst* cmp, TypeId t, EmitCondition&& emitCondition
 }
 
 /// `select` by the mask of its condition: `(b & mask) | (c & ~mask)`, where zero needs no register.
-void chooseByMask(uint32_t id, const nir::Inst& select, const Xmm& mask, TypeId t) {
+void chooseByMask(uint32_t id, const nir::Inst& select, const Vec& mask, TypeId t) {
 	if (constOf(select.c) == uint64_t {0}) {
 		cc.andps(mask, xmm(select.b));
 		F().regs[id] = mask;
@@ -834,9 +834,9 @@ void chooseByMask(uint32_t id, const nir::Inst& select, const Xmm& mask, TypeId 
 		F().regs[id] = mask;
 		return;
 	}
-	const Xmm other = xmm(select.c);
+	const Vec other = xmm(select.c);
 	bool reused = false;
-	Xmm d = destXmm(id, select.b, t, &reused);
+	Vec d = destXmm(id, select.b, t, &reused);
 	if (!reused) {
 		emitMove(AsmReg(d), select.b);
 	}
@@ -859,7 +859,7 @@ std::optional<bool> zeroOrOne(Ref yes, Ref no) const {
 bool diesInSelect(const nir::Inst& select, const nir::Inst& cmp) const {
 	const Ref v = select.b;
 	if (static_cast<N>(cmp.op) != N::Cmp || !nir::isValueRef(v) || f_->deferred[v] != 0 ||
-	    f_->blockOf[v] != f_->block || !f_->regs[v].isGp() || f_->useCount[select.a] != 1 || select.c == v ||
+	    f_->blockOf[v] != f_->block || !f_->regs[v].is_gp() || f_->useCount[select.a] != 1 || select.c == v ||
 	    (f_->inlined && f_->insts[v].op == static_cast<uint16_t>(N::BlockArg))) {
 		return false;
 	}
@@ -868,8 +868,8 @@ bool diesInSelect(const nir::Inst& select, const nir::Inst& cmp) const {
 
 /// `dst = value of src`: a register move, or the constant loaded directly.
 void emitMove(const AsmReg& dst, Ref src) {
-	if (std::holds_alternative<Xmm>(dst)) {
-		const auto d = std::get<Xmm>(dst);
+	if (std::holds_alternative<Vec>(dst)) {
+		const auto d = std::get<Vec>(dst);
 		const auto c = constOf(src);
 		if (c.has_value()) {
 			const auto t = typeOfRef(src);
@@ -881,7 +881,7 @@ void emitMove(const AsmReg& dst, Ref src) {
 				cc.movsd(d, floatConst(*c, t));
 			}
 		} else {
-			cc.movaps(d, regOf(src).as<Xmm>());
+			cc.movaps(d, regOf(src).as<Vec>());
 		}
 	} else {
 		const auto d = std::get<Gp>(dst);

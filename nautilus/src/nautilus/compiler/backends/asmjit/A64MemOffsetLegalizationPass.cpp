@@ -22,7 +22,7 @@ enum class OffsetEncoding : uint8_t {
 
 /// The access size in bytes of `inst` for its scaled form, or 0 if it has none.
 uint32_t scaledAccessSize(const InstNode* inst) noexcept {
-	switch (inst->realId()) {
+	switch (inst->real_id()) {
 	case Inst::kIdLdrb:
 	case Inst::kIdLdrsb:
 	case Inst::kIdStrb:
@@ -37,14 +37,14 @@ uint32_t scaledAccessSize(const InstNode* inst) noexcept {
 	case Inst::kIdLdr_v:
 	case Inst::kIdStr:
 	case Inst::kIdStr_v:
-		return inst->op(0).isReg() ? inst->op(0).as<BaseReg>().size() : 0;
+		return inst->op(0).is_reg() ? inst->op(0).as<Reg>().size() : 0;
 	default:
 		return 0;
 	}
 }
 
 OffsetEncoding offsetEncoding(const InstNode* inst) noexcept {
-	switch (inst->realId()) {
+	switch (inst->real_id()) {
 	case Inst::kIdLdrb:
 	case Inst::kIdLdrsb:
 	case Inst::kIdStrb:
@@ -108,22 +108,22 @@ bool isGpLoad(InstId instId) noexcept {
 }
 
 /// The index of the operand of `inst` that is a register-based memory operand with a fixed offset (no index, no
-/// pre- / post-indexing) the instruction cannot encode, or Globals::kNotFound.
+/// pre- / post-indexing) the instruction cannot encode, or UINT32_MAX.
 uint32_t outOfRangeMemIndex(const InstNode* inst) noexcept {
 	if (offsetEncoding(inst) == OffsetEncoding::kNone) {
-		return Globals::kNotFound;
+		return UINT32_MAX;
 	}
-	for (uint32_t i = 0; i < inst->opCount(); i++) {
-		if (!inst->op(i).isMem()) {
+	for (uint32_t i = 0; i < inst->op_count(); i++) {
+		if (!inst->op(i).is_mem()) {
 			continue;
 		}
 		const Mem& mem = inst->op(i).as<Mem>();
-		if (!mem.hasBaseReg() || mem.hasIndex() || !mem.isFixedOffset() || mem.baseId() >= 32u) {
-			return Globals::kNotFound;
+		if (!mem.has_base_reg() || mem.has_index() || !mem.is_fixed_offset() || mem.base_id() >= 32u) {
+			return UINT32_MAX;
 		}
-		return isEncodableMemOffset(inst, mem.offset()) ? Globals::kNotFound : i;
+		return isEncodableMemOffset(inst, mem.offset()) ? UINT32_MAX : i;
 	}
-	return Globals::kNotFound;
+	return UINT32_MAX;
 }
 
 /// Rewrites `inst`, whose memory operand `memIndex` has an offset the instruction cannot encode, so that the address
@@ -131,37 +131,36 @@ uint32_t outOfRangeMemIndex(const InstNode* inst) noexcept {
 Error legalizeMemOffset(BaseBuilder* cb, InstNode* inst, uint32_t memIndex) noexcept {
 	Mem& mem = inst->op(memIndex).as<Mem>();
 	int64_t offset = mem.offset();
-	const uint32_t baseId = mem.baseId();
+	const uint32_t baseId = mem.base_id();
 	const Operand& op0 = inst->op(0);
 
 	// A load into a general purpose register overwrites its destination anyway, so the destination can hold the
 	// address. Otherwise (stores, vector loads) the address goes into a register the instruction does not use, which
 	// is saved below SP for the duration of the access.
-	uint32_t tmpId = BaseReg::kIdBad;
+	uint32_t tmpId = Reg::kIdBad;
 	bool preserveTmp = false;
 
-	if (memIndex == 1 && isGpLoad(inst->realId()) && op0.isReg() && op0.as<BaseReg>().group() == RegGroup::kGp &&
-	    op0.id() < Gp::kIdSp) {
+	if (memIndex == 1 && isGpLoad(inst->real_id()) && op0.is_reg() && op0.as<Reg>().is_gp() && op0.id() < Gp::kIdSp) {
 		tmpId = op0.id();
 	} else {
-		uint32_t usedRegs = Support::bitMask(baseId);
-		for (uint32_t i = 0; i < inst->opCount(); i++) {
+		uint32_t usedRegs = axl::bit_mask<uint32_t>(baseId);
+		for (uint32_t i = 0; i < inst->op_count(); i++) {
 			const Operand& op = inst->op(i);
-			if (op.isReg() && op.as<BaseReg>().group() == RegGroup::kGp && op.id() < 32u) {
-				usedRegs |= Support::bitMask(op.id());
+			if (op.is_reg() && op.as<Reg>().is_gp() && op.id() < 32u) {
+				usedRegs |= axl::bit_mask<uint32_t>(op.id());
 			}
 		}
 
 		// The intra-procedure-call scratch registers first; x18 is the platform register and must not be touched.
 		static constexpr uint32_t kTmpCandidates[] = {17, 16, 15, 14};
 		for (uint32_t candidate : kTmpCandidates) {
-			if ((usedRegs & Support::bitMask(candidate)) == 0) {
+			if ((usedRegs & axl::bit_mask<uint32_t>(candidate)) == 0) {
 				tmpId = candidate;
 				break;
 			}
 		}
-		if (tmpId == BaseReg::kIdBad) {
-			return DebugUtils::errored(kErrorInvalidDisplacement);
+		if (tmpId == Reg::kIdBad) {
+			return make_error(Error::kInvalidDisplacement);
 		}
 
 		preserveTmp = true;
@@ -172,15 +171,15 @@ Error legalizeMemOffset(BaseBuilder* cb, InstNode* inst, uint32_t memIndex) noex
 	}
 
 	const InstId arithInstId = offset < 0 ? Inst::kIdSub : Inst::kIdAdd;
-	const uint64_t absOffset = offset < 0 ? Support::neg(static_cast<uint64_t>(offset)) : static_cast<uint64_t>(offset);
+	const uint64_t absOffset = offset < 0 ? axl::neg(static_cast<uint64_t>(offset)) : static_cast<uint64_t>(offset);
 	if (absOffset > 0xFFFFFFu) {
-		return DebugUtils::errored(kErrorInvalidDisplacement);
+		return make_error(Error::kInvalidDisplacement);
 	}
 
-	const GpX tmp(tmpId);
-	GpX base(baseId);
+	const Gp tmp = a64::x(tmpId);
+	Gp base = a64::x(baseId);
 
-	BaseNode* savedCursor = cb->setCursor(inst->prev());
+	BaseNode* savedCursor = cb->set_cursor(inst->prev());
 	if (preserveTmp) {
 		ASMJIT_PROPAGATE(cb->emit(Inst::kIdStr, tmp, ptr_pre(sp, -16)));
 	}
@@ -201,34 +200,34 @@ Error legalizeMemOffset(BaseBuilder* cb, InstNode* inst, uint32_t memIndex) noex
 		remainingOffset = 0;
 	}
 
-	mem._setBase(sp.type(), tmpId);
-	mem.setOffset(remainingOffset);
+	mem._set_base(sp.reg_type(), tmpId);
+	mem.set_offset(remainingOffset);
 
 	if (preserveTmp) {
-		cb->setCursor(inst);
+		cb->set_cursor(inst);
 		ASMJIT_PROPAGATE(cb->emit(Inst::kIdLdr, tmp, ptr_post(sp, 16)));
 	}
-	cb->setCursor(savedCursor);
-	return kErrorOk;
+	cb->set_cursor(savedCursor);
+	return Error::kOk;
 }
 
 } // namespace
 
-Error A64MemOffsetLegalizationPass::run(Zone* /*zone*/, Logger* /*logger*/) {
-	BaseBuilder* cb = _cb;
+Error A64MemOffsetLegalizationPass::run(axl::Arena& /*arena*/, Logger* /*logger*/) {
+	BaseBuilder* cb = &_cb;
 	if (cb == nullptr) {
-		return kErrorOk;
+		return Error::kOk;
 	}
 
 	int64_t legalized = 0;
-	BaseNode* node = cb->firstNode();
+	BaseNode* node = cb->first_node();
 	while (node != nullptr) {
 		// Captured before the rewrite: the instructions it inserts use only physical registers and encodable offsets.
 		BaseNode* next = node->next();
-		if (node->isInst()) {
+		if (node->is_inst()) {
 			auto* inst = node->as<InstNode>();
 			const uint32_t memIndex = outOfRangeMemIndex(inst);
-			if (memIndex != Globals::kNotFound) {
+			if (memIndex != UINT32_MAX) {
 				ASMJIT_PROPAGATE(legalizeMemOffset(cb, inst, memIndex));
 				++legalized;
 			}
@@ -239,7 +238,7 @@ Error A64MemOffsetLegalizationPass::run(Zone* /*zone*/, Logger* /*logger*/) {
 	if (statistics_ != nullptr && legalized != 0) {
 		statistics_->add("asmjit.legalizedMemOffsets", legalized);
 	}
-	return kErrorOk;
+	return Error::kOk;
 }
 
 } // namespace nautilus::compiler::asmjit

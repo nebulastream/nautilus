@@ -135,7 +135,7 @@ The pipeline of 0.3 is gone. If a function behaves differently in 0.4 and it is 
 ## Build
 
 - `ENABLE_BC_BACKEND` is ignored with a deprecation message. `ENABLE_BC_LIBFFI` is now `ENABLE_FFI_CLOSURES`.
-- New options: `ENABLE_CACHE_PLUGIN` (off), `ENABLE_WASM_PLUGIN` (off), `ENABLE_C_API_SHARED_LIBRARY` (off).
+- New options: `ENABLE_C_API_PLUGIN` (on), `ENABLE_CACHE_PLUGIN` (off), `ENABLE_WASM_PLUGIN` (off), `ENABLE_C_API_SHARED_LIBRARY` (off).
 - The minimum compilers are Clang 19 and GCC 14.
 
 ## Plugins

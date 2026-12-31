@@ -375,7 +375,7 @@ private:
 	std::unique_ptr<TBCJitCode> publish(uint32_t functionsEnd) {
 		auto result = std::make_unique<StitchedCode>();
 		asmjit::JitAllocator::Span span;
-		if (jitAllocator().alloc(span, code_.size()) != asmjit::kErrorOk) {
+		if (jitAllocator().alloc(asmjit::Out(span), code_.size()) != asmjit::Error::kOk) {
 			whyNot_ = "executable memory allocation failed";
 			return nullptr;
 		}
@@ -383,8 +383,8 @@ private:
 		result->codeBytes = code_.size();
 		if (jitAllocator().write(span, [&](asmjit::JitAllocator::Span& s) noexcept -> asmjit::Error {
 			    std::memcpy(s.rw(), code_.data(), code_.size());
-			    return asmjit::kErrorOk;
-		    }) != asmjit::kErrorOk) {
+			    return asmjit::Error::kOk;
+		    }) != asmjit::Error::kOk) {
 			whyNot_ = "writing the code to executable memory failed";
 			return nullptr;
 		}
@@ -619,7 +619,8 @@ std::unique_ptr<TBCJitCode> stitchProgram(const TBCProgram& program, std::string
 
 bool executableMemoryAvailable() {
 	asmjit::JitAllocator::Span span;
-	return jitAllocator().alloc(span, 1) == asmjit::kErrorOk && jitAllocator().release(span.rx()) == asmjit::kErrorOk;
+	return jitAllocator().alloc(asmjit::Out(span), 1) == asmjit::Error::kOk &&
+	       jitAllocator().release(span.rx()) == asmjit::Error::kOk;
 }
 
 #else

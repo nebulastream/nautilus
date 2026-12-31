@@ -1,0 +1,11 @@
+{
+	"compilerOptions": {
+		"strict": true,
+		"noEmit": true,
+		"target": "esnext",
+		"module": "nodenext",
+		"lib": ["esnext", "dom"],
+		"types": []
+	},
+	"files": ["types.mts"]
+}

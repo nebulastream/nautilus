@@ -54,12 +54,12 @@ void emitCopy(AsmJitCompiler& cc, const Gp& to, const Gp& from, const Parts& cop
 		const auto [offset, size] = copy.parts[i];
 		const Mem source = ptr(from, static_cast<int32_t>(offset), size);
 		if (size == VECTOR_SIZE) {
-			const Xmm value = cc.newXmm();
+			const Vec value = cc.new_xmm();
 			cc.movups(value, source);
 			values[i] = value;
 			continue;
 		}
-		const Gp value = cc.newInt64();
+		const Gp value = newInt64(cc);
 		if (size == 8) {
 			cc.mov(value, source);
 		} else if (size == 4) {
@@ -73,7 +73,7 @@ void emitCopy(AsmJitCompiler& cc, const Gp& to, const Gp& from, const Parts& cop
 		const auto [offset, size] = copy.parts[i];
 		const Mem target = ptr(to, static_cast<int32_t>(offset), size);
 		if (size == VECTOR_SIZE) {
-			cc.movups(target, values[i].as<Xmm>());
+			cc.movups(target, values[i].as<Vec>());
 			continue;
 		}
 		const Gp value = values[i].as<Gp>();
@@ -96,7 +96,7 @@ bool startsPair(const Parts& copy, size_t i) {
 void emitCopy(AsmJitCompiler& cc, const Gp& to, const Gp& from, const Parts& copy) {
 	std::array<Reg, MAX_PARTS> values;
 	for (size_t i = 0; i < copy.count; ++i) {
-		values[i] = copy.parts[i].size == VECTOR_SIZE ? Reg(cc.newVecQ()) : Reg(cc.newInt64());
+		values[i] = copy.parts[i].size == VECTOR_SIZE ? Reg(cc.new_vec_q()) : Reg(newInt64(cc));
 	}
 	for (size_t i = 0; i < copy.count; ++i) {
 		const auto [offset, size] = copy.parts[i];
@@ -147,7 +147,7 @@ bool handleCopy(IntrinsicCallContext& ctx) {
 	emitCopy(ctx.cc, to, std::get<Gp>(ctx.args[1]), partsOf(static_cast<uint32_t>(*size)));
 	if (ctx.resultIsUsed) {
 		// in a register of its own: the lowering may compute the only user of the result in place
-		const Gp result = ctx.cc.newInt64();
+		const Gp result = newInt64(ctx.cc);
 		ctx.cc.mov(result, to);
 		ctx.result = AsmReg(result);
 	}

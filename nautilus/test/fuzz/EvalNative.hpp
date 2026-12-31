@@ -6,7 +6,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <span>
 #include <type_traits>
@@ -467,6 +470,166 @@ T nativeStepped(uint64_t imm, T v) {
 	return nativeBinary<T>(stepIsDecrement(imm) ? Kind::Sub : Kind::Add, v, T(1));
 }
 
+/// The number of elements of a MemMove, MemFill or MemCompare: at most @p room, which @p raw reduces.
+template <typename T>
+int memoryLength(T raw, int room) {
+	return clampIndexMod<T>(raw, room + 1);
+}
+
+/// The elements that ranges at the indices @p a and @p b have at most in the buffer, and what is left of that if they
+/// may not overlap.
+inline int commonRoom(int a, int b, bool disjoint) {
+	const int room = BUFFER_ELEMS - std::max(a, b);
+	return disjoint ? std::min(room, std::abs(a - b)) : room;
+}
+
+/// How Kind::LocalStruct makes one value of two fields; asymmetric, so that exchanged fields show.
+template <typename T>
+T combineFields(T a, T b) {
+	if constexpr (std::is_same_v<T, bool>) {
+		return a && !b;
+	} else {
+		return nativeBinary<T>(Kind::Sub, a, b);
+	}
+}
+
+/// The nodes from Kind::LoadAs on: memory as another type and as bytes, calls through pointers and calls that throw,
+/// objects on the stack, library functions, and loops over columns.
+template <typename T>
+T evalNativeRuntime(const Ast& ast, const Node& n, std::span<const T> args, EvalContext<T>& ctx) {
+	const auto value = [&](int kid) {
+		return evalNativeGeneric<T>(ast, n.kid[kid], args, ctx);
+	};
+	const auto index = [&](int kid) {
+		return evalNativePtr<T>(ast, n.kid[kid], args, ctx);
+	};
+	T* const memory = ctx.memory->data();
+	switch (n.kind) {
+	case Kind::LoadAs: {
+		const T whole = memory[index(0)];
+		return dispatchAnyType(accessType(n.imm), [&]<typename U>() -> T {
+			if constexpr (sizeof(U) > sizeof(T)) {
+				__builtin_unreachable();
+			} else {
+				if (whole != whole) {
+					return T(0);
+				}
+				U part;
+				std::memcpy(&part, reinterpret_cast<const char*>(&whole) + accessLane(n.imm) * sizeof(U), sizeof(U));
+				return convertClamped<U, T>(part);
+			}
+		});
+	}
+	case Kind::StoreAs: {
+		const int i = index(0);
+		const T v = value(1);
+		return dispatchAnyType(accessType(n.imm), [&]<typename U>() -> T {
+			if constexpr (sizeof(U) > sizeof(T)) {
+				__builtin_unreachable();
+			} else {
+				const U part = v != v ? U(0) : convertClamped<T, U>(v);
+				std::memcpy(reinterpret_cast<char*>(memory + i) + accessLane(n.imm) * sizeof(U), &part, sizeof(U));
+				return convertClamped<U, T>(part);
+			}
+		});
+	}
+	case Kind::MemMove: {
+		const int to = index(0);
+		const int from = index(1);
+		const int length = memoryLength<T>(value(2), commonRoom(to, from, flagOf(n.imm)));
+		std::memmove(memory + to, memory + from, static_cast<size_t>(length) * sizeof(T));
+		return memory[to];
+	}
+	case Kind::MemFill: {
+		const int to = index(0);
+		const int length = memoryLength<T>(value(1), BUFFER_ELEMS - to);
+		std::memset(static_cast<void*>(memory + to), static_cast<int>(n.imm), static_cast<size_t>(length) * sizeof(T));
+		return memory[to];
+	}
+	case Kind::MemCompare: {
+		const int a = index(0);
+		const int b = index(1);
+		const int length = memoryLength<T>(value(2), commonRoom(a, b, false));
+		const int order = std::memcmp(memory + a, memory + b, static_cast<size_t>(length) * sizeof(T));
+		return static_cast<T>((order > 0) - (order < 0));
+	}
+	case Kind::CallIndirect: {
+		const T choice = value(0);
+		const T a = value(1);
+		const T b = value(2);
+		return choice != T(0) ? calleeMix<T>(a, b) : calleeMin<T>(a, b);
+	}
+	case Kind::CallMayThrow:
+		return calleeMayThrow<T>(value(0));
+	case Kind::Scoped: {
+		const int i = index(0);
+		const T atExit = value(1);
+		const ScopeGuard<T> guard(memory + i, atExit);
+		return value(2);
+	}
+	case Kind::LocalStruct: {
+		const T first = value(0);
+		const T second = value(1);
+		return static_cast<LocalStructOp>(n.imm) == LocalStructOp::Escape ? combineFields<T>(second, first)
+		                                                                  : combineFields<T>(first, second);
+	}
+	case Kind::LibUnary:
+		return nativeLibUnary<T>(static_cast<LibUnary>(n.imm), value(0));
+	case Kind::LibBinary: {
+		const T l = value(0);
+		return nativeLibBinary<T>(static_cast<LibBinary>(n.imm), l, value(1));
+	}
+	case Kind::LibTernary: {
+		const T a = value(0);
+		const T b = value(1);
+		return nativeLibTernary<T>(a, b, value(2));
+	}
+	case Kind::Overflow: {
+		const T l = value(0);
+		return nativeOverflow<T>(static_cast<OverflowOp>(n.imm), l, value(1));
+	}
+	case Kind::ShiftRotate: {
+		const T v = value(0);
+		if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>) {
+			return static_cast<T>(std::rotl(static_cast<std::make_unsigned_t<T>>(v), static_cast<int>(n.imm)));
+		} else {
+			__builtin_unreachable();
+		}
+	}
+	case Kind::ColumnLoop: {
+		T* const p = memory + index(0);
+		T* const q = memory + index(1);
+		const T x = value(2);
+		const auto rows = BUFFER_ELEMS - std::max(p - memory, q - memory);
+		const auto form = static_cast<ColumnLoopOp>(varOf(n.imm));
+		T acc = x;
+		int count = 0;
+		for (std::ptrdiff_t i = 0; i < rows; ++i) {
+			switch (form) {
+			case ColumnLoopOp::Update:
+				p[i] = nativeBinary<T>(opOf(n.imm), p[i], x);
+				break;
+			case ColumnLoopOp::Transform:
+				p[i] = nativeBinary<T>(opOf(n.imm), q[i], x);
+				break;
+			case ColumnLoopOp::SumIf:
+			case ColumnLoopOp::SumSelect:
+				acc = q[i] < x ? nativeBinary<T>(Kind::Add, acc, q[i]) : acc;
+				break;
+			case ColumnLoopOp::Append:
+				if (q[i] < x) {
+					p[count++] = q[i];
+				}
+				break;
+			}
+		}
+		return form == ColumnLoopOp::Append ? static_cast<T>(count) : acc;
+	}
+	default:
+		__builtin_unreachable();
+	}
+}
+
 /// The nodes of the extended grammar that have a value, see Kind::Seq in Ast.hpp.
 template <typename T>
 T evalNativeExtended(const Ast& ast, const Node& n, std::span<const T> args, EvalContext<T>& ctx) {
@@ -577,7 +740,7 @@ T evalNativeExtended(const Ast& ast, const Node& n, std::span<const T> args, Eva
 		return target;
 	}
 	default:
-		__builtin_unreachable();
+		return evalNativeRuntime<T>(ast, n, args, ctx);
 	}
 }
 
