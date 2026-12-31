@@ -15,8 +15,8 @@ struct Scope {
 	PathExplorer explorer;
 	std::vector<PathExplorer::CondInfo> conds;
 
-	explicit Scope(bool continueAfterMerge = false, bool checkOperands = false) {
-		explorer.reset(continueAfterMerge, checkOperands);
+	explicit Scope(bool continueAfterMerge = false) {
+		explorer.reset(continueAfterMerge);
 	}
 
 	/// A branch that the pass meets for the first time: it is recorded and goes to its true side.
@@ -63,7 +63,7 @@ TEST_CASE("PathExplorer: a branch goes to its true side first and is flipped by 
 	REQUIRE_FALSE(s.startPass());
 }
 
-TEST_CASE("PathExplorer: branches in a row take one pass each if a pass ends at a merge", "[path-explorer]") {
+TEST_CASE("PathExplorer: branches in a row take one pass each if a pass flips none after a merge", "[path-explorer]") {
 	Scope s;
 	REQUIRE(s.startPass());
 	const auto a = s.record();
@@ -71,9 +71,14 @@ TEST_CASE("PathExplorer: branches in a row take one pass each if a pass ends at 
 	REQUIRE(s.conds[b].decidedBy == (a << 1 | 1u)); // reached by the true side of a
 
 	// the branch that was recorded first flips first
+	s.explorer.reachedEnd(s.conds, 0);
 	REQUIRE(s.startPass());
 	REQUIRE_FALSE(s.replay(a));
-	REQUIRE_FALSE(s.explorer.continueAfterMerge(10));
+	s.explorer.continueAfterMerge(10);
+	REQUIRE(s.explorer.passesBy(s.conds[b])); // it knows the way out, and takes that
+	bool direction = false;
+	REQUIRE(s.explorer.pass(s.conds, b, direction));
+	REQUIRE(direction);
 
 	// the path to b is replayed, then b flips
 	REQUIRE(s.startPass());
@@ -94,34 +99,78 @@ TEST_CASE("PathExplorer: a pass that goes on after a merge flips the next open b
 	REQUIRE(s.startPass());
 	REQUIRE_FALSE(s.replay(a));
 	// the false side of a merges into what the first pass recorded, and b is still open
-	REQUIRE(s.explorer.continueAfterMerge(10));
+	s.explorer.continueAfterMerge(10);
 	REQUIRE(s.explorer.mode() == Mode::Continue);
+	REQUIRE_FALSE(s.explorer.passesBy(s.conds[b]));
 	REQUIRE_FALSE(s.flip(b));
 	REQUIRE(s.explorer.mode() == Mode::Record);
-	// nothing is open any more
-	REQUIRE_FALSE(s.explorer.continueAfterMerge(10));
 
 	REQUIRE_FALSE(s.startPass()); // two passes for two branches
 }
 
-TEST_CASE("PathExplorer: a pass goes on without an open branch only to compare operands", "[path-explorer]") {
-	Scope plain(true);
-	REQUIRE(plain.startPass());
-	const auto a = plain.record();
-	REQUIRE(plain.startPass());
-	REQUIRE_FALSE(plain.replay(a));
-	REQUIRE_FALSE(plain.explorer.continueAfterMerge(10));
+TEST_CASE("PathExplorer: a pass that followed the whole recording leaves by the shortest way", "[path-explorer]") {
+	Scope s(true);
+	REQUIRE(s.startPass());
+	const auto a = s.record();
+	const auto b = s.record();
+	s.explorer.reachedEnd(s.conds, 5);
+	REQUIRE(s.startPass());
+	REQUIRE_FALSE(s.replay(a));
+	s.explorer.continueAfterMerge(2);
+	REQUIRE(s.explorer.spend());
+	REQUIRE(s.explorer.spend());
+	REQUIRE_FALSE(s.explorer.passesBy(s.conds[b]));
+	// as many operations as there are, and no branch flipped: from now on it does not look for one
+	REQUIRE(s.explorer.spend());
+	REQUIRE(s.explorer.passesBy(s.conds[b]));
+	// a cycle without a branch has no way out
+	for (int i = 0; i < 3; ++i) {
+		REQUIRE(s.explorer.spend());
+	}
+	REQUIRE_FALSE(s.explorer.spend());
+}
 
-	Scope checking(true, true);
-	REQUIRE(checking.startPass());
-	const auto c = checking.record();
-	REQUIRE(checking.startPass());
-	REQUIRE_FALSE(checking.replay(c));
-	// it follows no more operations than the recording has, so that a cycle without a branch ends
-	REQUIRE(checking.explorer.continueAfterMerge(2));
-	REQUIRE(checking.explorer.spend());
-	REQUIRE(checking.explorer.spend());
-	REQUIRE_FALSE(checking.explorer.spend());
+TEST_CASE("PathExplorer: a branch remembers the shortest way to the end", "[path-explorer]") {
+	Scope s(true);
+	bool direction = false;
+	REQUIRE(s.startPass());
+	s.explorer.at(1);
+	const auto a = s.record();
+	s.explorer.at(2);
+	const auto b = s.record();
+	REQUIRE(s.conds[a].exitDistance == nir::NONE);
+	s.explorer.reachedEnd(s.conds, 10);
+	REQUIRE(s.conds[a].exitDistance == 9);
+	REQUIRE(s.conds[a].exitSide);
+	REQUIRE(s.conds[b].exitDistance == 8);
+
+	// the false side of a is shorter
+	REQUIRE(s.startPass());
+	s.explorer.at(1);
+	REQUIRE_FALSE(s.replay(a));
+	s.explorer.reachedEnd(s.conds, 4);
+	REQUIRE(s.conds[a].exitDistance == 3);
+	REQUIRE_FALSE(s.conds[a].exitSide);
+
+	// the false side of b is longer, and leads back to a, both sides of which the pass takes before it leaves
+	REQUIRE(s.startPass());
+	s.explorer.at(1);
+	REQUIRE(s.replay(a));
+	s.explorer.at(2);
+	REQUIRE_FALSE(s.replay(b));
+	s.explorer.continueAfterMerge(20);
+	s.explorer.at(5);
+	REQUIRE(s.explorer.pass(s.conds, a, direction));
+	REQUIRE_FALSE(direction);
+	for (int i = 0; i < 3; ++i) {
+		s.explorer.at(6 + i);
+		REQUIRE(s.explorer.pass(s.conds, a, direction));
+		REQUIRE_FALSE(direction);
+	}
+	s.explorer.reachedEnd(s.conds, 12);
+	REQUIRE(s.conds[a].exitDistance == 3);
+	REQUIRE(s.conds[b].exitDistance == 8);
+	REQUIRE(s.conds[b].exitSide);
 }
 
 TEST_CASE("PathExplorer: a branch in the false side is reached by replaying the false side", "[path-explorer]") {
@@ -152,13 +201,14 @@ TEST_CASE("PathExplorer: a loop is recorded in one pass", "[path-explorer]") {
 	REQUIRE(s.startPass());
 	const auto condition = s.record();
 	// the body leads back to the condition, which is recorded: the pass goes on and leaves the loop
-	REQUIRE(s.explorer.continueAfterMerge(10));
+	s.explorer.continueAfterMerge(10);
 	REQUIRE_FALSE(s.flip(condition));
 	REQUIRE(s.conds[condition].loops);
 	REQUIRE_FALSE(s.startPass());
 }
 
-TEST_CASE("PathExplorer: a pass takes each side of a recorded branch once", "[path-explorer]") {
+TEST_CASE("PathExplorer: a pass takes each side of a recorded branch, then the way out if it knows one",
+          "[path-explorer]") {
 	SECTION("the true side first if nothing is open in the false side") {
 		Scope s;
 		REQUIRE(s.startPass());
@@ -192,7 +242,7 @@ TEST_CASE("PathExplorer: a pass takes each side of a recorded branch once", "[pa
 		REQUIRE(s.startPass());
 		const auto condition = s.record();
 		s.record(); // a branch in the body, so that there is another pass
-		REQUIRE(s.explorer.continueAfterMerge(10));
+		s.explorer.continueAfterMerge(10);
 		REQUIRE_FALSE(s.flip(condition));
 		REQUIRE(s.startPass());
 		bool direction = false;

@@ -8,7 +8,7 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
   `NirTracerEmission.cpp` the trace as a function of the module, `NirTracerDiagnostics.cpp` the diagnostics;
   `NirTracerParts.hpp` is what they share and holds, inline, the members that run once per operation), which records into a `FlatTrace` (16-byte records, tag map,
   replay cursor). `runScope` executes a scope body once per pass: a pass *follows* the recording up to the first open
-  branch, *records* from there, and after a control-flow merge goes on through the recording or runs *paused*.
+  branch, *records* from there, and after a control-flow merge follows the recording again, to the end of the body.
 - **Tags** (`tag/`): every recorded operation is identified by a frame-pointer
   walk (`TagRecorder`) up to the frame of `runScope` plus static values, as a
   `Snapshot`. Equal snapshots mean a control-flow merge. One stack has many `Tag`s, a new one per operation: compare
@@ -86,8 +86,14 @@ What to keep in mind when changing the tracer:
   its own, which is compared at a merge and in what follows it. A new traced operation passes one to `traceOperation`.
 - An open branch is flipped after a merge only if its snapshot is the recorded one. `traceBool` takes both at one
   unconditional call (`branchSnapshot`): the tag holds the address of the call, and a compiler may copy a conditional one.
-- A traced operation handles a merge with `continueAfterMerge()`, never with `pauseAndUnwind()` alone.
-- `tracing.continueAfterMerge=false` ends passes at their first merge; the fuzzer compares both.
+- A traced operation handles a merge with `continueAfterMerge()` and then follows; it never pauses the pass.
+- **Every pass has to bring the body to its end**, also through `while (true) { if (c) break; }`, so a direction always
+  comes from the recording. `PathExplorer::pass` takes each side once and then the shortest known way out
+  (`CondInfo::exitSide`, set by `reachedEnd`); `FlatTrace::shortestWayOut` searches one where no pass got to the end
+  yet; without one, `leaveEndlessLoop` leaves the body by an exception (a `Return()` in an arm is then the only exit).
+  `NativeLoopExitTest.cpp` has the loops.
+- With `tracing.continueAfterMerge=false` a pass goes by the open branches it knows a way out from; the fuzzer compares
+  both.
 
 ## `&&` and `||` (`traceShortCircuit`, `traceShortCircuitEnd`)
 
@@ -115,16 +121,19 @@ operand. Everything recorded in between is the right operand.
 
 ## Features of the tracer
 
-- **Paused passes (R3, R4, R2).** A paused scope publishes `detail::pausedFast` (`syncAlive`), so the holders of `val<T>`
+- **Paused passes (R3, R4, R2).** `paused_` means that the pass is over: after `Break()`, `Return()` or an error, while the
+  destructors run, and after `leaveRecording`, where the body did something that is not in the recording and runs out
+  with every branch `false` (`NAUT-T007` if that does not end). A paused scope publishes `detail::pausedFast` (`syncAlive`), so the holders of `val<T>`
   skip the reference counting; any new code that relies on `allocateValRef` while paused must say so there.
   `tracing.unwindPausedPasses` makes `pauseAndUnwind` throw `PausedPass` (derived from nothing), which `runScope`
-  catches; a body that returns after the throw swallowed it (`tracing.unwindFallbacks`). Every place that finishes a pass
-  calls `pauseAndUnwind`, except `traceScopeExit`, which runs after the body. A region or construct in a replay is found
+  catches; a body that returns after the throw swallowed it (`tracing.unwindFallbacks`). A place that finishes a pass
+  before the end of the body calls `pauseAndUnwind`, except `traceScopeExit`, which runs after the body. A region or construct in a replay is found
   by its entry block (`FlatTrace::seekBlock`, `FlatBlock::scopeExit`), not by a snapshot.
 - **Explicit constructs (`control_flow.hpp`).** `traceIf`/`traceLoop` run the arms, header, body and step as child scopes
   (`runConstructScope`, kinds in `ScopeKind`) between blocks the construct creates; the construct is memoized by its entry
   block like a region. A construct scope is *optimistic*: `recordSnapshot()` returns the tag-less snapshot (which
-  `TagMap` ignores) until `traceBool` meets a native branch, then `requestRestart` -> `restartScope` rolls the
+  `TagMap` ignores) until `traceBool` meets a native branch, then `requestRestart`: the pass goes on with snapshots, so that
+  the body ends (constructs in it are only placeholders), and `restartScope` rolls the
   `FlatTrace` back to the checkpoint taken in `runScope` (`FlatTrace::checkpoint/rollback`). **Any new append to a block
   that is older than the scope must go through `FlatTrace::addPred` (or be reproduced in `rollback`), and any new table
   that grows while recording must be truncated there**, or a restart leaves stale state. `tracing.forceConstructRestarts`

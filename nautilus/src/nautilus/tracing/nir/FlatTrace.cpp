@@ -264,6 +264,48 @@ bool FlatTrace::atBranch() {
 	       conds[recs[id].c].shortCircuit == 0;
 }
 
+std::optional<bool> FlatTrace::shortestWayOut(uint32_t block, uint32_t exitBlock) const {
+	enum : uint8_t { Unseen, FromFalse, FromTrue };
+	std::vector<uint8_t> seen(blocks.size(), Unseen);
+	std::vector<uint32_t> queue;
+	const auto reach = [&](uint32_t target, uint8_t from) {
+		if (seen[target] == Unseen) {
+			seen[target] = from;
+			queue.push_back(target);
+		}
+	};
+	const auto& branch = recs[blocks[block].ops.back()];
+	reach(branch.b, FromTrue);
+	reach(conds[branch.c].falseBlock, FromFalse);
+	for (size_t next = 0; next < queue.size(); ++next) {
+		const auto at = queue[next];
+		const auto from = seen[at];
+		if (at == exitBlock || blocks[at].ops.size() == 0) {
+			return from == FromTrue;
+		}
+		if (blocks[at].scopeExit != nir::NONE) {
+			reach(blocks[at].scopeExit, from); // the branches in between are those of another scope
+			continue;
+		}
+		const auto& last = recs[blocks[at].ops.back()];
+		if (last.op == static_cast<uint16_t>(nir::Op::Br)) {
+			reach(last.a, from);
+			continue;
+		}
+		if (last.op == static_cast<uint16_t>(nir::Op::CondBr)) {
+			const auto& cond = conds[last.c];
+			// `pass` is 0 for the branch of a construct that every path left: the pass ends there
+			if (cond.shortCircuit != 0 || (cond.pass != 0 && cond.falseExplored)) {
+				reach(last.b, from);
+				reach(cond.falseBlock, from);
+				continue;
+			}
+		}
+		return from == FromTrue;
+	}
+	return std::nullopt;
+}
+
 const nir::Inst& FlatTrace::currentRecord() {
 	return recs[currentRecordId()];
 }

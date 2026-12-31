@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -229,6 +230,9 @@ public:
 	/// Whether the cursor is at the `condbr` of a branch that native control flow made (not at the one of a `&&` or
 	/// `||`, which no pass decides). Passes through jumps.
 	[[nodiscard]] bool atBranch();
+	/// The side of the branch that ends @p block from which fewer blocks lead to an open branch (`PathExplorer`) or to
+	/// the end of the scope: a return, or @p exitBlock. None if neither side leads to one.
+	[[nodiscard]] std::optional<bool> shortestWayOut(uint32_t block, uint32_t exitBlock) const;
 	/// The result of the operation under the cursor, then steps over it.
 	TypedValueRef consumeOperation();
 
@@ -325,6 +329,10 @@ public:
 		/// The branch of a `&&` (`SHORT_CIRCUIT_AND`) or `||` (`SHORT_CIRCUIT_OR`) that skips the right operand. Both
 		/// of its sides are recorded by the pass that made it, so no pass decides it and `PathExplorer` never sees it.
 		uint8_t shortCircuit = 0;
+		/// The shortest way to the end of the scope that a pass took from here: its side, and the operations on it
+		/// (`NONE`: no pass has got to the end from here).
+		bool exitSide = false;
+		uint32_t exitDistance = nir::NONE;
 	};
 	static constexpr uint8_t SHORT_CIRCUIT_AND = 1, SHORT_CIRCUIT_OR = 2;
 	std::vector<CondInfo> conds;

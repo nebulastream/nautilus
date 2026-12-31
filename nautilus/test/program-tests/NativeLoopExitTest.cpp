@@ -1,0 +1,265 @@
+// Native loops that end by `break`, `return` or `Return()` instead of their condition. The tracer runs the body of a
+// function again for every path that is missing, and each time the C++ loops in it have to come to an end: what the
+// branches of a pass answer must lead out of them, also where everything is recorded already (`PathExplorer`).
+#include "ProgramTest.hpp"
+#include "nautilus/control_flow.hpp"
+#include "nautilus/region.hpp"
+#include "nautilus/static.hpp"
+
+namespace nautilus::engine {
+
+using namespace nautilus::testing;
+
+namespace {
+
+val<int32_t> breakAtStart(val<int32_t> n) {
+	val<int32_t> i = 0;
+	while (true) {
+		if (i >= n) {
+			break;
+		}
+		i = i + 1;
+	}
+	return i;
+}
+
+val<int32_t> breakAtEnd(val<int32_t> n) {
+	val<int32_t> i = 0;
+	val<int32_t> sum = 0;
+	while (true) {
+		if (i % 2 == 0) {
+			sum = sum + i;
+		}
+		i = i + 1;
+		if (i >= n) {
+			break;
+		}
+	}
+	return sum;
+}
+
+/// The pass that records the body of the outer loop goes through the condition of the inner one a third time.
+val<int32_t> nestedBreaks(val<int32_t> n) {
+	val<int32_t> i = 0;
+	val<int32_t> sum = 0;
+	while (true) {
+		val<int32_t> j = 0;
+		while (true) {
+			if (j >= i) {
+				break;
+			}
+			j = j + 1;
+			sum = sum + 1;
+		}
+		if (i >= n) {
+			break;
+		}
+		i = i + 1;
+	}
+	return sum;
+}
+
+val<int32_t> threeNestedBreaks(val<int32_t> n) {
+	val<int32_t> i = 0;
+	val<int32_t> sum = 0;
+	while (true) {
+		while (true) {
+			val<int32_t> k = i + sum;
+			while (true) {
+				if (k % 4 == 0) {
+					break;
+				}
+				k = k + 1;
+				sum = sum + 1;
+			}
+			if (sum % 5 == 0) {
+				break;
+			}
+			sum = sum + 1;
+		}
+		if (i >= n) {
+			break;
+		}
+		i = i + 1;
+		sum = sum + 1;
+	}
+	return sum;
+}
+
+/// The way out is behind the true side of another branch.
+val<int32_t> breakInArm(val<int32_t> n) {
+	val<int32_t> i = 0;
+	val<int32_t> sum = 0;
+	while (true) {
+		if (i % 3 == 0) {
+			if (i >= n) {
+				break;
+			}
+			sum = sum + 1;
+		}
+		i = i + 1;
+	}
+	return sum;
+}
+
+/// When the first pass has taken both sides of the outer branch, the only way out is behind the open inner one.
+val<int32_t> breakBehindContinue(val<int32_t> n) {
+	val<int32_t> i = 0;
+	val<int32_t> sum = 0;
+	while (true) {
+		if (i % 3 == 0) {
+			if (i < n) {
+				i = i + 1;
+				sum = sum + 1;
+				continue;
+			}
+			break;
+		}
+		i = i + 1;
+		sum = sum + 2;
+	}
+	return sum;
+}
+
+val<int32_t> returnFromLoops(val<int32_t> n) {
+	val<int32_t> i = 0;
+	while (true) {
+		val<int32_t> j = i;
+		while (true) {
+			if (j > n) {
+				return i * 100 + j;
+			}
+			if (j % 4 == 3) {
+				break;
+			}
+			j = j + 1;
+		}
+		i = i + 1;
+	}
+}
+
+val<int32_t> loopInRegion(val<int32_t> n) {
+	val<int32_t> result = 0;
+	for (static_val<int> i = 0; i < 2; ++i) {
+		region([&] { result = result + nestedBreaks(n + i); });
+	}
+	return result;
+}
+
+/// An arm is recorded without snapshots until it meets a native branch, and then starts over.
+val<int32_t> loopInIf(val<int32_t> n) {
+	val<int32_t> i = 0;
+	If(n > 2, [&] {
+		i = i + 1;
+		while (true) {
+			if (i >= n) {
+				break;
+			}
+			// the pass that is thrown away does not trace these
+			If(i % 2 == 0, [&] { i = i + 1; });
+			region([&] { i = i + 1; });
+		}
+	});
+	return i;
+}
+
+val<int32_t> loopInWhile(val<int32_t> n) {
+	val<int32_t> i = 0;
+	val<int32_t> sum = 0;
+	While([&] { return i < n; },
+	      [&] {
+		      i = i + 1;
+		      while (true) {
+			      if ((i + n) % 3 == 0) {
+				      break;
+			      }
+			      i = i + 1;
+			      sum = sum + i;
+		      }
+		      If(sum > 40, [&] { Break(); });
+	      });
+	return sum;
+}
+
+#ifdef ENABLE_TRACING
+/// No branch ends the C++ loop: only the exception of `Return()` does, which the arm catches while it is traced.
+val<int32_t> explicitReturn(val<int32_t> n) {
+	val<int32_t> i = 0;
+	while (true) {
+		i = i + 1;
+		If(i > n, [&] { Return(i * 2); });
+	}
+}
+
+val<int32_t> explicitReturnBehindBranch(val<int32_t> n) {
+	val<int32_t> i = 0;
+	while (true) {
+		if (i % 3 == 0) {
+			i = i + 2;
+		} else {
+			i = i + 1;
+		}
+		If(i > n, [&] { Return(i * 2); });
+	}
+}
+#endif
+
+} // namespace
+
+PROGRAM_TEST("native-loop-exit-tests/breakAtStart", breakAtStart) {
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/breakAtEnd", breakAtEnd) {
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/nestedBreaks", nestedBreaks) {
+	REQUIRE(f(4) == 10);
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/threeNestedBreaks", threeNestedBreaks) {
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/breakInArm", breakInArm) {
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/breakBehindContinue", breakBehindContinue) {
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/returnFromLoops", returnFromLoops) {
+	f.matchesInterpreter(smallInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/loopInRegion", loopInRegion) {
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/loopInIf", loopInIf) {
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/loopInWhile", loopInWhile) {
+	f.matchesInterpreter(someInts);
+}
+#ifdef ENABLE_TRACING
+PROGRAM_TEST("native-loop-exit-tests/explicitReturn", explicitReturn) {
+	REQUIRE(f(9) == 20);
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/explicitReturnBehindBranch", explicitReturnBehindBranch) {
+	f.matchesInterpreter(someInts);
+}
+
+TEST_CASE("Native loops end whatever the passes of the tracer do after a merge") {
+	for (const char* option : {"tracing.continueAfterMerge", "tracing.checkOperands"}) {
+		DYNAMIC_SECTION(option << "=false") {
+			checkProgramsWith("native-loop-exit-tests",
+			                  [&](engine::Options& options) { options.setOption(option, false); });
+		}
+	}
+	for (const char* option : {"tracing.unwindPausedPasses", "tracing.forceConstructRestarts"}) {
+		DYNAMIC_SECTION(option << "=true") {
+			checkProgramsWith("native-loop-exit-tests",
+			                  [&](engine::Options& options) { options.setOption(option, true); });
+		}
+	}
+}
+#endif
+
+} // namespace nautilus::engine

@@ -39,8 +39,8 @@ struct NirTraceResult {
 };
 
 /// Thrown to leave the body of a scope when its pass is finished: by an explicit exit (`Break`, `Continue`, `Return`),
-/// and by a merge with `tracing.unwindPausedPasses`. It derives from nothing, so a `catch (const std::exception&)` of
-/// the traced code does not see it.
+/// in a loop that no branch ends, and with `tracing.unwindPausedPasses` where the pass has left the recording. It
+/// derives from nothing, so a `catch (const std::exception&)` of the traced code does not see it.
 struct PausedPass {};
 
 /**
@@ -48,7 +48,8 @@ struct PausedPass {};
  * directly.
  *
  * It runs one pass of the traced body per explored path: a replay that follows the recorded decisions, a recording that
- * ends at an operation whose snapshot exists (a control-flow merge), then a paused tail. A recording is 16-byte NIR
+ * ends at an operation whose snapshot exists (a control-flow merge), then the recording again, to the next branch with
+ * a missing side or to the end of the body. A recording is 16-byte NIR
  * instruction records in a `FlatTrace`, an open-addressing tag map from snapshot to record id, and a replay cursor over
  * the block's list of record ids. A `val<T>` holds the id of the record that defined it.
  */
@@ -147,22 +148,38 @@ private:
 	/// The same, and compares @p operands (a function that returns their hash) with the recorded ones after a merge.
 	template <typename Operands>
 	__attribute__((always_inline)) inline TypedValueRef& follow(Operands&& operands);
-	/// Takes @p operation, which is the next one of the recording, after a merge; NONE ends the pass.
+	/// Takes @p operation, which is the next one of the recording, after a merge; if that is NONE, the pass has left
+	/// the recording (`leaveRecording`).
 	TypedValueRef& followTo(uint32_t operation);
 	/// Fails (NAUT-T006) if @p operation was recorded with other operands than those with the hash @p operands: the
 	/// merge would drop the ones of this path.
 	void checkOperands(uint32_t operation, uint32_t operands);
-	/// The pass reached recorded operations (`FlatTrace::checkTag` merged). True if it follows them from here to the
-	/// next open branch (`PathExplorer`); otherwise the pass is over, and paused.
-	bool continueAfterMerge();
+	/// The pass reached recorded operations (`FlatTrace::checkTag` merged) and follows them from here: to the next open
+	/// branch, or to the end of the body (`PathExplorer`).
+	void continueAfterMerge();
+	/// Counts an operation that the pass follows after a merge.
+	void spendOperation();
+	/// Every path from here is recorded and none ends the body. Only an exception can, such as that of a `Return()` in
+	/// an arm of the endless loop, which its own scope caught when it was recorded. Leaves the body like that.
+	[[noreturn]] void leaveEndlessLoop();
+	/// The body does something else than the recording that the pass follows after a merge: host state that no
+	/// `static_val` tracks differs between the paths that merged. There is nothing to follow any more, so the pass ends
+	/// here, and what is missing is recorded by a replay.
+	void leaveRecording();
+	/// A finished pass asks for the direction of a branch (`traceBool`).
+	bool pausedBranch();
+	/// Records a region or construct in a pass that is thrown away (`requestRestart`): its place, without its body.
+	void recordPlaceholder(const Snapshot& key);
 	/// Skips the region or construct that the recording enters next; false if there is none.
 	bool skipRecordedScope();
 	/// Whether `traceBool` takes a snapshot: to record a branch, or to flip an open one after a merge. The two are
 	/// functions of their own so that the snapshots of both have the same return addresses, see `traceBool`.
 	bool needsBranchSnapshot();
 	Snapshot branchSnapshot(bool needed);
-	/// The direction of the branch that a followed path reached; none if the pass ended there.
+	/// The direction of the branch that a followed path reached; none if the pass has left the recording there.
 	std::optional<bool> followBranch(const Snapshot& tag);
+	/// A count of operations that grows with every one that the pass records or follows.
+	[[nodiscard]] uint64_t passPosition() const;
 	/// @p operands returns the hash of the operands (`checkOperands`).
 	template <typename Operands, typename OnCreation>
 	__attribute__((always_inline)) inline TypedValueRef& traceOperation(Operands&& operands, OnCreation&& onCreation,
@@ -290,6 +307,10 @@ private:
 	/// between the checkpoint and the end of the scope's first pass.
 	bool optimistic_ = false;
 	bool restart_ = false;
+	/// The pass did not run its body to the end by itself, so its path is no way out.
+	bool passAborted_ = false;
+	/// The branches that a finished pass met.
+	uint32_t pausedBranches_ = 0;
 	bool forcedRestartDone_ = false;
 	std::optional<FlatTrace::Checkpoint> checkpoint_;
 	/// The loops that are being traced, innermost last (on the session's tracer): where `Break` and `Continue` go.

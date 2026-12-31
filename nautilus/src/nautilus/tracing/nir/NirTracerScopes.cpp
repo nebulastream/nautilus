@@ -102,7 +102,7 @@ void NirTracer::initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit
 	region.exitBlock = exit;
 	region.attributes = attributes;
 	region.exitSnapshot.reset();
-	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_);
+	region.explorer.reset(session_->continueAfterMerge_);
 	state.emplace(TraceScope {recorder, parent.state->trace, region.explorer, parent.state->options});
 }
 
@@ -164,6 +164,9 @@ bool NirTracer::skipRecordedScope() {
 		return false;
 	}
 	trace.setCurrentBlock(trace.blocks[trace.currentBlock()].scopeExit);
+	if (state->explorer.mode() == PathExplorer::Mode::Continue) {
+		spendOperation();
+	}
 	return true;
 }
 
@@ -179,15 +182,15 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 		// a region is an operation to its enclosing scope and a function to its own body: identified at its call site
 		key = recordSnapshot(true);
 		// if it exists, the same region call site in the same state: a loop around the region; checkTag has merged
-		if (!trace.checkTag(key) && !continueAfterMerge()) {
-			return;
+		if (!trace.checkTag(key)) {
+			continueAfterMerge();
 		}
 	}
 	if (isFollowing()) {
 		// memoized replay: the body was fully explored when it was first reached, so it is skipped
 		if (!skipRecordedScope()) {
 			if (state->explorer.mode() == PathExplorer::Mode::Continue) {
-				pauseAndUnwind(); // see `follow`
+				leaveRecording();
 				return;
 			}
 			throw RuntimeException("Invalid region() " + attributes.toString() + describeCurrentFunction() +
@@ -197,6 +200,10 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 		return;
 	}
 
+	if (restart_) {
+		recordPlaceholder(key);
+		return;
+	}
 	auto entry = trace.createBlock();
 	auto exit = trace.createBlock();
 	trace.addPred(entry, trace.currentBlock());
@@ -281,7 +288,7 @@ void NirTracer::initConstructScope(NirTracer& parent, uint32_t entry, uint32_t e
 	region.exitBlock = exit;
 	region.attributes = {};
 	region.exitSnapshot.reset();
-	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_);
+	region.explorer.reset(session_->continueAfterMerge_);
 	state.emplace(TraceScope {recorder, parent.state->trace, region.explorer, parent.state->options});
 }
 
@@ -306,8 +313,22 @@ void NirTracer::runConstructScope(std::function<void()>& scopeBody, uint32_t ent
 }
 
 void NirTracer::requestRestart() {
+	// This pass is thrown away, but its body still has to come to an end, which takes a recording to follow: from here
+	// on it records with snapshots, as the first pass of any scope does.
 	restart_ = true;
-	pauseAndUnwind();
+	optimistic_ = false;
+}
+
+void NirTracer::recordPlaceholder(const Snapshot& key) {
+	auto& trace = state->trace;
+	const auto entry = trace.createBlock();
+	const auto exit = trace.createBlock();
+	trace.addPred(entry, trace.currentBlock());
+	trace.addJump(entry, &key);
+	trace.setCurrentBlock(entry);
+	jumpTo(exit);
+	trace.blocks[entry].scopeExit = exit;
+	trace.setCurrentBlock(exit);
 }
 
 void NirTracer::restartScope() {
@@ -317,8 +338,8 @@ void NirTracer::restartScope() {
 	restart_ = false;
 	auto& region = regionState();
 	region.exitSnapshot.reset();
-	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_);
-	// the restarting pass is paused, and not an explored path
+	region.explorer.reset(session_->continueAfterMerge_);
+	// the pass that is thrown away is not an explored path
 	--session_->stats_.iterations;
 	++session_->stats_.constructRestarts;
 }
@@ -334,8 +355,8 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
 	if (!isFollowing()) {
 		// the construct is an operation to its enclosing scope: the one snapshot it takes is the memo key
 		key = recordSnapshot(true);
-		if (!trace.checkTag(key) && !continueAfterMerge()) {
-			return;
+		if (!trace.checkTag(key)) {
+			continueAfterMerge();
 		}
 	}
 	if (isFollowing()) {
@@ -347,6 +368,10 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
 			throw RuntimeException("Invalid If()" + describeCurrentFunction() +
 			                       ": replaying a recorded path reached an If() that was not recorded there.");
 		}
+		return;
+	}
+	if (restart_) {
+		recordPlaceholder(key);
 		return;
 	}
 	++session_->stats_.constructs;
@@ -387,8 +412,8 @@ void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& 
 	Snapshot key;
 	if (!isFollowing()) {
 		key = recordSnapshot(true);
-		if (!trace.checkTag(key) && !continueAfterMerge()) {
-			return;
+		if (!trace.checkTag(key)) {
+			continueAfterMerge();
 		}
 	}
 	if (isFollowing()) {
@@ -400,6 +425,10 @@ void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& 
 			throw RuntimeException("Invalid loop" + describeCurrentFunction() +
 			                       ": replaying a recorded path reached a loop that was not recorded there.");
 		}
+		return;
+	}
+	if (restart_) {
+		recordPlaceholder(key);
 		return;
 	}
 	++session_->stats_.constructs;
