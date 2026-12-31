@@ -21,7 +21,7 @@ example:
 NAUT-T001 constant loop at Query.cpp:42: the loop condition does not depend on a val; use a val loop variable, or static_val to unroll
 ```
 
-Errors (`NAUT-T001`, `NAUT-T004`, `NAUT-T005`, `NAUT-T006`, `NAUT-T010`) fail the compilation with the text above as the message. Warnings
+Errors (`NAUT-T001`, `NAUT-T004`, `NAUT-T005`, `NAUT-T006`, `NAUT-T010`, `NAUT-T011`) fail the compilation with the text above as the message. Warnings
 (`NAUT-T002`, `NAUT-T003`) do not: they are collected in the statistics of the compilation (`diagnostics.count`,
 `diagnostics.<n>.code`, `.message`, `.hint`, `.location`).
 
@@ -41,6 +41,7 @@ Every code has a test that triggers it (`nautilus/test/execution-tests/TracingDi
 | `NAUT-T005` | error | **Invalid exit.** `Break()`/`Continue()` outside an explicit loop or in a loop's condition, an exit that would leave a `region()` body, or a `Return(v)` whose type is not the one the function returns. Interpreted functions report it when they reach the exit. | Move the exit out of the region, or use a `val<bool>` flag. Convert the value to the type of the function. |
 | `NAUT-T006` | error | **Paths differ after they merged.** Two paths reach the same operation with different operands, or go on differently from there, and the trace would use the first path for both. Typically a native `?:` between two `val`s as an operand (`1 + (c ? x : y)`), a reference to one of them, or a plain C++ variable that a traced branch sets. The tracer keeps the paths of up to `tracing.maxPathSplits` branches per function apart (default 4), so this is an error only with more of them, or in a loop that changes such a variable in every iteration. | `select(c, x, y)`, or a copy: `val<T> v = c ? x : y;`. Track host state with a `static_val`. |
 | `NAUT-T010` | error | **Implicit branch.** A `val` was converted to `bool` (a native `if`, `while`, `for` or `?:`) in a module with `tracing.requireExplicitControlFlow=true`. The branch can also be in a library the function calls. An **implicit loop** is a native loop around an explicit construct or a `region()`. | `If`, `While`, `For` (`nautilus/control_flow.hpp`) or `select`; a `static_val` loop variable to unroll; or do not set the option. |
+| `NAUT-T011` | error | **Value of a skipped operand.** With `tracing.shortCircuit=true`, a value made in the right operand of a `&&` or `\|\|` is used after the operator, where it does not exist if the operand was skipped. Typically the destructor of a temporary `val<Class>`, which C++ runs at the end of the full expression; or a `val` outside the operand that the operand initialized. | Make the object before the `&&` or `\|\|`, or in an `If` on the left operand. |
 
 ## Device code (`NAUT-G`)
 

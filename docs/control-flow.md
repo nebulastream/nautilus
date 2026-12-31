@@ -74,7 +74,7 @@ val<int32_t> elseIfChain(val<int32_t> x) {
 ## Logical Operators in Conditions
 
 Conditions can use `||` (logical OR) and `&&` (logical AND) to combine `val<bool>` expressions. Both operands are
-evaluated; with the option `tracing.shortCircuit` compiled code skips the right one as C++ does, see
+evaluated; with the option `tracing.shortCircuit` the right one is skipped as in C++, see
 [val-type.md](val-type.md#short-circuit-evaluation).
 
 ### Logical OR
@@ -326,8 +326,7 @@ auto compiled = module.compile(); // throws
 ```
 
 - Every conversion of a `val<bool>` to `bool` counts: `if`, `while`, `for`, `?:` and `static_cast<bool>`. `&&`, `||` and
-  `!` of `val`s do not convert and are allowed, except in a build with `ENABLE_SHORT_CIRCUIT_BOOL`, where `&&` and `||`
-  are branches.
+  `!` of `val`s do not convert and are allowed, also where `tracing.shortCircuit` makes them skip their right operand.
 - A native loop around a construct or a `region()` is rejected too, although it converts nothing: `while (true) { If(done,
   [&] { Return(x); }); }`, or a plain `int` loop. Use `While` or `For`, or a `static_val` as the loop variable to unroll.
 - Branches on plain C++ values and `static_val`s are decided while tracing and are allowed.
