@@ -1,6 +1,7 @@
 #include "nautilus/aot/Emit.hpp"
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/RuntimeBindingInfo.hpp"
+#include "nautilus/aot/EmitChanged.hpp"
 #include "nautilus/aot/Header.hpp"
 #include "nautilus/common/ProcessImage.hpp"
 #include "nautilus/compiler/CompilationPipeline.hpp"
@@ -363,13 +364,19 @@ void Emitted::writeTo(const std::filesystem::path& stem) const {
 }
 
 Emitted emit(const engine::CompiledModule& compiled, const EmitOptions& options) {
+	return emitChanged(compiled, options, [](nir::Module&) {});
+}
+
+Emitted emitChanged(const engine::CompiledModule& compiled, const EmitOptions& options,
+                    const std::function<void(nir::Module&)>& change) {
 	const auto state = compiled.getState();
 	const auto& persistence = state->persistence;
 	if (persistence == nullptr || persistence->module == nullptr) {
 		fail("NAUT-A007", "the module has no NIR: it runs interpreted", "compile it with engine.compilation=true");
 	}
 	const auto handle = std::static_pointer_cast<link::ModuleHandle>(state->link);
-	const auto traced = persist::selfContained(*persistence->module, handle);
+	auto traced = persist::selfContained(*persistence->module, handle);
+	change(traced);
 	Source source;
 	// by way of an image, so that a module gives the same object now and after it was saved
 	source.module = readImage(persist::writeModule(traced, {}));

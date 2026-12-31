@@ -4,7 +4,7 @@ set_source_files_properties(CApiPrograms.c CIrPrograms.c SharedLibraryTest.c PRO
         LANGUAGE C
         COMPILE_OPTIONS "${NAUTILUS_C_API_STRICT_C_OPTIONS}")
 
-nautilus_add_test(nautilus-c-api-tests LIBRARIES nautilus-c-api SOURCES CApiPrograms.c CIrPrograms.c BuilderCApiTest.cpp
+nautilus_add_test(nautilus-c-api-tests LIBRARIES nautilus-c-api SOURCES CApiPrograms.c CIrPrograms.c AotCApiTest.cpp BuilderCApiTest.cpp
         EngineCApiTest.cpp ImageCApiTest.cpp IrCApiTest.cpp NativeCApiTest.cpp)
 
 if (ENABLE_MLIR_BACKEND)
