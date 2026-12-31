@@ -295,3 +295,32 @@ iterations get different snapshots (as for any unrolled code).
 branch it starts over with snapshots, after rolling back everything it recorded (`tracing.constructRestarts` counts
 these). As for a `region()` replay, C++ state that the lambda changed is not rolled back, so keep lambdas free of side
 effects on the host. `tracing.forceConstructRestarts=true` starts every scope over once, which the tests use.
+
+### Requiring explicit control flow
+
+The option `tracing.requireExplicitControlFlow=true` makes sure that a module uses nothing but the constructs above. The
+first native branch on a `val` that is traced fails the compilation with a `RuntimeException`, whose message has the code
+`NAUT-T007` and, with debug information, the line of the branch:
+
+<!-- example: given engine::NautilusEngine& engine -->
+```cpp
+auto module = engine.createModule();
+module.setOption("tracing.requireExplicitControlFlow", true);
+module.registerFunction<val<int64_t>(val<int64_t>)>("f", [](val<int64_t> x) {
+    if (x > 0) { // NAUT-T007: use If(x > 0, ...)
+        x = x + 1;
+    }
+    return x;
+});
+auto compiled = module.compile(); // throws
+```
+
+- Every conversion of a `val<bool>` to `bool` counts: `if`, `while`, `for`, `?:` and `static_cast<bool>`. `&&`, `||` and
+  `!` of `val`s do not convert and are allowed, except in a build with `ENABLE_SHORT_CIRCUIT_BOOL`, where `&&` and `||`
+  are branches.
+- Branches on plain C++ values and `static_val`s are decided while tracing and are allowed.
+- The functions that the module calls (`NautilusFunction`) and library code are traced with it and checked too. The value
+  profiles of the specialization plugin and the parallel loops of the GPU plugin branch natively, so they cannot be used
+  with the option.
+- The check is part of tracing. An interpreted function (`engine.compilation=false`) and a module that the cache finds by
+  its `engine.cache.key` are not traced and not checked.

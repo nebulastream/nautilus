@@ -350,6 +350,10 @@ private:
 	bool checkOperands_ = true;
 	/// `tracing.shortCircuit` (on the session's tracer).
 	bool shortCircuit_ = true;
+	/// `tracing.requireExplicitControlFlow` (on the session's tracer).
+	bool requireExplicit_ = false;
+	/// Fails with NAUT-T007: `traceBool` was reached although `tracing.requireExplicitControlFlow` is set.
+	[[noreturn]] void failImplicitBranch();
 	/// Whether the `&&` or `||` of the marker @p marker evaluates its right operand whatever the left one is: what was
 	/// recorded since the marker is short, cannot fault and has no effect.
 	[[nodiscard]] bool speculatesShortCircuit(uint32_t marker) const;

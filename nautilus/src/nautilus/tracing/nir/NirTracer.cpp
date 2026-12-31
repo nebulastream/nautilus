@@ -59,6 +59,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	copyTags_.clear();
 	checkOperands_ = options.getOptionOrDefault("tracing.checkOperands", true);
 	shortCircuit_ = options.getOptionOrDefault("tracing.shortCircuit", false);
+	requireExplicit_ = options.getOptionOrDefault("tracing.requireExplicitControlFlow", false);
 	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);
 	loops_.clear();
 	diagnosticsMode_ = diagnosticsMode(options);
@@ -803,6 +804,9 @@ bool NirTracer::traceBool(TypedValueRef value, double probability) {
 		++session_->stats_.pausedOperations;
 		// in passive mode, return false to guarantee loop termination
 		return false;
+	}
+	if (session_->requireExplicit_) [[unlikely]] {
+		failImplicitBranch();
 	}
 	if (optimistic_) {
 		// an implicit branch in a scope that records without snapshots: the scope starts over with them (01 §5.2)
