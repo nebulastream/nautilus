@@ -300,14 +300,14 @@ effects on the host. `tracing.forceConstructRestarts=true` starts every scope ov
 
 The option `tracing.requireExplicitControlFlow=true` makes sure that a module uses nothing but the constructs above. The
 first native branch on a `val` that is traced fails the compilation with a `RuntimeException`, whose message has the code
-`NAUT-T007` and, with debug information, the line of the branch:
+`NAUT-T010` and, with debug information, the line of the branch:
 
 <!-- example: given engine::NautilusEngine& engine -->
 ```cpp
 auto module = engine.createModule();
 module.setOption("tracing.requireExplicitControlFlow", true);
 module.registerFunction<val<int64_t>(val<int64_t>)>("f", [](val<int64_t> x) {
-    if (x > 0) { // NAUT-T007: use If(x > 0, ...)
+    if (x > 0) { // NAUT-T010: use If(x > 0, ...)
         x = x + 1;
     }
     return x;

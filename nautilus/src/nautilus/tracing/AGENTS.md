@@ -134,7 +134,7 @@ operand. Everything recorded in between is the right operand.
   A native loop has no header while its body is recorded, so `annotateLoop` records an operation where it is called
   (`loop.attributes`, pre-SSA only), which merges, replays and rolls back like every other one. The conversion finds
   the loop: the tracer never decides which loop a block is in.
-- **Explicit control flow only** (`tracing.requireExplicitControlFlow`). `traceBool` fails (`NAUT-T007`), so every scope,
+- **Explicit control flow only** (`tracing.requireExplicitControlFlow`). `traceBool` fails (`NAUT-T010`), so every scope,
   the function and regions included, is optimistic, runs once and needs no checkpoint. Only constructs and regions take a
   snapshot, their key: call stack and static values, without the alive values. A key that is met twice is a native loop
   around the construct and fails (`rejectImplicitLoop`); without this check `while (true) { If(c, Return) }` would be

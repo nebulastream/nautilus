@@ -352,10 +352,10 @@ private:
 	bool shortCircuit_ = true;
 	/// `tracing.requireExplicitControlFlow` (on the session's tracer).
 	bool requireExplicit_ = false;
-	/// Fails with NAUT-T007: `traceBool` was reached although `tracing.requireExplicitControlFlow` is set.
+	/// Fails with NAUT-T010: `traceBool` was reached although `tracing.requireExplicitControlFlow` is set.
 	[[noreturn]] void failImplicitBranch();
 	/// With the option every scope runs once and is recorded without snapshots, except for the keys of the constructs
-	/// and regions. Fails with NAUT-T007 if @p key is recorded: only a native loop gets to one twice.
+	/// and regions. Fails with NAUT-T010 if @p key is recorded: only a native loop gets to one twice.
 	void rejectImplicitLoop(const Snapshot& key) const;
 	/// Whether the `&&` or `||` of the marker @p marker evaluates its right operand whatever the left one is: what was
 	/// recorded since the marker is short, cannot fault and has no effect.

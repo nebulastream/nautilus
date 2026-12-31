@@ -488,7 +488,7 @@ int implicitBranchLine = 0;
 
 } // namespace
 
-TEST_CASE("Diagnostics: NAUT-T007 an implicit branch where only explicit control flow is allowed", "[diagnostics]") {
+TEST_CASE("Diagnostics: NAUT-T010 an implicit branch where only explicit control flow is allowed", "[diagnostics]") {
 	if (nirBackend().empty()) {
 		SKIP("No compilation backend available");
 	}
@@ -501,7 +501,7 @@ TEST_CASE("Diagnostics: NAUT-T007 an implicit branch where only explicit control
 			CHECK(compileError(function).empty());
 			const auto message = compileError(function, strict);
 			INFO(message);
-			CHECK(message.find("NAUT-T007 implicit branch at ") == 0);
+			CHECK(message.find("NAUT-T010 implicit branch at ") == 0);
 			CHECK(message.find("nautilus/control_flow.hpp") != std::string::npos);
 		}
 	}
@@ -509,7 +509,7 @@ TEST_CASE("Diagnostics: NAUT-T007 an implicit branch where only explicit control
 		for (auto* function : {implicitEndlessLoop, implicitHostLoop}) {
 			const auto message = compileError(function, strict);
 			INFO(message);
-			CHECK(message.find("NAUT-T007 implicit loop at ") == 0);
+			CHECK(message.find("NAUT-T010 implicit loop at ") == 0);
 			CHECK(message.find("static_val") != std::string::npos);
 		}
 	}
@@ -534,7 +534,7 @@ TEST_CASE("Diagnostics: NAUT-T007 an implicit branch where only explicit control
 		const auto message = compileError(logicalAnd, strict);
 		INFO(message);
 #ifdef ENABLE_SHORT_CIRCUIT_BOOL
-		CHECK(message.find("NAUT-T007 implicit branch at ") == 0);
+		CHECK(message.find("NAUT-T010 implicit branch at ") == 0);
 #else
 		CHECK(message.empty());
 #endif
