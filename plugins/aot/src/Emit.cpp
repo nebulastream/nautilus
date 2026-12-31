@@ -1,16 +1,16 @@
 #include "nautilus/aot/Emit.hpp"
+#include "BindingContext.hpp"
+#include "EmitChanged.hpp"
+#include "Header.hpp"
+#include "Linkable.hpp"
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/RuntimeBindingInfo.hpp"
-#include "nautilus/aot/EmitChanged.hpp"
-#include "nautilus/aot/Header.hpp"
 #include "nautilus/common/ProcessImage.hpp"
-#include "nautilus/compiler/CompilationPipeline.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/link/ModuleRegistry.hpp"
 #include "nautilus/nir/Artifact.hpp"
 #include "nautilus/nir/Eligibility.hpp"
 #include "nautilus/nir/ImageLoader.hpp"
-#include "nautilus/passes/BindingContext.hpp"
 #include "nautilus/persist/ImageLoading.hpp"
 #include "nautilus/persist/Persistence.hpp"
 #include "nautilus/rt/runtime.h"
@@ -29,8 +29,6 @@ namespace {
 
 /// What every object refers to, so that it is linked with a runtime of the interface that it was compiled against.
 constexpr const char* RUNTIME_VERSION = "nautilus_rt_abi_" NAUTILUS_AOT_TEXT(NAUTILUS_RT_ABI);
-
-constexpr const char* BACKEND = "mlir";
 
 constexpr const char* NAME_IT =
     "give it external linkage, export the symbols of this program (-rdynamic) and install aot::linkSymbolNamer(), or "
@@ -206,7 +204,7 @@ std::string runtimeLibrary(std::string_view symbol) {
 }
 
 /// The error for a module that the backend refused.
-[[noreturn]] void failFor(const compiler::nirbackend::LinkableResult& result) {
+[[noreturn]] void failFor(const LinkableResult& result) {
 	if (result.reason == "intrinsics") {
 		std::vector<Diagnostic> found;
 		found.reserve(result.names.size());
@@ -246,7 +244,7 @@ std::vector<Binding> bindingsOf(Source& source, const std::string& prefix, EmitO
 	if (module->bindings.empty()) {
 		return {};
 	}
-	auto context = passes::bindingsToContext(*module);
+	auto context = bindingsToContext(*module);
 	auto bindings = describeBindings(*module, context.fields);
 	if (mode == EmitOptions::Bindings::Symbols) {
 		for (auto& binding : bindings) {
@@ -292,8 +290,7 @@ Emitted emitSource(Source source, const EmitOptions& options) {
 	for (const char* option : {"debug", "perf", "perf.sample"}) {
 		source.options.setOption(option, false);
 	}
-	auto result = compiler::CompilationPipeline::compileLinkable(source.module, BACKEND, {prefix, RUNTIME_VERSION},
-	                                                             source.options);
+	auto result = compileLinkable(source.module, {prefix, RUNTIME_VERSION}, source.options);
 	if (!result.reason.empty()) {
 		failFor(result);
 	}

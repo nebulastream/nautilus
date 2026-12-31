@@ -57,7 +57,7 @@ See [engine.md](engine.md) and [options.md](options.md).
 
 ## Other languages
 
-`nautilus/c/engine.h`, `builder.h`, `image.h`, `aot.h` and `ir.h` are the C API; see [c-api.md](c-api.md).
+`nautilus/c/engine.h`, `builder.h`, `image.h` and `ir.h` are the C API; see [c-api.md](c-api.md).
 
 ## Plugins
 

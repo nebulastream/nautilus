@@ -13,7 +13,7 @@
 #include <vector>
 
 /// The steps from a self-contained module to a relocatable object that has no address of this process in it. A native
-/// payload (07-serialization.md §2.1) and an object for a linker (21-aot.md §4.3) share them, so that a function is
+/// payload (07-serialization.md §2.1) and an object for a linker (plugins/aot) share them, so that a function is
 /// compiled to the same code for both.
 namespace nautilus::compiler::mlir {
 
@@ -25,15 +25,6 @@ constexpr bool platformHasPayloads() {
 	return true;
 #else
 	return false;
-#endif
-}
-
-/// Whether it makes objects for a linker here: those, and Mach-O on Apple silicon.
-constexpr bool platformHasLinkableObjects() {
-#if defined(__APPLE__) && defined(__aarch64__)
-	return true;
-#else
-	return platformHasPayloads();
 #endif
 }
 

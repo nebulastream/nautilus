@@ -1,12 +1,25 @@
-//! Objects for a linker.
+//! The plugin `aot`: objects for the linker of a program without Nautilus.
+//!
+//! ```no_run
+//! # use nautilus_jit::aot::Options;
+//! # use nautilus_jit::prelude::*;
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let mut module = Module::named("kernels")?;
+//! module.function("double", |x: Val<i64>| x * 2)?;
+//! let emitted = Engine::new()?.compile(&module)?.emit_object(&Options::new())?;
+//! std::fs::write("kernels.o", &emitted.object)?;
+//! std::fs::write("kernels.h", &emitted.header)?; // int64_t kernels_double(int64_t p0);
+//! # Ok(())
+//! # }
+//! ```
 use crate::error::{owned_text, string_ref};
 use crate::sys;
-use crate::Result;
+use crate::{Executable, Result};
 
-/// How [`Executable::emit_object`](crate::Executable::emit_object) compiles.
+/// How [`Executable::emit_object`] compiles.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct AotOptions {
+pub struct Options {
     /// What the name of every function starts with; by default the name of the module and an underscore.
     pub prefix: Option<String>,
     /// `"host"` or the name of a CPU as LLVM knows it; by default the baseline of the architecture.
@@ -15,7 +28,7 @@ pub struct AotOptions {
     /// addresses of the bindings from its caller, in a struct that the header declares.
     pub bindings_from_linker: bool,
 }
-impl AotOptions {
+impl Options {
     /// The defaults.
     pub fn new() -> Self {
         Self::default()
@@ -30,10 +43,12 @@ pub struct Object {
     /// The C header that declares its functions and says what to link it with.
     pub header: String,
 }
-impl Object {
-    /// # Safety
-    /// The executable is alive.
-    pub(crate) unsafe fn emit(executable: sys::NautilusExecutableRef, options: &AotOptions) -> Result<Self> {
+impl Executable {
+    /// Compiles the module into an object for the linker and a C header, for a program that needs neither Rust nor this
+    /// library. The library has to contain the `mlir` backend. A function that is called with
+    /// [`invoke`](crate::invoke) has no name that a linker knows, so a module that calls one is an
+    /// [`Error::Unavailable`](crate::Error::Unavailable).
+    pub fn emit_object(&self, options: &Options) -> Result<Object> {
         let none = sys::NautilusStringRef {
             data: std::ptr::null(),
             length: 0,
@@ -51,9 +66,12 @@ impl Object {
             data: std::ptr::null_mut(),
             length: 0,
         };
-        let header = owned_text(|out| sys::nautilus_executable_emit_object(executable, &raw, &mut bytes, out))?;
-        let object = std::slice::from_raw_parts(bytes.data, bytes.length).to_vec();
-        sys::nautilus_bytes_dispose(bytes);
+        // SAFETY: the executable is alive, and the options are valid during the call
+        let header =
+            owned_text(|out| unsafe { sys::nautilus_executable_emit_object(self.0.raw(), &raw, &mut bytes, out) })?;
+        // SAFETY: the call succeeded, so that the bytes are valid until they are disposed of
+        let object = unsafe { std::slice::from_raw_parts(bytes.data, bytes.length) }.to_vec();
+        unsafe { sys::nautilus_bytes_dispose(bytes) };
         Ok(Object { object, header })
     }
 }

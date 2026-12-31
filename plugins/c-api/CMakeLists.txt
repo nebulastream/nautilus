@@ -5,7 +5,6 @@ include(GNUInstallDirs)
 add_library(nautilus-c-api)
 target_sources(nautilus-c-api PRIVATE
         src/CommonCApi.cpp
-        src/AotCApi.cpp
         src/BuilderCApi.cpp
         src/CallAdapters.cpp
         src/EngineCApi.cpp

@@ -12,7 +12,7 @@
 #   IMAGE      Instead of a program: a module that `saveModule` wrote, or its text form (`.nir`), for `nautilus-aot`.
 #   OUTPUTS    The modules that the generator writes, if there are others than <name>. Each is <output>.o and <output>.h;
 #              the program gets their paths without the extension as its arguments, in this order.
-#   LIBRARIES  What the generator links besides `nautilus`, such as `nautilus::nautilus-std`.
+#   LIBRARIES  What the generator links besides `nautilus-aot`, such as `nautilus::nautilus-std`.
 #   RUNTIMES   The plugins whose runtime libraries the functions need, such as `std`. The header names them.
 #   CPU        With IMAGE: `EmitOptions::targetCpu`.
 #   PREFIX     With IMAGE: `EmitOptions::prefix`.
@@ -38,7 +38,7 @@ function(nautilus_add_aot_library NAME)
 
     if (ARG_GENERATOR)
         add_executable(${NAME}-generator ${ARG_GENERATOR})
-        target_link_libraries(${NAME}-generator PRIVATE nautilus::nautilus ${ARG_LIBRARIES})
+        target_link_libraries(${NAME}-generator PRIVATE nautilus::nautilus-aot ${ARG_LIBRARIES})
         # aot::linkSymbolNamer() finds a function of the program by its dynamic symbol
         set_target_properties(${NAME}-generator PROPERTIES ENABLE_EXPORTS ON)
         add_custom_command(OUTPUT ${objects} ${headers}
@@ -60,8 +60,8 @@ function(nautilus_add_aot_library NAME)
             list(APPEND options --prefix=${ARG_PREFIX})
         endif ()
         add_custom_command(OUTPUT ${objects} ${headers}
-                COMMAND nautilus::nautilus-aot ${image} ${options} -o ${objects} --header ${headers}
-                DEPENDS ${image} nautilus::nautilus-aot
+                COMMAND nautilus::nautilus-aot-tool ${image} ${options} -o ${objects} --header ${headers}
+                DEPENDS ${image} nautilus::nautilus-aot-tool
                 COMMENT "Compiling ${NAME} ahead of time"
                 VERBATIM)
     endif ()

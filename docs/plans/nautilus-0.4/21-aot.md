@@ -158,7 +158,7 @@ nautilus-aot kernels.nir --cpu=generic -o kernels.o --header kernels.h
   does not matter, and a generator can pin `engine.backend=tbc` to keep its own compile cheap.
 - **An image is an equal input.** `aot::emit(std::span<const uint8_t> image, options)` loads the image without
   resolving its pointers (`LoadOptions::resolvePointer` off, as the tools do) and continues at the eligibility
-  check. `nautilus-aot` is this call with a command line, in `tools/aot/`.
+  check. `nautilus-aot` is this call with a command line, in `plugins/aot/tool/`.
 - **The generator pattern, not a compiler driver.** Tracing executes user code, so the thing that runs at build
   time must be a program built from that code. `nautilus_add_aot_library` builds it for the build machine, runs it
   as a custom command and declares its outputs.
@@ -383,8 +383,8 @@ class EmitError;
 - The C API gets `nautilus_executable_emit_object` and `nautilus_ir_emit_object` next to the save functions
   (`nautilus/c/image.h`, `nautilus/c/ir.h`), and the Rust crate a method on its executable ([18](18-rust-api.md)).
 - `CompiledModule::explain()` reports AOT eligibility next to `persistability`, from the same scan.
-- The code is in `nautilus/src/nautilus/aot/`, built only with the MLIR backend (`ENABLE_MLIR_BACKEND`); without it
-  `emit` throws `NAUT-A007`. `nautilus-rt` is built always.
+- The code is a plugin, `plugins/aot/` (`ENABLE_AOT_PLUGIN`, the library `nautilus-aot`). Without the MLIR backend `emit`
+  throws `NAUT-A007`. `nautilus-rt` and the runtime libraries of the plugins are built always, since the JIT uses them.
 
 ## 6. Work packages
 
@@ -460,8 +460,8 @@ What follows for the later packages:
 - **The fallbacks that are `extern "C"` have names without a prefix** (`rotl_u8_impl`). Before they are part of a
   runtime that applications link, they get one.
 - **Callees of `invoke` are the larger exposure**, not intrinsics: the lambdas of `cstdlib.cpp` (so `malloc` and
-  `free`), and everything behind `val<std::string>` and the containers. A5 fixes the first; the second stays
-  JIT-only until there is a naming scheme for template instantiations.
+  `free`), and everything behind `val<std::string>` and the containers. A5 fixes the first. The
+  second have link names, since lambdas in templates are weak symbols, but only the generator has their definitions.
 - **A mismatch found on the way, and fixed:** `val<float>` `exp2`, `fma` and `rintf` invoked `std::exp2f`,
   `std::fmaf` and `std::rintf`, while the registrations and the MLIR handlers use the overloads `std::exp2(float)`
   and so on. With libstdc++ these are different functions, so the three were calls of libm also in the JIT.
@@ -488,21 +488,22 @@ the loader does not need are left to A3:
 
 ### 6.4 A3 as built
 
-`aot::emit` is in `nautilus/src/nautilus/aot/` with the header `nautilus/aot/Emit.hpp`. `nautilus-aot-linked-tests` is a
+`aot::emit` is in `plugins/aot/src/` with the header `nautilus/aot/Emit.hpp`. `nautilus-aot-linked-tests` is a
 program with the kernels that a generator emits during the build; it links `nautilus-rt` and not `nautilus`, and
 `nautilus-aot-linked-symbols` checks with `nm` that neither the engine nor LLVM is in it. The stage `aot` runs every
 `PROGRAM_TEST` from an object that the system's linker made a shared library of.
 
 What differs from the plan above:
 
-- **The link names are given to the LLVM module after the optimizer** (`mlir/LinkNames.*`), not by a second
+- **The link names are given to the LLVM module after the optimizer** (`plugins/aot/src/mlir/LinkNames.*`), not by a second
   `SymbolPolicy` in the lowering. Until then the module is the one of a payload, with the names of the loader policy.
   This settles the three points of §6.3 in one place. Several declarations of one function become one symbol there,
   after each call has taken over what its declaration promised, so that nothing has to hold for all uses. Data objects
   get their bytes before the optimizer. An intrinsic is refused only if a call of it is left at the end. The names also
   cannot change what LLVM does: a function of the application with the name of a library function is not taken for it.
 - **`compilePayload` and `compileLinkable` share the steps** from NIR to the object (`mlir/ObjectCompiler.*`), so the two
-  cannot drift apart (§9). A module is legalized for an object but not for a payload, since an object does not refer to
+  cannot drift apart (§9). `compileLinkable` (`plugins/aot/src/mlir/`) is the plugin's; it calls the steps, and
+  `CompilationPipeline::runPasses` for the passes before them, in the core. A module is legalized for an object but not for a payload, since an object does not refer to
   the tables of an image.
 - **One object profile is enough.** `inspectPayloadObject` accepts what an object without debug sections has. The profile
   `linkable` of §4.6 comes with debug information, which objects do not have yet: `debug`, `perf` and `perf.sample`
@@ -524,7 +525,7 @@ Open: an intrinsic handler that emits a call by name (`memcmp`) relies on the li
 
 ### 6.5 A4 as built
 
-`passes/BindingContext.*` is the pass, and `EmitOptions::bindings` chooses the mode. What the plan above does not say, or
+`plugins/aot/src/BindingContext.*` is the pass, and `EmitOptions::bindings` chooses the mode. What the plan above does not say, or
 says differently:
 
 - **The addresses are loaded at the entry of a function**, once for each binding that it uses, so that a loop does not
@@ -556,20 +557,20 @@ says differently:
   functions are, the address in the process is that of the variant for this CPU, which has no name; and where an address
   has several names, `dladdr` returns any, such as `__libc_free` or `fmaxf32x`. The namer takes the link name of a
   registered intrinsic first, then the shortest public name that the dynamic linker binds to the address.
-- **Still JIT only:** `val<std::string>`, the containers and the streams (§6.2), whose functions are in templates.
+- **Still JIT only:** `val<std::string>`, the containers and the streams (§6.2): the application lacks the instantiated functions.
 
 ### 6.7 A6 as built
 
-- **`nautilus_add_aot_library`** (`cmake/NautilusAot.cmake`) is the same function in the tree and in the installed package. It
+- **`nautilus_add_aot_library`** (`plugins/aot/cmake/NautilusAot.cmake`) is the same function in the tree and in the installed package. It
   takes a generator or an image; the plugins that a generator links are not known to CMake, so the runtime libraries of
   plugins are named with `RUNTIMES`. `nautilus_AOT_OBJECTS` says whether the installed Nautilus can make objects.
-- **`nautilus-aot`** (`tools/aot/`) reads images, artifacts and the text form, and has the operations of `std`, `simd`,
+- **`nautilus-aot`** (`plugins/aot/tool/`) reads images, artifacts and the text form, and has the operations of `std`, `simd`,
   `builtin` and `specialization`.
 - **The test `package-consumer`** installs the build and uses all of it from a project outside the tree.
 - **C API:** `nautilus/c/aot.h` with `nautilus_executable_emit_object` and `nautilus_ir_emit_object`. The functions
   `<name>$call`, which the C API adds for its own calls, are made internal first, so that they are neither in the header
   nor symbols of the object.
-- **Rust:** `Executable::emit_object`. Functions that Rust code calls with `invoke` have names of the crate's own, which
+- **Rust:** `Executable::emit_object`, behind the feature `aot`. Functions that Rust code calls with `invoke` have names of the crate's own, which
   include the signature and are no link symbols; such modules are refused.
 
 ### 6.8 A7 as built

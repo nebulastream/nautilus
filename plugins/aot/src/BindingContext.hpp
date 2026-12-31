@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace nautilus::passes {
+namespace nautilus::aot {
 
 /// A module whose functions get the addresses of its runtime bindings from their caller (docs/plans/nautilus-0.4/
 /// 21-aot.md §4.4).
@@ -24,4 +24,4 @@ struct BindingContext {
 /// imports.
 BindingContext bindingsToContext(const nir::Module& in);
 
-} // namespace nautilus::passes
+} // namespace nautilus::aot

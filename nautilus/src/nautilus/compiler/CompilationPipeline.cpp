@@ -661,34 +661,14 @@ nirbackend::PayloadResult CompilationPipeline::compilePayload(const std::shared_
 	                                      nirbackend::hostEnvironmentFor(nullptr, moduleOptions)});
 }
 
-nirbackend::LinkableResult CompilationPipeline::compileLinkable(const std::shared_ptr<const nir::Module>& module,
-                                                                const std::string& backendName,
-                                                                const nirbackend::LinkableRequest& request,
-                                                                const engine::ModuleOptions& moduleOptions) {
-	nirbackend::LinkableResult refused;
-	const auto* backend = nirbackend::NirBackendRegistry::instance().find(backendName);
-	if (backend == nullptr) {
-		refused.reason = "backend";
-		return refused;
-	}
+std::shared_ptr<const nir::Module> CompilationPipeline::runPasses(const std::shared_ptr<const nir::Module>& module,
+                                                                  const std::string& backendName,
+                                                                  const engine::ModuleOptions& moduleOptions,
+                                                                  const DumpHandler& dumpHandler,
+                                                                  std::vector<std::shared_ptr<const void>>& resources) {
 	auto unit = std::make_shared<CompilationUnit>();
-	unit->id = createCompilationUnitID();
 	unit->module = module;
-	const DumpHandler dumpHandler(moduleOptions, unit->id);
-	std::vector<std::shared_ptr<const void>> resources;
-	const auto lowered = runLoweringPasses(unit, backendName, moduleOptions, nullptr, dumpHandler, false, resources);
-	if (!resources.empty()) {
-		refused.reason = "resources";
-		return refused;
-	}
-	auto host = nirbackend::hostEnvironmentFor(nullptr, moduleOptions);
-	host.resolveSymbol = [known = std::move(host.resolveSymbol),
-	                      process = dlSymbolResolver()](std::string_view name) -> void* {
-		void* address = known ? known(name) : nullptr;
-		return address != nullptr ? address : process(name);
-	};
-	return backend->compileLinkable(lowered->module, request,
-	                                {dumpHandler, moduleOptions, nullptr, nullptr, std::move(host)});
+	return runLoweringPasses(unit, backendName, moduleOptions, nullptr, dumpHandler, false, resources)->module;
 }
 
 nirbackend::LoadedPayload CompilationPipeline::loadPayload(const std::shared_ptr<const nir::Module>& module,
@@ -722,12 +702,11 @@ nirbackend::PayloadResult CompilationPipeline::compilePayload(const std::shared_
 	return {nullptr, "compiler"};
 }
 
-nirbackend::LinkableResult CompilationPipeline::compileLinkable(const std::shared_ptr<const nir::Module>&,
-                                                                const std::string&, const nirbackend::LinkableRequest&,
-                                                                const engine::ModuleOptions&) {
-	nirbackend::LinkableResult refused;
-	refused.reason = "backend";
-	return refused;
+std::shared_ptr<const nir::Module> CompilationPipeline::runPasses(const std::shared_ptr<const nir::Module>&,
+                                                                  const std::string&, const engine::ModuleOptions&,
+                                                                  const DumpHandler&,
+                                                                  std::vector<std::shared_ptr<const void>>&) {
+	throw RuntimeException("Jit not initialised");
 }
 
 nirbackend::LoadedPayload CompilationPipeline::loadPayload(const std::shared_ptr<const nir::Module>&,

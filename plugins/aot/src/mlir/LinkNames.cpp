@@ -1,4 +1,4 @@
-#include "nautilus/compiler/backends/mlir/LinkNames.hpp"
+#include "LinkNames.hpp"
 #include "nautilus/RuntimeBindingInfo.hpp"
 #include "nautilus/compiler/backends/mlir/ExceptionPersonality.hpp"
 #include "nautilus/nir/ExtensionIds.hpp"
@@ -13,9 +13,11 @@
 #include <stdexcept>
 #include <utility>
 
-namespace nautilus::compiler::mlir {
+namespace nautilus::aot {
 
 namespace {
+
+using compiler::mlir::PAYLOAD_PERSONALITY;
 
 /// Says at the calls of `function` what the declaration says about it, and removes it there. Declarations of one
 /// function that promise different things can then become one, and every call keeps what the optimizer and the calling
@@ -104,7 +106,7 @@ std::vector<std::string> referredIntrinsics(const llvm::Module& llvmModule, cons
 }
 
 void giveLinkNames(llvm::Module& llvmModule, const nir::Module& module, const std::vector<nir::PayloadImport>& imports,
-                   const nirbackend::LinkableRequest& request) {
+                   const LinkableRequest& request) {
 	// Everything that gets a name is found by its old one, and gives that up before the first new one is assigned: a
 	// kernel `hash` may well call a function of the application of that name.
 	std::vector<std::pair<llvm::Function*, std::string>> exported;
@@ -187,4 +189,4 @@ void giveLinkNames(llvm::Module& llvmModule, const nir::Module& module, const st
 	llvm::appendToUsed(llvmModule, {reference});
 }
 
-} // namespace nautilus::compiler::mlir
+} // namespace nautilus::aot

@@ -1,6 +1,5 @@
 //! Compiled modules.
 use crate::context::Shared;
-use crate::aot::{AotOptions, Object};
 use crate::error::{last_error, owned_text, string_ref, text, Error, Result};
 use crate::function::{Function, FunctionRef, Signature};
 use crate::image::Image;
@@ -196,15 +195,6 @@ impl Executable {
     /// What the engine knows about the code: tiers, backends, functions, and whether an image of it would be portable.
     pub fn explain(&self) -> Result<String> {
         owned_text(|out| unsafe { sys::nautilus_executable_explain(self.0.raw, out) })
-    }
-
-    /// Compiles the module into an object for the linker and a C header, for a program that needs neither Rust nor this
-    /// library. The library has to contain the `mlir` backend. A function that is called with
-    /// [`invoke`](crate::invoke) has no name that a linker knows, so a module that calls one is an
-    /// [`Error::Unavailable`].
-    pub fn emit_object(&self, options: &AotOptions) -> Result<Object> {
-        // SAFETY: the executable is alive
-        unsafe { Object::emit(self.0.raw, options) }
     }
 
     /// Saves the module, so that [`Engine::load`](crate::Engine::load) needs neither the Rust code that built it nor the

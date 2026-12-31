@@ -29,13 +29,6 @@ PayloadResult NirBackend::compilePayload(const std::shared_ptr<const nir::Module
 	return {nullptr, "backend"};
 }
 
-LinkableResult NirBackend::compileLinkable(const std::shared_ptr<const nir::Module>&, const LinkableRequest&,
-                                           const CompileContext&) const {
-	LinkableResult result;
-	result.reason = "backend";
-	return result;
-}
-
 std::vector<std::string> NirBackend::payloadDependence(const std::vector<void*>& addresses,
                                                        const engine::Options&) const {
 	return std::vector<std::string>(addresses.size());

@@ -19,7 +19,6 @@ nautilus_add_test(nautilus-nir-tests
         ImageConformanceTest.cpp
         ConversionTest.cpp
         EvalTest.cpp
-        BindingContextTest.cpp
         PassTest.cpp
         PersistTest.cpp
         ArtifactTest.cpp

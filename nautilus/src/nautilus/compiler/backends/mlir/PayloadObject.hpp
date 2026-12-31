@@ -24,10 +24,6 @@ struct PayloadObjectInfo {
 /// checked before it is used, so any bytes are safe.
 PayloadObjectInfo inspectPayloadObject(std::span<const uint8_t> object);
 
-/// The same facts about a Mach-O object that a linker places. It comes from this process, so it is read as LLVM does.
-/// The names are those of C, without the underscore of the platform.
-PayloadObjectInfo inspectMachOObject(std::span<const uint8_t> object);
-
 /// The address of `name` in this process if it is a library function that LLVM may call on its own (`memcpy`, the libm
 /// functions of the float operations, compiler-rt builtins) or that C++ code allocates with, else null. The list is
 /// fixed: a payload that refers to any other name is rejected.

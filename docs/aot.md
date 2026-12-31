@@ -7,8 +7,9 @@ Use it where a program must not generate code (a platform that forbids it, a san
 small, or to write a function once with `val<T>` and generate variants of it during the build. Code that depends on what is
 only known at run time is still the task of an [engine](engine.md).
 
-Objects are made for the platform that Nautilus runs on: ELF on Linux with x86-64 or AArch64. Nautilus needs the MLIR
-backend to make them.
+It is the plugin `aot`, on by default (`ENABLE_AOT_PLUGIN`): the library `nautilus::nautilus-aot`, the CMake function below
+and a tool. Objects are made for the platform that Nautilus runs on, Linux with x86-64 or AArch64 and macOS on Apple
+silicon. Nautilus needs the MLIR backend to make them.
 
 ## With CMake
 
@@ -82,7 +83,7 @@ To support several CPUs in one program, emit the module once per CPU, each with 
 The generator and the application are different processes, so nothing in the code may be an address of the generator. What
 the function calls with `invoke` has to be a function that the linker finds in the application:
 
-- It has external linkage. A `static` function and a lambda do not have a name.
+- It has external linkage. A `static` function and most lambdas do not have a name.
 - The generator exports it (`-rdynamic`; `nautilus_add_aot_library` does that), so that `aot::linkSymbolNamer()` finds its
   name. It has to be linked into the generator, too.
 - C++ functions are found by their mangled names.

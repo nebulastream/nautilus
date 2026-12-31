@@ -5,16 +5,17 @@
 
 #ifdef ENABLE_TRACING
 #include "Golden.hpp"
-#include "LinkAheadOfTime.hpp"
 #include "NirTestUtil.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/ModuleImage.hpp"
-#include "nautilus/aot/Emit.hpp"
 #include "nautilus/conversion/Conversion.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include <cstdlib>
 #include <regex>
 #include <sstream>
+#endif
+#ifdef NAUTILUS_TEST_WITH_AOT
+#include "LinkAheadOfTime.hpp"
 #endif
 
 namespace nautilus::testing {
@@ -120,6 +121,7 @@ engine::CompiledModule reloadSaved(const engine::CompiledModule& compiled, engin
 	return loaded;
 }
 
+#ifdef NAUTILUS_TEST_WITH_AOT
 void nameEveryAddress(engine::NautilusEngine& engine) {
 	testing::nameEveryAddress(engine);
 }
@@ -143,6 +145,11 @@ void* linkAheadOfTime(const engine::CompiledModule& compiled, std::shared_ptr<vo
 	library = linked.library();
 	return linked.function("execute");
 }
+#else
+void* linkAheadOfTime(const engine::CompiledModule&, std::shared_ptr<void>&) {
+	throw std::logic_error("this build has no aot plugin");
+}
+#endif
 
 struct EvaluatedProgram::State {
 	explicit State(nir::Module ssa) : module(std::move(ssa)), evaluator(module) {
@@ -296,12 +303,14 @@ void runSavedStages(const std::function<void(Stage&)>& body, const ProgramOption
 			Stage stage("artifact", engine, loader, true);
 			body(stage);
 		}
+#ifdef NAUTILUS_TEST_WITH_AOT
 		SECTION("aot") {
 			auto engine = engineFor(backend);
 			details::nameEveryAddress(engine);
 			auto stage = Stage::aheadOfTime(engine);
 			body(stage);
 		}
+#endif
 	}
 }
 

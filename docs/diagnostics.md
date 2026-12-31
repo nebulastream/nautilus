@@ -61,7 +61,7 @@ The message names the function and, if it was recorded, the source line. See [gp
 
 ## Ahead of time (`NAUT-A`)
 
-`aot::emit` (`nautilus/aot/Emit.hpp`) makes an object that another program links. It refuses what is valid only in the
+`aot::emit` of the [plugin `aot`](aot.md) makes an object that another program links. It refuses what is valid only in the
 process that traced the module, or what a linker has no name for. `EmitError::diagnostics()` has every finding with a
 hint, and the message names the function and, if it was recorded, the source line.
 
@@ -73,7 +73,7 @@ hint, and the message names the function and, if it was recorded, the source lin
 | `NAUT-A004` | has a name that cannot be a symbol, an exported function that cannot be declared in C, or one with the name of a function that the module calls or of a library function. | Use the mangled or `extern "C"` name; register the function under another name, or set `EmitOptions::prefix`. |
 | `NAUT-A005` | calls an intrinsic for which the backend has no code of its own; its function has no link name. | Register it with one (`IntrinsicInfo::linkName`), or call a function with external linkage instead. |
 | `NAUT-A006` | exports a function that takes or returns a value of an extension type, such as a vector. | Pass it by pointer. |
-| `NAUT-A007` | has no NIR, since it runs interpreted; or this build has no `mlir` backend, or makes no objects on this platform. | Compile with `engine.compilation=true`, with a build that has `mlir`, on Linux. |
+| `NAUT-A007` | has no NIR, since it runs interpreted; or this build has no `mlir` backend, or makes no objects on this platform. | Compile with `engine.compilation=true`, with a build that has `mlir`, on Linux or Apple silicon. |
 | `NAUT-A008` | is compiled with `mlir.inline_invoke_calls`: the inlining plugin would copy code of this process into the object. | Compile it without the option. |
 | `NAUT-A009` | takes the address of a function that uses a runtime binding, directly or in what it calls. The binding is a parameter of the function, which a call through the address does not pass. | Set `EmitOptions::bindings` to `Symbols`, or pass the function what it needs. |
 

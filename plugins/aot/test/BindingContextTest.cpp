@@ -1,8 +1,8 @@
 // Runtime bindings as a parameter (docs/plans/nautilus-0.4/21-aot.md §4.4).
+#include "BindingContext.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
-#include "nautilus/passes/BindingContext.hpp"
 #include <catch2/catch_all.hpp>
 
 using namespace nautilus;
@@ -20,8 +20,8 @@ nir::Module parseOk(const std::string& text) {
 	return std::move(*r.module);
 }
 
-passes::BindingContext rewritten(const std::string& text) {
-	auto result = passes::bindingsToContext(parseOk(text));
+aot::BindingContext rewritten(const std::string& text) {
+	auto result = aot::bindingsToContext(parseOk(text));
 	std::string all;
 	for (auto& d : nir::verify(result.module)) {
 		all += d.str() + "\n";
@@ -160,7 +160,7 @@ func export @f : (i64) -> i64 {
 		CHECK(function(r.module, "plain_by_address").find("(i64) -> i64") != std::string::npos);
 	}
 	SECTION("cannot use one") {
-		const auto r = passes::bindingsToContext(parseOk(HEADER + R"(
+		const auto r = aot::bindingsToContext(parseOk(HEADER + R"(
 callee #c0 = internal @uses : () -> i64
 
 func @uses : () -> i64 {

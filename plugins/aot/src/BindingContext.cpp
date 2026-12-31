@@ -1,4 +1,4 @@
-#include "nautilus/passes/BindingContext.hpp"
+#include "BindingContext.hpp"
 #include "nautilus/passes/MutableFunction.hpp"
 #include <algorithm>
 #include <map>
@@ -7,9 +7,11 @@
 #include <string>
 #include <utility>
 
-namespace nautilus::passes {
+namespace nautilus::aot {
 
 namespace {
+
+using namespace passes;
 
 using nir::CalleeKind;
 using nir::NONE;
@@ -284,4 +286,4 @@ BindingContext bindingsToContext(const nir::Module& in) {
 	return result;
 }
 
-} // namespace nautilus::passes
+} // namespace nautilus::aot

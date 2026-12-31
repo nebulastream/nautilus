@@ -1,6 +1,6 @@
 #pragma once
 
-#include "nautilus/compiler/backends/nir/NirBackend.hpp"
+#include "Linkable.hpp"
 #include "nautilus/nir/Artifact.hpp"
 #include "nautilus/nir/Module.hpp"
 #include <llvm/IR/Module.h>
@@ -11,7 +11,7 @@
 /// names what lies outside a module by table entry (SymbolPolicy.hpp), once per signature and use, and the loader binds
 /// the names. A linker has one definition for a symbol, so the names it knows are put in after the optimizer: until
 /// then the code is that of a native payload.
-namespace nautilus::compiler::mlir {
+namespace nautilus::aot {
 
 /// The personality routine of C++, which a linked object names as every other object does.
 constexpr const char* PERSONALITY = "__gxx_personality_v0";
@@ -32,6 +32,6 @@ std::vector<std::string> referredIntrinsics(const llvm::Module& llvmModule, cons
 /// personality routine their link names, and adds the reference to the runtime. No two of the names that `request`
 /// leads to may be equal, except those of `pointers` entries, which then become one symbol.
 void giveLinkNames(llvm::Module& llvmModule, const nir::Module& module, const std::vector<nir::PayloadImport>& imports,
-                   const nirbackend::LinkableRequest& request);
+                   const LinkableRequest& request);
 
-} // namespace nautilus::compiler::mlir
+} // namespace nautilus::aot

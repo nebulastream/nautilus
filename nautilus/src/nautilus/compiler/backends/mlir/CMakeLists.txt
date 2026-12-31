@@ -52,10 +52,7 @@ if (ENABLE_MLIR_BACKEND)
             MLIRNirBackend.cpp
             MLIRNirLowering.cpp
             MLIRPayload.cpp
-            LinkNames.cpp
-            MLIRLinkable.cpp
             ObjectCompiler.cpp
-            MachOObject.cpp
             PayloadObject.cpp
             SymbolPolicy.cpp
             ExceptionPersonality.cpp
@@ -80,13 +77,6 @@ if (ENABLE_MLIR_BACKEND)
             ABSOLUTE)
     set_source_files_properties(
             ${CMAKE_CURRENT_SOURCE_DIR}/PropagatePersonalityPass.cpp
-            DIRECTORY ${_nautilus_target_dir}
-            PROPERTIES COMPILE_OPTIONS "-fno-rtti;-fno-exceptions"
-    )
-    # MachOObject handles an llvm::Error with a template of LLVM, which refers to the typeinfo of llvm::ErrorInfoBase
-    # where it is not optimized.
-    set_source_files_properties(
-            ${CMAKE_CURRENT_SOURCE_DIR}/MachOObject.cpp
             DIRECTORY ${_nautilus_target_dir}
             PROPERTIES COMPILE_OPTIONS "-fno-rtti;-fno-exceptions"
     )

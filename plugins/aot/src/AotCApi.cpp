@@ -1,7 +1,7 @@
 #include "CallAdapters.hpp"
+#include "EmitChanged.hpp"
 #include "EngineInternal.hpp"
 #include "nautilus/aot/Emit.hpp"
-#include "nautilus/aot/EmitChanged.hpp"
 #include "nautilus/c/aot.h"
 
 using namespace nautilus::capi;

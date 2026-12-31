@@ -1,8 +1,12 @@
-# Compiling ahead of time (docs/plans/nautilus-0.4/21-aot.md). Objects are made by the MLIR backend, for ELF.
-nautilus_add_test(nautilus-aot-tests SOURCES EmitTest.cpp HostFunctions.cpp
+nautilus_add_test(nautilus-aot-tests SOURCES BindingContextTest.cpp EmitTest.cpp HostFunctions.cpp
+        LIBRARIES nautilus-aot INCLUDES ../src
         DEFINITIONS $<$<BOOL:${NAUTILUS_AOT_OBJECTS}>:NAUTILUS_AOT_OBJECTS>)
 # aot::linkSymbolNamer finds a function of the program by its dynamic symbol
 set_target_properties(nautilus-aot-tests PROPERTIES ENABLE_EXPORTS ON)
+if (TARGET nautilus-c-api)
+    target_sources(nautilus-aot-tests PRIVATE AotCApiTest.cpp)
+    target_include_directories(nautilus-aot-tests PRIVATE ${nautilus_SOURCE_DIR}/plugins/c-api/test)
+endif ()
 
 if (NAUTILUS_AOT_OBJECTS)
     # the generator runs during the build, as that of a user

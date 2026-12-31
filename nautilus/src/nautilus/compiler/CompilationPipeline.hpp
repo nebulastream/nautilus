@@ -103,15 +103,13 @@ public:
 	               const nirbackend::CancellationToken* cancellation = nullptr);
 
 	/**
-	 * @brief Compiles @p module, the self-contained module of an image, into an object for a linker (21-aot.md §4.3).
-	 *
-	 * The passes of a compile with @p backendName run first, on a copy. A name that no resolver of the options knows is
-	 * looked up as a symbol of this process, to find the function that a backend expands calls of.
+	 * @brief The passes of a compile of @p module with @p backendName, on a copy: for a plugin that generates code on
+	 * its own. @p resources gets what of this process the result refers to (see `Executable::setResources`).
 	 */
-	[[nodiscard]] static nirbackend::LinkableResult compileLinkable(const std::shared_ptr<const nir::Module>& module,
-	                                                                const std::string& backendName,
-	                                                                const nirbackend::LinkableRequest& request,
-	                                                                const engine::ModuleOptions& moduleOptions);
+	[[nodiscard]] static std::shared_ptr<const nir::Module>
+	runPasses(const std::shared_ptr<const nir::Module>& module, const std::string& backendName,
+	          const engine::ModuleOptions& moduleOptions, const DumpHandler& dumpHandler,
+	          std::vector<std::shared_ptr<const void>>& resources);
 
 	/**
 	 * @brief Links the first payload of @p artifact that @p backendName can use into this process, or says why it can

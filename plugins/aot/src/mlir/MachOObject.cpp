@@ -1,4 +1,4 @@
-#include "nautilus/compiler/backends/mlir/PayloadObject.hpp"
+#include "MachOObject.hpp"
 #include <algorithm>
 #include <llvm/BinaryFormat/MachO.h>
 #include <llvm/Object/MachO.h>
@@ -6,10 +6,11 @@
 #include <llvm/Support/MemoryBufferRef.h>
 #include <string>
 
-namespace nautilus::compiler::mlir {
+namespace nautilus::aot {
 
 namespace {
 
+using compiler::mlir::PayloadObjectInfo;
 namespace MachO = llvm::MachO;
 
 /// Why a linker must not get a section, or nothing.
@@ -39,7 +40,7 @@ std::string sectionProblem(const llvm::object::MachOObjectFile& file, const llvm
 
 } // namespace
 
-PayloadObjectInfo inspectMachOObject(std::span<const uint8_t> object) {
+compiler::mlir::PayloadObjectInfo inspectMachOObject(std::span<const uint8_t> object) {
 	const auto failed = [](std::string message) {
 		return PayloadObjectInfo {std::move(message), {}, {}};
 	};
@@ -80,4 +81,4 @@ PayloadObjectInfo inspectMachOObject(std::span<const uint8_t> object) {
 	return info;
 }
 
-} // namespace nautilus::compiler::mlir
+} // namespace nautilus::aot

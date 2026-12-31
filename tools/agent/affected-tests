@@ -51,6 +51,7 @@ PLUGINS = {
     "wasm": ["nautilus-wasm-tests", "nautilus-wasm-plugin-tests", "nautilus-nir-wasm",
              "nautilus-wasm-example"],
     "lint": ["nautilus-lint-tests"],
+    "aot": [*AOT, "nautilus-aot-tool-tests"],
 }
 # targets that a default (`dev`) configure does not build
 OPTIONAL = {
@@ -58,7 +59,8 @@ OPTIONAL = {
     "nautilus-gpu-source-tests", "nautilus-gpu-tracing-tests", "nautilus-gpu-codegen-tests",
     "nautilus-gpu-fuzz-replay", "nautilus-gpu-benchmark", "nautilus-api-compat-gpu-tests",
     "nautilus-cache-gpu-tests", "nautilus-lint-tests", "nautilus-simd-llvm-ir-test", "nautilus-inlining-llvm-ir-test",
-    "nautilus-std-aot-linked-tests", "nautilus-builtin-aot-linked-tests",
+    "nautilus-std-aot-linked-tests", "nautilus-builtin-aot-linked-tests", "nautilus-aot-linked-tests",
+    "nautilus-aot-tool-tests",
 }
 ALL = sorted({EXECUTION, PROGRAM, TRACING_UNIT, VALUE, COMMON, NIR, RT, EXTENSION}
              | {t for ts in PLUGINS.values() for t in ts if t not in OPTIONAL})
@@ -121,8 +123,10 @@ RULES = [
     (r"^nautilus/test/nir-tests/compat/", [EXECUTION], []),
     (r"^nautilus/test/nir-tests/(?!compat/)", [NIR], []),
     (r"^nautilus/test/rt-tests/", [RT], []),
-    (r"^nautilus/(include/nautilus|src/nautilus|test)/(aot|rt|aot-tests)/", AOT, []),
+    (r"^nautilus/(include/nautilus|src/nautilus)/rt/", AOT, []),
     (r"^nautilus/src/nautilus/compiler/backends/mlir/", AOT, []),
+    # the stage `aot`
+    (r"^plugins/aot/(src|include|tool)/", [PROGRAM], []),
     (r"^nautilus/src/nautilus/(persist/|compiler/ModuleCache|compiler/TieredCompiler)", ["nautilus-cache-tests"], []),
     (r"^nautilus/test/extension-tests/", [EXTENSION], []),
     (r"^nautilus/test/api-compat/", [API_COMPAT], []),
@@ -135,7 +139,7 @@ RULES = [
     (r"^plugins/simd/test/(data/|VectorLLVMIR)", ["nautilus-simd-llvm-ir-test"], []),
     (r"^plugins/inlining/test/(data/|LLVMIR)", ["nautilus-inlining-llvm-ir-test"], []),
     # tools and vendored code
-    (r"^(tools/aot/|cmake/NautilusAot|cmake/NautilusPluginRuntime)", [*AOT, "nautilus-aot-tool-tests"], [PACKAGE_TEST]),
+    (r"^(plugins/aot/(src|cmake|tool)/|cmake/NautilusPluginRuntime)", [*AOT, "nautilus-aot-tool-tests"], [PACKAGE_TEST]),
     (r"^(nautilus/test/package/|cmake/nautilusConfig)", [], [PACKAGE_TEST]),
     (r"^tools/nir-opt/", ["nautilus-nir-opt", NIR], []),
     (r"^tools/nir-run/", ["nautilus-nir-run", NIR], []),
@@ -235,7 +239,7 @@ def self_test():
         (["nautilus/src/nautilus/link/ModuleRegistry.cpp"], [EXECUTION, PROGRAM], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/common/Arena.cpp"], [COMMON, EXECUTION, PROGRAM], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/rt/Runtime.cpp"], [*AOT, EXECUTION, PROGRAM, RT], [FORMAT_CHECK]),
-        (["nautilus/src/nautilus/aot/Emit.cpp"], [*AOT, EXECUTION, PROGRAM], [FORMAT_CHECK]),
+        (["plugins/aot/src/Emit.cpp"], [*AOT, PROGRAM, "nautilus-aot-tool-tests"], [FORMAT_CHECK, PACKAGE_TEST]),
         (["nautilus/test/rt-tests/RtTest.cpp"], [RT], [FORMAT_CHECK]),
         (["nautilus/include/nautilus/val.hpp"], ALL, [FORMAT_CHECK]),
         (["plugins/std/src/string.cpp"], ["nautilus-std-aot-linked-tests", "nautilus-std-tests"], [FORMAT_CHECK]),
@@ -257,7 +261,7 @@ def self_test():
         (["docs/getting-started.md"], [], [DOC_EXAMPLES]),
         (["docs/plans/nautilus-0.4/00-overview.md"], [], []),
         (["tools/doc-check/doc-check.py"], [], [DOC_CHECK]),
-        (["tools/aot/main.cpp"], [*AOT, "nautilus-aot-tool-tests"], [FORMAT_CHECK, PACKAGE_TEST]),
+        (["plugins/aot/tool/main.cpp"], [*AOT, PROGRAM, "nautilus-aot-tool-tests"], [FORMAT_CHECK, PACKAGE_TEST]),
         (["tools/nir-opt/main.cpp"], ["nautilus-nir-opt", NIR], [FORMAT_CHECK]),
         (["third_party/xxhash/xxhash.h"], [NIR], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/brand_new_dir/x.cpp"], [EXECUTION, PROGRAM], [FORMAT_CHECK]),

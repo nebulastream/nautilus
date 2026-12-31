@@ -1,7 +1,12 @@
 // Objects for the linker of a program without an engine (docs/plans/nautilus-0.4/21-aot.md §4).
+#include "Linkable.hpp"
+#include "LinkNames.hpp"
+#include "MachOObject.hpp"
 #include "nautilus/RuntimeBindingInfo.hpp"
+#include "nautilus/Symbols.hpp"
+#include "nautilus/compiler/CompilationPipeline.hpp"
+#include "nautilus/compiler/DumpHandler.hpp"
 #include "nautilus/compiler/backends/mlir/LLVMIROptimizer.hpp"
-#include "nautilus/compiler/backends/mlir/LinkNames.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRNirBackend.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRThreadState.hpp"
 #include "nautilus/compiler/backends/mlir/ObjectCompiler.hpp"
@@ -12,12 +17,27 @@
 #include <set>
 #include <stdexcept>
 
-namespace nautilus::compiler::mlir {
+namespace nautilus::aot {
 
-nirbackend::LinkableResult MLIRNirBackend::compileLinkable(const std::shared_ptr<const nir::Module>& source,
-                                                           const nirbackend::LinkableRequest& request,
-                                                           const nirbackend::CompileContext& compileContext) const {
-	nirbackend::LinkableResult result;
+using namespace compiler::mlir;
+namespace nirbackend = compiler::nirbackend;
+
+namespace {
+
+/// Whether the backend makes objects for a linker here: ELF where it makes payloads, and Mach-O on Apple silicon.
+constexpr bool platformHasLinkableObjects() {
+#if defined(__APPLE__) && defined(__aarch64__)
+	return true;
+#else
+	return platformHasPayloads();
+#endif
+}
+
+} // namespace
+
+LinkableResult compileLinkable(const std::shared_ptr<const nir::Module>& input, const LinkableRequest& request,
+                               const engine::ModuleOptions& options) {
+	LinkableResult result;
 	const auto refuse = [&](const char* reason) {
 		result.reason = reason;
 		return result;
@@ -25,10 +45,24 @@ nirbackend::LinkableResult MLIRNirBackend::compileLinkable(const std::shared_ptr
 	if (!platformHasLinkableObjects()) {
 		return refuse("target");
 	}
-	const auto& options = compileContext.options;
 	if (transformsModule(options)) {
 		return refuse("inlining");
 	}
+	const compiler::DumpHandler dumpHandler(options, "aot");
+	std::vector<std::shared_ptr<const void>> resources;
+	const auto source = compiler::CompilationPipeline::runPasses(input, "mlir", options, dumpHandler, resources);
+	if (!resources.empty()) {
+		return refuse("resources"); // objects of this process that the code refers to
+	}
+	auto host = nirbackend::hostEnvironmentFor(nullptr, options);
+	// a name that no resolver of the options knows is a symbol of this process: to find the function that the backend
+	// expands calls of
+	host.resolveSymbol = [known = std::move(host.resolveSymbol),
+	                      process = dlSymbolResolver()](std::string_view name) -> void* {
+		void* address = known ? known(name) : nullptr;
+		return address != nullptr ? address : process(name);
+	};
+	const nirbackend::CompileContext compileContext {dumpHandler, options, nullptr, nullptr, std::move(host)};
 	// code generation calls these on its own, and would call the function of the module
 	for (const auto& function : source->functions) {
 		auto name = request.prefix + std::string(source->name(function.nameId));
@@ -107,4 +141,4 @@ nirbackend::LinkableResult MLIRNirBackend::compileLinkable(const std::shared_ptr
 	return result;
 }
 
-} // namespace nautilus::compiler::mlir
+} // namespace nautilus::aot

@@ -67,6 +67,7 @@ option(ENABLE_BUILTIN_PLUGIN "Enable the compiler builtins plugin (memory prefet
 cmake_dependent_option(ENABLE_CACHE_PLUGIN "Enable the cache plugin (reuse of compiled modules in memory and on disk)" OFF "ENABLE_COMPILER;ENABLE_TRACING" OFF)
 cmake_dependent_option(ENABLE_WASM_PLUGIN "Enable the WebAssembly plugin (WebAssembly modules from compiled modules)" OFF "ENABLE_COMPILER;ENABLE_TRACING" OFF)
 option(ENABLE_LINT_PLUGIN "Enable the clang-tidy checks for code that Nautilus traces wrongly (needs libclang-<version>-dev)" OFF)
+cmake_dependent_option(ENABLE_AOT_PLUGIN "Enable the ahead-of-time plugin (objects and C headers for programs without an engine)" ON "ENABLE_TRACING;NOT EMSCRIPTEN" OFF)
 option(ENABLE_PROFILING_PLUGIN "Enable the in-process hardware performance monitoring plugin (perf counters + sampling)" ON)
 option(ENABLE_RUST_PLUGIN "Test the Rust API on libnautilus-c; needs cargo, ENABLE_C_API_SHARED_LIBRARY and, the first time, crates.io" OFF)
 
@@ -290,14 +291,17 @@ if (ENABLE_PROFILING_PLUGIN AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     disable_target_warnings(perf-cpp)
 endif ()
 
-# Objects for a linker (aot::emit) are made by the MLIR backend, for ELF and for Mach-O on Apple silicon.
-if (ENABLE_COMPILER AND ENABLE_MLIR_BACKEND
+# The aot plugin makes objects with the MLIR backend, for ELF and for Mach-O on Apple silicon.
+if (ENABLE_AOT_PLUGIN AND ENABLE_MLIR_BACKEND
         AND ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
         OR (APPLE AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")))
     set(NAUTILUS_AOT_OBJECTS ON)
 endif ()
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NautilusPluginRuntime.cmake)
-include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NautilusAot.cmake)
+if (ENABLE_AOT_PLUGIN)
+    # here, since the tests of other plugins use it
+    include(${CMAKE_CURRENT_SOURCE_DIR}/plugins/aot/cmake/NautilusAot.cmake)
+endif ()
 # Define nautilus_inline() globally so callers can use it regardless of
 # whether the inlining plugin is actually being built. When the plugin is
 # disabled, the function degrades to a warning-only no-op.
@@ -346,13 +350,13 @@ endif ()
 if (ENABLE_WASM_PLUGIN)
     add_subdirectory(plugins/wasm)
 endif ()
+if (ENABLE_AOT_PLUGIN)
+    # after the plugins whose operations its tool knows
+    add_subdirectory(plugins/aot)
+endif ()
 if (ENABLE_C_API_SHARED_LIBRARY)
     # after the plugins that it contains
     add_subdirectory(plugins/c-api/shared)
-endif ()
-if (NAUTILUS_AOT_OBJECTS)
-    # after the plugins whose operations it knows
-    add_subdirectory(tools/aot)
 endif ()
 if (EMSCRIPTEN)
     add_subdirectory(plugins/wasm/engine)

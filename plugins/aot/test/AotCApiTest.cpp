@@ -1,7 +1,7 @@
 #include "CApiTestUtil.hpp"
 #include "nautilus/c/aot.h"
 
-/// Compiling ahead of time through the C API. (nautilus/test/aot-tests links and calls such objects.)
+/// Compiling ahead of time through the C API. (nautilus-aot-linked-tests links and calls such objects.)
 namespace nautilus::capi::test {
 
 namespace {

@@ -1,11 +1,11 @@
 #include "ExecutionTest.hpp"
+#include "Header.hpp"
 #include "HostFunctions.h"
 #include "TemporaryDirectory.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/RuntimeBinding.hpp"
 #include "nautilus/aot/Emit.hpp"
-#include "nautilus/aot/Header.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
@@ -223,6 +223,7 @@ TEST_CASE("aot: the fields of the bindings are names in C") {
 	int32_t values[5] = {};
 	RuntimeBindings bindings;
 	std::vector<RuntimeBinding<int32_t>> handles;
+	handles.reserve(5);
 	const char* identities[] = {"a/b", "a.b", "7*/", "while", "z"};
 	for (int i = 0; i < 5; ++i) {
 		handles.push_back(bindings.bind<int32_t>(identities[i], &values[i]));

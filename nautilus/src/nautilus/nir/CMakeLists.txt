@@ -24,7 +24,6 @@ add_library(nautilus-nir STATIC
         ../extensions/CoreIntrinsics.cpp
         ../conversion/AttributeInference.cpp
         ../conversion/Conversion.cpp
-        ../passes/BindingContext.cpp
         ../passes/Bundle.cpp
         ../passes/Cfg.cpp
         ../passes/ConstantFold.cpp

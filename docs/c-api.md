@@ -13,7 +13,6 @@ traced, so building a function costs one pass over its operations, whatever bran
 | `nautilus/c/builder.h` | modules, functions, operations, structured control flow |
 | `nautilus/c/engine.h` | engines, compilation, calls |
 | `nautilus/c/image.h` | saving, inspecting and loading compiled modules |
-| `nautilus/c/aot.h` | compiling into an object for the linker |
 | `nautilus/c/ir.h` | building, reading and changing the intermediate representation |
 
 The headers are strict C11 and also document every function. The version is 0.x: the API may still change.
@@ -177,6 +176,7 @@ What host code needs besides the intrinsics is in a header of the plugin, which 
 | `nautilus/c/gpu.h` | the devices of the [GPU plugin](gpu.md) and their memory |
 | `nautilus/c/profiling.h` | [hardware counters and the sampler](profiling.md) |
 | `nautilus/c/cache.h` | engines with the [caches](cache-plugin.md) |
+| `nautilus/c/aot.h` | [compiling into an object for the linker](#compiling-ahead-of-time) |
 
 ## Names and runtime bindings
 
@@ -263,7 +263,7 @@ if (nautilus_executable_emit_object(executable, NULL, &object, &header) == NAUTI
 }
 ```
 
-`nautilus_ir_emit_object` does it for a module of `nautilus/c/ir.h` that is not compiled. What the module refers to must
+This is in the plugin `aot`. `nautilus_ir_emit_object` does it for a module of `nautilus/c/ir.h` that is not compiled. What the module refers to must
 have names that the linker finds. [Compiling ahead of time](aot.md) describes the options and the limits.
 
 ## The intermediate representation
