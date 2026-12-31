@@ -116,11 +116,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 			runScope(wrapperFunc);
 		} catch (const ConstantLoopError&) {
 			state.reset();
-			fail(makeDiagnostic("NAUT-T001", "constant loop",
-			                    "an operation was reached again with the same call stack and the same static values, "
-			                    "so the loop it is in has a condition that does not depend on a val",
-			                    "use a val loop variable, or static_val to unroll", nullptr,
-			                    trace.lastMerge().getTag()));
+			failConstantLoop(trace.lastMerge().getTag());
 		}
 
 		state.reset();
@@ -440,6 +436,14 @@ Snapshot NirTracer::recordSnapshot(bool force) {
 __attribute__((noinline)) Snapshot NirTracer::operationWithoutSnapshot() {
 	if (checkpoint_ && state->trace.nextId() - checkpoint_->records > MAX_UNTAGGED) [[unlikely]] {
 		recordAgainWithTags(); // a loop without a construct, which nothing else would notice
+	}
+	if (session_->requireExplicit_ && state->trace.nextId() > MAX_UNTAGGED) [[unlikely]] {
+		// The same loop where nothing is recorded again. An operation that repeats is in it: nothing merges here.
+		const Snapshot key {state->tagRecorder.createTag(), hashStaticVector(staticVars) ^ aliveVars.hash()};
+		if (state->trace.tags.find(key) != nir::NONE) {
+			failConstantLoop(key.getTag());
+		}
+		return key;
 	}
 	return {};
 }

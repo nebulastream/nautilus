@@ -46,6 +46,13 @@ void NirTracer::failImplicitBranch() {
 	                    "use If, While or For of nautilus/control_flow.hpp, or select", nullptr, tag));
 }
 
+void NirTracer::failConstantLoop(const Tag* tag) const {
+	fail(makeDiagnostic("NAUT-T001", "constant loop",
+	                    "an operation was reached again with the same call stack and the same static values, so the "
+	                    "loop it is in has a condition that does not depend on a val",
+	                    "use a val loop variable, or static_val to unroll", nullptr, tag));
+}
+
 void NirTracer::rejectImplicitLoop(const Snapshot& key) const {
 	if (!session_->requireExplicit_ || state->trace.tags.find(key) == nir::NONE) {
 		return;

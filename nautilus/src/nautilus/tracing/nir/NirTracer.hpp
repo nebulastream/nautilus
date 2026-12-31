@@ -388,6 +388,8 @@ private:
 	/// With the option every scope runs once and is recorded without snapshots, except for the keys of the constructs
 	/// and regions. Fails with NAUT-T010 if @p key is recorded: only a native loop gets to one twice.
 	void rejectImplicitLoop(const Snapshot& key) const;
+	/// Fails (NAUT-T001) for a native loop whose condition is no `val`: the operation of @p tag repeats.
+	[[noreturn]] void failConstantLoop(const Tag* tag) const;
 	/// Whether the `&&` or `||` of the marker @p marker evaluates its right operand whatever the left one is: what was
 	/// recorded since the marker is short, cannot fault and has no effect.
 	[[nodiscard]] bool speculatesShortCircuit(uint32_t marker) const;
