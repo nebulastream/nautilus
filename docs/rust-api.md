@@ -293,6 +293,10 @@ Code that calls Rust functions refers to them by name in an image. `Symbols` lis
 signature is part of the name: a function that takes or returns something else is not found, which is an error of the load.
 Data of the program needs a `Binding`. [Engine configuration](engine.md) says which backends can save code.
 
+`Executable::emit_object` compiles a module into an object for a linker and a C header, for a program without Rust and
+without the library ([compiling ahead of time](aot.md)). A module that calls Rust functions with `invoke` cannot be compiled
+this way, because a linker does not know their names.
+
 ## Plugins
 
 Each plugin is a module behind a feature of its name. The library has to contain it, too: a missing one is an error that

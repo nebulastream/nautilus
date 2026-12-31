@@ -1379,16 +1379,51 @@ unsafe extern "C" {
         align: *mut u32,
     ) -> *const ::std::os::raw::c_void;
 }
+pub type NautilusAotBindings = i32;
+pub const NAUTILUS_AOT_BINDINGS_CONTEXT: _bindgen_ty_15 = 0;
+pub const NAUTILUS_AOT_BINDINGS_SYMBOLS: _bindgen_ty_15 = 1;
+pub type _bindgen_ty_15 = ::std::os::raw::c_uint;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct NautilusAotOptions {
+    pub prefix: NautilusStringRef,
+    pub cpu: NautilusStringRef,
+    pub bindings: NautilusAotBindings,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of NautilusAotOptions"][::std::mem::size_of::<NautilusAotOptions>() - 40usize];
+    ["Alignment of NautilusAotOptions"][::std::mem::align_of::<NautilusAotOptions>() - 8usize];
+    ["Offset of field: NautilusAotOptions::prefix"][::std::mem::offset_of!(NautilusAotOptions, prefix) - 0usize];
+    ["Offset of field: NautilusAotOptions::cpu"][::std::mem::offset_of!(NautilusAotOptions, cpu) - 16usize];
+    ["Offset of field: NautilusAotOptions::bindings"][::std::mem::offset_of!(NautilusAotOptions, bindings) - 32usize];
+};
+unsafe extern "C" {
+    pub fn nautilus_executable_emit_object(
+        executable: NautilusExecutableRef,
+        options: *const NautilusAotOptions,
+        object: *mut NautilusBytes,
+        header: *mut NautilusString,
+    ) -> NautilusStatus;
+}
+unsafe extern "C" {
+    pub fn nautilus_ir_emit_object(
+        module: NautilusIrModuleRef,
+        options: *const NautilusAotOptions,
+        object: *mut NautilusBytes,
+        header: *mut NautilusString,
+    ) -> NautilusStatus;
+}
 unsafe extern "C" {
     pub fn nautilus_simd_vector_bytes() -> usize;
 }
 pub type NautilusProfileKind = i32;
-pub const NAUTILUS_PROFILE_VALUE: _bindgen_ty_15 = 0;
-pub const NAUTILUS_PROFILE_RANGE: _bindgen_ty_15 = 1;
-pub const NAUTILUS_PROFILE_CONDITION: _bindgen_ty_15 = 2;
-pub const NAUTILUS_PROFILE_BRANCH: _bindgen_ty_15 = 3;
-pub const NAUTILUS_PROFILE_ASSUMPTION: _bindgen_ty_15 = 4;
-pub type _bindgen_ty_15 = ::std::os::raw::c_uint;
+pub const NAUTILUS_PROFILE_VALUE: _bindgen_ty_16 = 0;
+pub const NAUTILUS_PROFILE_RANGE: _bindgen_ty_16 = 1;
+pub const NAUTILUS_PROFILE_CONDITION: _bindgen_ty_16 = 2;
+pub const NAUTILUS_PROFILE_BRANCH: _bindgen_ty_16 = 3;
+pub const NAUTILUS_PROFILE_ASSUMPTION: _bindgen_ty_16 = 4;
+pub type _bindgen_ty_16 = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug)]
 pub struct NautilusOpaqueProfile {
@@ -1408,10 +1443,10 @@ unsafe extern "C" {
     pub fn nautilus_assumption_is_valid(assumption: NautilusProfileRef) -> bool;
 }
 pub type NautilusSpeculationAction = i32;
-pub const NAUTILUS_SPECULATION_NOTHING: _bindgen_ty_16 = 0;
-pub const NAUTILUS_SPECULATION_RECORD: _bindgen_ty_16 = 1;
-pub const NAUTILUS_SPECULATION_GUARD: _bindgen_ty_16 = 2;
-pub type _bindgen_ty_16 = ::std::os::raw::c_uint;
+pub const NAUTILUS_SPECULATION_NOTHING: _bindgen_ty_17 = 0;
+pub const NAUTILUS_SPECULATION_RECORD: _bindgen_ty_17 = 1;
+pub const NAUTILUS_SPECULATION_GUARD: _bindgen_ty_17 = 2;
+pub type _bindgen_ty_17 = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct NautilusSpeculation {
@@ -1460,10 +1495,10 @@ unsafe extern "C" {
     ) -> NautilusValue;
 }
 pub type NautilusSpecializationMode = i32;
-pub const NAUTILUS_SPECIALIZATION_PROFILE: _bindgen_ty_17 = 0;
-pub const NAUTILUS_SPECIALIZATION_SPECULATE: _bindgen_ty_17 = 1;
-pub const NAUTILUS_SPECIALIZATION_GENERIC: _bindgen_ty_17 = 2;
-pub type _bindgen_ty_17 = ::std::os::raw::c_uint;
+pub const NAUTILUS_SPECIALIZATION_PROFILE: _bindgen_ty_18 = 0;
+pub const NAUTILUS_SPECIALIZATION_SPECULATE: _bindgen_ty_18 = 1;
+pub const NAUTILUS_SPECIALIZATION_GENERIC: _bindgen_ty_18 = 2;
+pub type _bindgen_ty_18 = ::std::os::raw::c_uint;
 pub type NautilusSpecializedBuilder = ::std::option::Option<
     unsafe extern "C" fn(user: *mut ::std::os::raw::c_void, error: *mut NautilusStringRef) -> NautilusModuleRef,
 >;
@@ -1571,11 +1606,11 @@ unsafe extern "C" {
     ) -> NautilusStatus;
 }
 pub type NautilusGpuDevice = i32;
-pub const NAUTILUS_GPU_DEVICE_CUDA: _bindgen_ty_18 = 0;
-pub const NAUTILUS_GPU_DEVICE_METAL: _bindgen_ty_18 = 1;
-pub const NAUTILUS_GPU_DEVICE_CPU: _bindgen_ty_18 = 2;
-pub const NAUTILUS_GPU_DEVICE_EMULATOR: _bindgen_ty_18 = 3;
-pub type _bindgen_ty_18 = ::std::os::raw::c_uint;
+pub const NAUTILUS_GPU_DEVICE_CUDA: _bindgen_ty_19 = 0;
+pub const NAUTILUS_GPU_DEVICE_METAL: _bindgen_ty_19 = 1;
+pub const NAUTILUS_GPU_DEVICE_CPU: _bindgen_ty_19 = 2;
+pub const NAUTILUS_GPU_DEVICE_EMULATOR: _bindgen_ty_19 = 3;
+pub type _bindgen_ty_19 = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn nautilus_gpu_device_is_available(device: NautilusGpuDevice) -> bool;
 }
@@ -1772,10 +1807,10 @@ unsafe extern "C" {
     pub fn nautilus_sampler_jit_samples(sampler: NautilusSamplerRef) -> u64;
 }
 pub type NautilusSampleOrigin = i32;
-pub const NAUTILUS_SAMPLE_JIT: _bindgen_ty_19 = 0;
-pub const NAUTILUS_SAMPLE_HOST: _bindgen_ty_19 = 1;
-pub const NAUTILUS_SAMPLE_UNRESOLVED: _bindgen_ty_19 = 2;
-pub type _bindgen_ty_19 = ::std::os::raw::c_uint;
+pub const NAUTILUS_SAMPLE_JIT: _bindgen_ty_20 = 0;
+pub const NAUTILUS_SAMPLE_HOST: _bindgen_ty_20 = 1;
+pub const NAUTILUS_SAMPLE_UNRESOLVED: _bindgen_ty_20 = 2;
+pub type _bindgen_ty_20 = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct NautilusSampleSite {
@@ -1804,12 +1839,12 @@ unsafe extern "C" {
     ) -> NautilusStatus;
 }
 pub type NautilusSampleReport = i32;
-pub const NAUTILUS_SAMPLE_REPORT_TABLE: _bindgen_ty_20 = 0;
-pub const NAUTILUS_SAMPLE_REPORT_CSV: _bindgen_ty_20 = 1;
-pub const NAUTILUS_SAMPLE_REPORT_FOLDED_STACKS: _bindgen_ty_20 = 2;
-pub const NAUTILUS_SAMPLE_REPORT_FLAME_GRAPH: _bindgen_ty_20 = 3;
-pub const NAUTILUS_SAMPLE_REPORT_SOURCE: _bindgen_ty_20 = 4;
-pub type _bindgen_ty_20 = ::std::os::raw::c_uint;
+pub const NAUTILUS_SAMPLE_REPORT_TABLE: _bindgen_ty_21 = 0;
+pub const NAUTILUS_SAMPLE_REPORT_CSV: _bindgen_ty_21 = 1;
+pub const NAUTILUS_SAMPLE_REPORT_FOLDED_STACKS: _bindgen_ty_21 = 2;
+pub const NAUTILUS_SAMPLE_REPORT_FLAME_GRAPH: _bindgen_ty_21 = 3;
+pub const NAUTILUS_SAMPLE_REPORT_SOURCE: _bindgen_ty_21 = 4;
+pub type _bindgen_ty_21 = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn nautilus_sampler_report(
         sampler: NautilusSamplerRef,

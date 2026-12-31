@@ -2,7 +2,7 @@
 mod common;
 use common::on_every_backend;
 use nautilus_jit::prelude::*;
-use nautilus_jit::{import, symbol, Error, Image, Promotion};
+use nautilus_jit::{import, symbol, AotOptions, Error, Image, Promotion};
 use std::sync::Arc;
 
 #[test]
@@ -168,6 +168,24 @@ fn an_image_is_loaded_by_name() {
             Err(Error::Signature { .. })
         ));
     });
+}
+
+#[test]
+fn an_object_for_the_linker() {
+    let engine = Engine::new().unwrap();
+    let mut module = Module::named("kernels").unwrap();
+    module.function("next", |x: Val<i64>| x + 1).unwrap();
+    match engine.compile(&module).unwrap().emit_object(&AotOptions::new()) {
+        Ok(emitted) => {
+            assert!(emitted.object.starts_with(b"\x7fELF"));
+            assert!(emitted.header.contains("int64_t kernels_next(int64_t p0);"), "{}", emitted.header);
+        }
+        Err(error) => assert!(matches!(error, Error::Unavailable(_)), "{error}"), // no MLIR, or no ELF
+    }
+    let mut module = Module::new();
+    module.function("f", |x: Val<i64>| invoke(lookup, (x,))).unwrap();
+    let error = engine.compile(&module).unwrap().emit_object(&AotOptions::new());
+    assert!(matches!(error, Err(Error::Unavailable(_))));
 }
 
 #[test]

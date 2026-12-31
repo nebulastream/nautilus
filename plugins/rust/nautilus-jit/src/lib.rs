@@ -25,7 +25,7 @@
 //! | Memory | [`Slice`], [`SliceMut`], [`Ptr`], [`field!`], [`stack_slot`], [`constant_slice`] |
 //! | Calls | [`invoke`], [`FunctionRef::call`], [`import`], [`symbol`] |
 //! | Compiling | [`Engine`], [`Module`], [`Executable`], [`Function`], [`DirectFunction`], [`Options`] |
-//! | Saving | [`Image`], [`Symbols`], [`Binding`] |
+//! | Saving | [`Image`], [`Symbols`], [`Binding`], [`Object`] |
 //! | Plugins of Nautilus | the modules `simd`, `specialization`, `gpu` and `profiling`, and methods of [`Val`] and [`Ptr`] with `std` and `builtin` |
 //!
 //! Host code that is not staged runs while the function is built. A Rust `for` over a fixed range unrolls the loop, and a
@@ -55,6 +55,7 @@ macro_rules! for_each_arity {
 }
 pub(crate) use for_each_arity;
 
+mod aot;
 mod binding;
 mod context;
 mod control_flow;
@@ -72,6 +73,7 @@ mod symbols;
 mod types;
 mod val;
 
+pub use aot::{AotOptions, Object};
 pub use binding::Binding;
 pub use control_flow::{
     break_, continue_, for_, for_step, if_, if_else, loop_, return_, return_void, while_, Condition, Merge, Weighted,
