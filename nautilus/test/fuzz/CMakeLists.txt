@@ -51,6 +51,17 @@ function(_nautilus_fuzz_common target)
 			target_link_options(${target} PRIVATE -Wl,--build-id)
 		endif ()
 	endif ()
+	# the library functions of the extended grammar (EvalLibrary.hpp); without a plugin they are calls of the oracle
+	if (ENABLE_STD_PLUGIN)
+		target_link_libraries(${target} PRIVATE nautilus-std)
+		target_compile_definitions(${target} PRIVATE NAUTILUS_FUZZ_HAS_STD)
+	endif ()
+	if (ENABLE_BUILTIN_PLUGIN)
+		target_link_libraries(${target} PRIVATE nautilus-builtin)
+		target_compile_definitions(${target} PRIVATE NAUTILUS_FUZZ_HAS_BUILTIN)
+	endif ()
+	# Kind::LoadAs and StoreAs read and write the elements as another type; the interpreter does that in this code
+	target_compile_options(${target} PRIVATE -fno-strict-aliasing)
 	# the extension mode (EvalExtensions.hpp) uses the types of these plugins
 	if (ENABLE_SIMD_PLUGIN AND ENABLE_BUILTIN_PLUGIN)
 		target_link_libraries(${target} PRIVATE nautilus-simd nautilus-builtin)

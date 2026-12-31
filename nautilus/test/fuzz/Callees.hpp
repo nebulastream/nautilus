@@ -2,6 +2,7 @@
 
 #include "Types.hpp"
 #include <cstdint>
+#include <stdexcept>
 #include <type_traits>
 
 namespace nautilus::fuzz {
@@ -228,6 +229,56 @@ T calleePtrSwap(T* p, T v) noexcept {
 	const T old = *p;
 	*p = v;
 	return old;
+}
+
+/// What calleeMayThrow throws. Every peer has to pass it on to the caller of the kernel as it is.
+struct CalleeException : std::runtime_error {
+	CalleeException() : std::runtime_error("calleeMayThrow") {
+	}
+};
+
+/// A callee that is not noexcept, for Kind::CallMayThrow: calleeUnary, except that some arguments make it throw (none
+/// of type bool: half of the programs would end there).
+template <typename T>
+T calleeMayThrow(T x) {
+	bool throws = false;
+	if constexpr (std::is_floating_point_v<T>) {
+		throws = x >= T(2) && x < T(4);
+	} else if constexpr (!std::is_same_v<T, bool>) {
+		throws = (static_cast<std::make_unsigned_t<T>>(x) & 15u) == 5u;
+	}
+	if (throws) {
+		throw CalleeException();
+	}
+	return calleeUnary<T>(x);
+}
+
+/// The object of Kind::Scoped: its destructor stores a value, so whether, when and how often it ran is seen in the
+/// buffer.
+template <typename T>
+struct ScopeGuard {
+	T* target;
+	T value;
+	ScopeGuard(T* target, T value) noexcept : target(target), value(value) {
+	}
+	~ScopeGuard() {
+		*target = value;
+	}
+};
+
+/// The struct of Kind::LocalStruct.
+template <typename T>
+struct LocalPair {
+	T first;
+	T second;
+};
+
+/// Exchanges the fields of a struct on the stack of the kernel, which therefore has to be in memory at the call.
+template <typename T>
+void calleeExchange(LocalPair<T>* pair) noexcept {
+	const T first = pair->first;
+	pair->first = pair->second;
+	pair->second = first;
 }
 
 /// Structural shape of a callee, shared by the generator (Ast.hpp) and both
