@@ -293,6 +293,7 @@ test('the fallbacks agree with C where JavaScript differs', () => {
 		['std.rint_f64', [2.5], 2], ['std.rint_f64', [3.5], 4], ['std.rint_f64', [-0.5], -0], ['std.rint_f64', [-1.5], -2],
 		['std.rint_f64', [-Infinity], -Infinity], ['std.rint_f64', [NaN], NaN],
 		['std.pow_f64', [1, NaN], 1], ['std.pow_f64', [-1, Infinity], 1], ['std.pow_f64', [NaN, 0], 1],
+		['std.fmod_f64', [-5.5, 2], -1.5], ['std.fmin_f64', [NaN, 2], 2], ['std.fmax_f64', [-1, NaN], -1],
 		['std.copysign_f64', [3, -0], -3], ['std.copysign_f64', [-3, 0], 3],
 		['std.lround_f64', [-2.5], -3n], ['std.lrint_f64', [-2.5], -2n], ['std.lrint_f64', [NaN], -(2n ** 63n)],
 		// exact: 1 + 2^-52 squared minus its rounded value
