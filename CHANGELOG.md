@@ -62,6 +62,8 @@
 - The WebAssembly plugin (`ENABLE_WASM_PLUGIN`): a compiled module or its image as a WebAssembly module, and a
   JavaScript library that calls it with typed arrays, strings and numbers ([guide](docs/wasm.md),
   [example](plugins/wasm/example/README.md)).
+- Nautilus itself as WebAssembly, with a JavaScript API to compile functions in the browser and in Node, to WebAssembly
+  ([guide](docs/wasm-engine.md)).
 - The lint plugin (`ENABLE_LINT_PLUGIN`): clang-tidy checks for code that is traced wrongly or inefficiently (#625).
 - A Claude Code plugin for users of Nautilus (`tools/claude-plugin/`), and an MCP server that compiles, runs and explains
   kernels in the sandbox of the playground (`tools/playground/`).

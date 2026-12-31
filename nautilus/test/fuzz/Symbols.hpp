@@ -64,6 +64,8 @@ private:
 		add<T>("narrowReturn", &calleeNarrowReturn<T>);
 		add<T>("voidNoop", &calleeVoidNoop<T>);
 		add<T>("ptrSwap", &calleePtrSwap<T>);
+		add<T>("mayThrow", &calleeMayThrow<T>);
+		add<T>("exchange", &calleeExchange<T>);
 	}
 
 	template <typename T, typename R, typename... Args>

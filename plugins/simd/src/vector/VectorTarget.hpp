@@ -16,6 +16,7 @@ struct VectorTarget {
 		Avx2,   ///< AsmJit, 32-byte registers, masks are vectors
 		Avx512, ///< AsmJit, registers of up to 64 bytes and mask registers (F, BW, DQ and VL)
 		Llvm,   ///< LLVM lowers every operation itself, for the CPU it finds
+		Wasm,   ///< `v128` of WebAssembly, several for a wider vector, masks are vectors
 	};
 	Isa isa = Isa::None;
 	/// The bytes of the vectors the vectorizer uses; 0 if vectors do not pay on this target.
@@ -25,6 +26,8 @@ struct VectorTarget {
 	/// The CPU has no masked loads, compressing stores or gathers, and a step only a few rows: loops that need them are
 	/// slower with vectors, and the vectorizer leaves them alone.
 	bool slowLanes = false;
+	/// A lookup for each lane takes longer than the loop without vectors, whatever else is in it.
+	bool slowGathers = false;
 	/// `Memory`: the number of lanes from which a call costs less than an instruction for each lane. A function whose
 	/// vectors all have fewer is split into scalars, unless it has an `fma`, which is a call either way.
 	uint32_t callLanes = 0;
@@ -38,7 +41,7 @@ struct VectorTarget {
 	[[nodiscard]] bool legal(simd::VOp op, nir::TypeId elem, uint8_t flags, nir::TypeId from = nir::TypeId::Void) const;
 };
 
-/// The target of `backend` ("mlir", "asmjit", "tbc", "cpp") on this machine. `simd.isa` lowers it, for tests
+/// The target of `backend` ("mlir", "asmjit", "tbc", "cpp", "wasm") on this machine. `simd.isa` lowers it, for tests
 /// and measurements: it never names more than the CPU has.
 VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& options);
 

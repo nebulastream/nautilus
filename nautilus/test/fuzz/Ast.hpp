@@ -2,6 +2,7 @@
 
 #include "ByteReader.hpp"
 #include "Callees.hpp"
+#include "LibraryOps.hpp"
 #include "Types.hpp"
 #include <algorithm>
 #include <cstdint>
@@ -221,8 +222,84 @@ enum class Kind : uint8_t {
 	PtrVarMoveBy, // q += n or q -= n with the offset kid[0], reduced as that of PtrAdd and PtrSub
 	PtrVarCast,   // auto c = (U*)q; c += n; the value is (T*)c. q must stay where it is
 	// Enum domain only: static_cast<E>(static_cast<U>(kid[0])) with an integer type U.
-	EnumCast
+	EnumCast,
+	// The buffer as elements of another type U of at most the size of T (accessType and accessLane of imm): the element
+	// kid[0], read or written through a U*, at the offset of one of the U that it has room for. Not for bool. A float
+	// that is NaN is not read this way: which NaN an operation returns is not defined.
+	LoadAs,  // (T)((U*)kid[0])[lane]
+	StoreAs, // ((U*)kid[0])[lane] = (U)kid[1]; the value is that U, converted back to T
+	// The functions of nautilus/val_memcpy.hpp on elements of the buffer. The number of elements is as large as kid[2]
+	// asks for and the buffer (for memcpy: the distance of the two ranges) allows.
+	MemMove,    // memmove(kid[0], kid[1], n), or memcpy if flagOf; the value is *kid[0] afterwards
+	MemFill,    // memset(kid[0], byte, n elements), with n from kid[1]; the value is *kid[0] afterwards
+	MemCompare, // the sign of memcmp(kid[0], kid[1], n) as -1, 0 or 1 (converted to T). Integers only
+	// f(kid[1], kid[2]) with f = kid[0] != 0 ? mix : min, a pointer the kernel chooses at runtime. With flagOf, a
+	// pointer to a function that may throw.
+	CallIndirect,
+	// calleeMayThrow(kid[0]), which throws CalleeException for some arguments. That ends the program.
+	CallMayThrow,
+	// { ScopeGuard guard(kid[0], kid[1]); kid[2] }: the destructor of the guard stores kid[1] into the element, also
+	// when kid[2] throws.
+	Scoped,
+	// A struct on the stack of the kernel, with the fields kid[0] and kid[1]. imm says what happens to it, see
+	// LocalStructOp.
+	LocalStruct,
+	// The functions of LibraryOps.hpp; imm is the operation.
+	LibUnary,
+	LibBinary,
+	LibTernary, // floating point only
+	Overflow,   // integers only
+	// (u << k) | (u >> (width - k)) of the unsigned u = kid[0]: the rotation that a backend has to recognize. imm is k,
+	// from 1 to the width less one. Integers only.
+	ShiftRotate,
+	// A loop over n elements at p = kid[0] and q = kid[1], as many as the buffer has room for, with x = kid[2]; see
+	// ColumnLoopOp. The ranges may overlap. Its counter has 64 bits and nothing leaves it early, which is what the loop
+	// vectorizer and strength reduction look for, and what the loops of Kind::Loop hardly ever are. Not for bool.
+	ColumnLoop
 };
+
+/// The body of a Kind::ColumnLoop (in opOf(imm) an operator of the compound assignments, where it says `op`). Rows are
+/// kept if `q[i] < x`. The value is that of `acc`, which starts at x, or the number of rows that were appended.
+enum class ColumnLoopOp : uint8_t {
+	Update,    // p[i] = p[i] op x
+	Transform, // p[i] = q[i] op x
+	SumIf,     // if (kept) acc += q[i]
+	SumSelect, // acc = kept ? acc + q[i] : acc
+	Append     // if (kept) p[count++] = q[i]
+};
+inline constexpr uint32_t NUM_COLUMN_LOOP_OPS = 5;
+
+/// What Kind::LocalStruct does with its struct before it reads the result from it.
+enum class LocalStructOp : uint8_t {
+	Fields, // first ^ second for an integer or a bool, first - second for a float: both fields are read
+	Copy,   // copies the struct and overwrites the original; the value is the field of the copy
+	Escape  // passes the address to a native function, which exchanges the fields
+};
+inline constexpr uint32_t NUM_LOCAL_STRUCT_OPS = 3;
+
+/// The access of a LoadAs or StoreAs: the type U, and which U of the element.
+inline constexpr TypeId accessType(uint64_t imm) {
+	return static_cast<TypeId>(imm & 0xFF);
+}
+inline constexpr int accessLane(uint64_t imm) {
+	return static_cast<int>((imm >> 8) & 0xFF);
+}
+inline constexpr int typeSize(TypeId type) {
+	switch (type) {
+	case TypeId::I8:
+	case TypeId::U8:
+		return 1;
+	case TypeId::I16:
+	case TypeId::U16:
+		return 2;
+	case TypeId::I32:
+	case TypeId::U32:
+	case TypeId::F32:
+		return 4;
+	default:
+		return 8;
+	}
+}
 
 /// The fields of Node::imm of the nodes that work on variables and elements: the variable, a flag, and the operator of
 /// a compound assignment or a binary operation.
@@ -355,19 +432,26 @@ inline constexpr Kind BOOL_KINDS[] = {Kind::And,  Kind::Or,     Kind::Xor,  Kind
 /// The kinds that the extended grammar adds for a value of an integer type, a floating-point type and bool. Frequent
 /// ones are listed twice: a program needs an assignment before anything can be wrong with a variable.
 inline constexpr Kind EXT_INT_KINDS[] = {
-    Kind::Seq,          Kind::Seq,          Kind::VarSet,        Kind::VarSet,     Kind::VarStep,  Kind::VarAssign,
-    Kind::VarAssign,    Kind::VarAssignMem, Kind::VarMove,       Kind::VarSwap,    Kind::MemStep,  Kind::MemAssign,
-    Kind::MemAssignMem, Kind::MemBinary,    Kind::SelectMixed,   Kind::TruthNot,   Kind::TruthAnd, Kind::TruthOr,
-    Kind::TruthIf,      Kind::PtrDiff,      Kind::IndexedAssign, Kind::IndexedLoad};
-inline constexpr Kind EXT_FLOAT_KINDS[] = {Kind::Seq,          Kind::Seq,       Kind::VarSet,      Kind::VarSet,
-                                           Kind::VarStep,      Kind::VarAssign, Kind::VarAssign,   Kind::VarAssignMem,
-                                           Kind::VarMove,      Kind::VarSwap,   Kind::MemStep,     Kind::MemAssign,
-                                           Kind::MemAssignMem, Kind::MemBinary, Kind::SelectMixed, Kind::TruthNot,
-                                           Kind::TruthAnd,     Kind::TruthOr,   Kind::TruthIf,     Kind::PtrDiff};
-inline constexpr Kind EXT_BOOL_KINDS[] = {Kind::Seq,       Kind::Seq,       Kind::VarSet,       Kind::VarSet,
-                                          Kind::VarAssign, Kind::VarAssign, Kind::VarAssignMem, Kind::VarMove,
-                                          Kind::VarSwap,   Kind::MemAssign, Kind::MemAssignMem, Kind::MemBinary,
-                                          Kind::TruthIf,   Kind::While};
+    Kind::Seq,           Kind::Seq,         Kind::VarSet,       Kind::VarSet,     Kind::VarStep,
+    Kind::VarAssign,     Kind::VarAssign,   Kind::VarAssignMem, Kind::VarMove,    Kind::VarSwap,
+    Kind::MemStep,       Kind::MemAssign,   Kind::MemAssignMem, Kind::MemBinary,  Kind::SelectMixed,
+    Kind::TruthNot,      Kind::TruthAnd,    Kind::TruthOr,      Kind::TruthIf,    Kind::PtrDiff,
+    Kind::IndexedAssign, Kind::IndexedLoad, Kind::LoadAs,       Kind::LoadAs,     Kind::StoreAs,
+    Kind::StoreAs,       Kind::MemMove,     Kind::MemFill,      Kind::MemCompare, Kind::CallIndirect,
+    Kind::CallMayThrow,  Kind::Scoped,      Kind::LocalStruct,  Kind::LibUnary,   Kind::LibUnary,
+    Kind::LibBinary,     Kind::Overflow,    Kind::ShiftRotate,  Kind::ColumnLoop, Kind::ColumnLoop};
+inline constexpr Kind EXT_FLOAT_KINDS[] = {
+    Kind::Seq,          Kind::Seq,          Kind::VarSet,       Kind::VarSet,       Kind::VarStep,    Kind::VarAssign,
+    Kind::VarAssign,    Kind::VarAssignMem, Kind::VarMove,      Kind::VarSwap,      Kind::MemStep,    Kind::MemAssign,
+    Kind::MemAssignMem, Kind::MemBinary,    Kind::SelectMixed,  Kind::TruthNot,     Kind::TruthAnd,   Kind::TruthOr,
+    Kind::TruthIf,      Kind::PtrDiff,      Kind::LoadAs,       Kind::LoadAs,       Kind::StoreAs,    Kind::StoreAs,
+    Kind::MemMove,      Kind::MemFill,      Kind::CallIndirect, Kind::CallMayThrow, Kind::Scoped,     Kind::LocalStruct,
+    Kind::LibUnary,     Kind::LibUnary,     Kind::LibBinary,    Kind::LibTernary,   Kind::ColumnLoop, Kind::ColumnLoop};
+inline constexpr Kind EXT_BOOL_KINDS[] = {
+    Kind::Seq,          Kind::Seq,     Kind::VarSet,     Kind::VarSet,    Kind::VarAssign,    Kind::VarAssign,
+    Kind::VarAssignMem, Kind::VarMove, Kind::VarSwap,    Kind::MemAssign, Kind::MemAssignMem, Kind::MemBinary,
+    Kind::TruthIf,      Kind::While,   Kind::MemMove,    Kind::MemFill,   Kind::MemCompare,   Kind::CallIndirect,
+    Kind::CallMayThrow, Kind::Scoped,  Kind::LocalStruct};
 
 /// The operators of the compound assignments.
 inline constexpr Kind INT_ASSIGN_OPS[] = {Kind::Add, Kind::Sub, Kind::Mul, Kind::Div, Kind::Mod,
@@ -394,11 +478,19 @@ inline const char* extendedKids(Kind k) {
 	case Kind::PtrVarMoveBy:
 	case Kind::PtrVarCast:
 	case Kind::EnumCast:
+	case Kind::CallMayThrow:
+	case Kind::LibUnary:
+	case Kind::ShiftRotate:
 		return "v";
+	case Kind::LocalStruct:
+	case Kind::LibBinary:
+	case Kind::Overflow:
 	case Kind::Seq:
 	case Kind::TruthAnd:
 	case Kind::TruthOr:
 		return "vv";
+	case Kind::CallIndirect:
+	case Kind::LibTernary:
 	case Kind::SelectMixed:
 	case Kind::TruthIf:
 		return "vvv";
@@ -406,7 +498,10 @@ inline const char* extendedKids(Kind k) {
 	case Kind::MemStep:
 	case Kind::PtrVarSet:
 	case Kind::PtrVarMove:
+	case Kind::LoadAs:
 		return "p";
+	case Kind::StoreAs:
+	case Kind::MemFill:
 	case Kind::MemAssign:
 	case Kind::MemBinary:
 	case Kind::IndexedLoad:
@@ -415,7 +510,12 @@ inline const char* extendedKids(Kind k) {
 	case Kind::PtrDiff:
 		return "pp";
 	case Kind::IndexedAssign:
+	case Kind::Scoped:
 		return "pvv";
+	case Kind::MemMove:
+	case Kind::MemCompare:
+	case Kind::ColumnLoop:
+		return "ppv";
 	default: // the leaves, VarStep, VarSwap, PtrVarSwap and PtrVarStep
 		return "";
 	}
@@ -483,6 +583,41 @@ uint64_t extendedImm(Kind k, ByteReader& reader) {
 	case Kind::SelectMixed: {
 		const uint8_t choice = reader.byte();
 		return uint64_t(ALL_TYPES[(choice >> 1) % std::size(ALL_TYPES)]) | (uint64_t(choice & 1) << 8);
+	}
+	case Kind::LoadAs:
+	case Kind::StoreAs: {
+		TypeId fitting[std::size(ALL_TYPES)] = {};
+		uint32_t count = 0;
+		for (const TypeId type : ALL_TYPES) {
+			if (typeSize(type) <= static_cast<int>(sizeof(T))) {
+				fitting[count++] = type;
+			}
+		}
+		const uint8_t choice = reader.byte();
+		const TypeId type = fitting[choice % count];
+		const int lanes = static_cast<int>(sizeof(T)) / typeSize(type);
+		return uint64_t(type) | (uint64_t((choice / count) % static_cast<uint32_t>(lanes)) << 8);
+	}
+	case Kind::MemMove:
+	case Kind::CallIndirect:
+		return packOp(0, (reader.byte() & 1) != 0, Kind::Const);
+	case Kind::MemFill: { // the byte; an element of type bool may only hold 0 or 1
+		const uint8_t value = reader.byte();
+		return std::is_same_v<T, bool> ? value & 1 : value;
+	}
+	case Kind::LocalStruct:
+		return reader.byte() % NUM_LOCAL_STRUCT_OPS;
+	case Kind::LibUnary:
+		return static_cast<uint64_t>(pickLibUnary<T>(reader.byte()));
+	case Kind::LibBinary:
+		return static_cast<uint64_t>(pickLibBinary<T>(reader.byte()));
+	case Kind::Overflow:
+		return reader.byte() % NUM_OVERFLOW_OPS;
+	case Kind::ShiftRotate:
+		return 1 + reader.byte() % (sizeof(T) * 8 - 1);
+	case Kind::ColumnLoop: {
+		const uint32_t form = reader.byte() % NUM_COLUMN_LOOP_OPS;
+		return packOp(form, false, pickAssignOp<T>(reader));
 	}
 	default:
 		return 0;
@@ -1027,6 +1162,59 @@ void printExtended(const Ast& ast, const Node& n, std::string& out) {
 		return;
 	case Kind::EnumCast:
 		out += std::string("(enum)(") + typeName(static_cast<TypeId>(n.imm)) + ")(" + kid(0) + ")";
+		return;
+	case Kind::LoadAs:
+	case Kind::StoreAs: {
+		const std::string type = typeName(accessType(n.imm));
+		const std::string access = "((" + type + "*)(" + kid(0) + "))[" + std::to_string(accessLane(n.imm)) + "]";
+		out += n.kind == Kind::LoadAs ? access : "(" + access + " = (" + type + ")(" + kid(1) + "))";
+		return;
+	}
+	case Kind::MemMove:
+		out += std::string(flagOf(n.imm) ? "memcpy" : "memmove") + "(" + kid(0) + ", " + kid(1) + ", len(" + kid(2) +
+		       "))[0]";
+		return;
+	case Kind::MemFill:
+		out += "memset(" + kid(0) + ", " + std::to_string(n.imm) + ", len(" + kid(1) + "))[0]";
+		return;
+	case Kind::MemCompare:
+		out += "sign(memcmp(" + kid(0) + ", " + kid(1) + ", len(" + kid(2) + ")))";
+		return;
+	case Kind::CallIndirect:
+		out += std::string("(") + kid(0) + " != 0 ? &mix : &min)" + (flagOf(n.imm) ? "/*may throw*/" : "") + "(" +
+		       kid(1) + ", " + kid(2) + ")";
+		return;
+	case Kind::CallMayThrow:
+		out += "mayThrow(" + kid(0) + ")";
+		return;
+	case Kind::Scoped:
+		out += "{ on exit: " + element(0) + " = " + kid(1) + "; " + kid(2) + " }";
+		return;
+	case Kind::LocalStruct: {
+		constexpr const char* names[] = {"fields", "copy", "escape"};
+		out += std::string("struct:") + names[n.imm] + "{" + kid(0) + ", " + kid(1) + "}";
+		return;
+	}
+	case Kind::LibUnary:
+		out += std::string(libraryName(static_cast<LibUnary>(n.imm))) + "(" + kid(0) + ")";
+		return;
+	case Kind::LibBinary:
+		out += std::string(libraryName(static_cast<LibBinary>(n.imm))) + "(" + kid(0) + ", " + kid(1) + ")";
+		return;
+	case Kind::ShiftRotate:
+		out += "shift_rotl(" + kid(0) + ", " + std::to_string(n.imm) + ")";
+		return;
+	case Kind::ColumnLoop: {
+		constexpr const char* names[] = {"update", "transform", "sum_if", "sum_select", "append"};
+		out += std::string("column_") + names[varOf(n.imm)] + "[" + op + "](" + kid(0) + ", " + kid(1) + ", " + kid(2) +
+		       ")";
+		return;
+	}
+	case Kind::LibTernary:
+		out += "fma(" + kid(0) + ", " + kid(1) + ", " + kid(2) + ")";
+		return;
+	case Kind::Overflow:
+		out += std::string(libraryName(static_cast<OverflowOp>(n.imm))) + "(" + kid(0) + ", " + kid(1) + ")";
 		return;
 	default:
 		return;

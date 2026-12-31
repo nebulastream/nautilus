@@ -311,3 +311,5 @@ cmake --build build/c-api --target nautilus-c
 The [Rust API](rust-api.md) is a complete binding. Generators of bindings can read the headers as they are. `plugins/c-api/test/rust` is an example for Rust with
 bindgen; `-DENABLE_C_API_RUST_TEST=ON` adds it to the tests. The few `static inline` functions, such as
 `nautilus_string_ref`, only fill in a struct, which a binding does itself.
+
+The [WebAssembly engine](wasm-engine.md) has an API for JavaScript.

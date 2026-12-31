@@ -1,4 +1,7 @@
 #include "nautilus/wasm/wasm.hpp"
+#include "IfConversion.hpp"
+#include "LoopFunctions.hpp"
+#include "VectorWriter.hpp"
 #include "WasmLowering.hpp"
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
@@ -24,6 +27,8 @@ const char* typeName(ValueType type) {
 		return "i64";
 	case ValueType::F32:
 		return "f32";
+	case ValueType::V128:
+		return "v128";
 	default:
 		return "f64";
 	}
@@ -88,6 +93,20 @@ Module compileImpl(const engine::CompiledModule& compiled, const SymbolNamer& na
 
 } // namespace
 
+/// The stack of a module for which loops may use some of it.
+static constexpr uint32_t MINIMUM_STACK = 4096;
+
+passes::ExtensionTarget detail::extensionTarget() {
+	passes::ExtensionTarget target;
+	target.keepsType = [](nir::TypeId type) {
+		return VectorWriter::isVector(type);
+	};
+	target.lowersOp = [](uint16_t op) {
+		return VectorWriter::writes(op);
+	};
+	return target;
+}
+
 Module detail::prepareAndLower(const nir::Module& module, const Options& options) {
 	// as every backend does it: what the plugins require of a module before it is lowered (the hints of the
 	// specialization plugin go away, the vectors of the SIMD plugin become scalars), then the extensions that are left
@@ -99,11 +118,20 @@ Module detail::prepareAndLower(const nir::Module& module, const Options& options
 	passes::PipelineReport report;
 	const auto prepared = manager.run(module, context, report);
 	const auto& ready = prepared ? *prepared : module;
+	const auto finish = [&](const nir::Module& legal) {
+		// a memory that the host supplies may be empty, one that the module defines has a page
+		const auto converted = convertIfs(legal, {.readableNull = !options.importMemory});
+		const auto& straight = converted ? *converted : legal;
+		// the loops need some bytes of a stack, which the host may not have
+		const auto outlined =
+		    options.importMemory || options.stackSize < MINIMUM_STACK ? std::nullopt : outlineLoops(straight);
+		return lower(outlined ? *outlined : straight, options);
+	};
 	if (!passes::usesExtensions(ready)) {
-		return lower(ready, options);
+		return finish(ready);
 	}
 	try {
-		return lower(passes::legalizeExtensions(ready, passes::ExtensionTarget {}), options);
+		return finish(passes::legalizeExtensions(ready, extensionTarget()));
 	} catch (const passes::UnsupportedExtension& e) {
 		throw WasmError("extension", e.what());
 	}
