@@ -6,6 +6,9 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#if defined(__APPLE__)
+#include <dlfcn.h>
+#endif
 #if defined(__GLIBC__)
 #include <cstring>
 #include <dlfcn.h>
@@ -166,7 +169,18 @@ SymbolNamer linkSymbolNamer() {
 		if (auto name = nameInObject(address)) {
 			return name;
 		}
-		return direct(address);
+		auto name = direct(address);
+#if defined(__APPLE__)
+		// the implementation of a function of the C library in another library of the system: `_platform_strlen`
+		constexpr std::string_view internal = "_platform_";
+		if (name && name->starts_with(internal)) {
+			auto standard = name->substr(internal.size());
+			if (::dlsym(RTLD_DEFAULT, standard.c_str()) == address) {
+				return standard;
+			}
+		}
+#endif
+		return name;
 	};
 }
 
