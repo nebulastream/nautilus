@@ -31,6 +31,7 @@ Presets (`CMakePresets.json`) build into `build/<preset>`:
 | `asan`, `tsan` | sanitizers, MLIR included; built with `-O1`, which compiles in about 30% less time than `-O3` |
 | `nocompiler` | `ENABLE_COMPILER=OFF`, interpreted only (a CI leg) |
 | `bench` | `ENABLE_BENCHMARKS=ON` |
+| `wasm` | Nautilus itself as WebAssembly: the C API and the JavaScript API; needs an activated Emscripten SDK (`docs/wasm-engine.md`) |
 
 ```bash
 cmake --preset dev
@@ -123,7 +124,7 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 | `plugins/rust/` | the Rust API on the C API (`docs/rust-api.md`); `-DENABLE_RUST_PLUGIN=ON` with `-DENABLE_C_API_SHARED_LIBRARY=ON` tests it |
 | `third_party/asmjit/` | vendored AsmJit 1.25 with Nautilus patches, marked `[Nautilus]`; `NAUTILUS.md` there names the upstream commit and lists the patches |
 | `third_party/xxhash/` | vendored xxHash (XXH3-128 for the NIR structural hash) |
-| `plugins/` | `c-api`, `std`, `simd`, `builtin`, `specialization`, `inlining`, `callsites`, `gpu`, `profiling`, `cache` and `wasm` (off by default, on in the presets), `lint` (clang-tidy checks, off by default), each with its own tests |
+| `plugins/` | `c-api`, `std`, `simd`, `builtin`, `specialization`, `inlining`, `callsites`, `gpu`, `profiling`, `cache` and `wasm` (off by default, on in the presets), `lint` (clang-tidy checks, off by default), each with its own tests; `wasm/engine` is the build of Nautilus itself for WebAssembly |
 | `nautilus/test/` | tests (§3, `nautilus/test/README.md`), `common/` the harness, `data/` reference dumps, `benchmark/`, `fuzz/` |
 | `docs/` | user documentation; `docs/options.md` lists every option, `docs/diagnostics.md` every diagnostic code, `docs/vectorization.md` explains `simd.vectorize`. The target `nautilus-doc-examples` compiles every C++ and C example (`tools/doc-check/doc-examples.py` describes the annotations) |
 | `tools/` | playground (web UI, and an MCP server with the tools `compile`, `stages`, `run`, `benchmark`, `explain`: `tools/playground/README.md`), `tools/agent/` (`affected-tests`: the test targets for changed files), `tools/ci/` (`run-tests.sh <directory>`: the tests of a build directory in parallel, each part with its own `TMPDIR`; `clang-tidy-changed.sh <build directory>`: clang-tidy on the changed lines; `check-option-defaults.py`: the defaults that the code reads options with against the registry), stencil generator for `tbc`, perf helpers, `nir-opt` (`nautilus-nir-opt`: read, verify, print, hash NIR), `nir-run` (`nautilus-nir-run`: compile `.nir` with a NIR backend and run its `; run` directives), `gpu-validate` (validation of the GPU plugin on hardware) |

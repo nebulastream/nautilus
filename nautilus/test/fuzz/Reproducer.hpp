@@ -105,13 +105,13 @@ std::string literalArray(const std::array<T, M>& values) {
 /// a kernel without a result has to leave behind.
 template <typename T, size_t M, typename Expected, typename... Args>
 std::string callAsJson(const std::array<T, M>& memory, const std::tuple<Args...>& args, const Expected& expected,
-                       bool throws) {
+                       const char* throws) {
 	std::string out = "{\"function\": \"execute\", \"args\": [{\"buffer\": \"" + std::string(typeSuffix<T>()) +
 	                  "\", \"values\": " + literalArray<T, M>(memory) + "}";
 	std::apply([&](const auto&... arg) { ((out += ", " + jsonQuote(literal(arg))), ...); }, args);
 	out += "], \"expect\": ";
-	if (throws) {
-		out += "{\"throws\": \"ArithmeticException\"}";
+	if (throws != nullptr) {
+		out += "{\"throws\": " + jsonQuote(throws) + "}";
 	} else if constexpr (std::is_same_v<Expected, std::array<T, M>>) {
 		out += "{\"buffers\": [" + literalArray<T, M>(expected) + "]}";
 	} else {
@@ -177,7 +177,7 @@ inline void writeReproducer(const Reproducer& reproducer, const std::string& sig
 /// before the peer compiles the kernel, so there is one for a compile that throws as well.
 template <typename Config, typename Kernel, typename T, size_t M, typename Expected, typename... Args>
 void captureReproducer(const Config& config, const Kernel& kernel, const std::array<T, M>& memory,
-                       const std::tuple<Args...>& args, const Expected& expected, bool throws) {
+                       const std::tuple<Args...>& args, const Expected& expected, const char* throws) {
 	if (reproducerPrefix().empty()) {
 		return;
 	}

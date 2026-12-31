@@ -1,0 +1,96 @@
+; Lifetimes: values that are needed again after a branch back, next to values of the same type that are computed in
+; between. A backend that gives both the same register or local loses the first.
+nir 1.0
+
+; %1 is used only behind the loop. A backend may order the exit of the loop before its body, on either side of the branch
+func export @behindLoop : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = mul %0, 1000:i64
+  br ^b1(0:i64, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = cmp.lt.s %3, %0
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = mul %3, 7:i64
+  %8 = bxor %7, %3
+  %9 = add %4, %8
+  %10 = add %9, %7
+  %11 = add %3, 1:i64
+  br ^b1(%11, %10)
+^b3:
+  %13 = add %1, %4
+  ret %13
+}
+; run @behindLoop(0) = 0
+; run @behindLoop(1) = 1000
+; run @behindLoop(5) = 5134
+
+func export @behindLoopNegated : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = mul %0, 1000:i64
+  br ^b1(0:i64, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = cmp.le.s %0, %3
+  condbr %5, ^b3, ^b2
+^b2:
+  %7 = mul %3, 7:i64
+  %8 = bxor %7, %3
+  %9 = add %4, %8
+  %10 = add %9, %7
+  %11 = add %3, 1:i64
+  br ^b1(%11, %10)
+^b3:
+  %13 = add %1, %4
+  ret %13
+}
+; run @behindLoopNegated(0) = 0
+; run @behindLoopNegated(5) = 5134
+
+; %1 is used in the inner loop, and needed again in every iteration of the outer one
+func export @inBothLoops : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = mul %0, %1
+  br ^b1(0:i64, 0:i64)
+^b1(%4: i64, %5: i64):
+  %6 = cmp.lt.s %4, %0
+  condbr %6, ^b2, ^b6
+^b2:
+  br ^b3(0:i64, %5)
+^b3(%9: i64, %10: i64):
+  %11 = cmp.lt.s %9, %1
+  condbr %11, ^b4, ^b5
+^b4:
+  %13 = mul %9, %4
+  %14 = add %13, %2
+  %15 = add %10, %14
+  %16 = add %9, 1:i64
+  br ^b3(%16, %15)
+^b5:
+  %18 = mul %4, 3:i64
+  %19 = add %10, %18
+  %20 = add %4, 1:i64
+  br ^b1(%20, %19)
+^b6:
+  ret %5
+}
+; run @inBothLoops(0, 4) = 0
+; run @inBothLoops(3, 4) = 171
+
+; the parameters change places in every iteration
+func export @swap : (i64, i64, i64) -> i64 {
+^b0(%0: i64, %1: i64, %2: i64):
+  br ^b1(%0, %1, 0:i64)
+^b1(%4: i64, %5: i64, %6: i64):
+  %7 = cmp.lt.s %6, %2
+  condbr %7, ^b2, ^b3
+^b2:
+  %9 = add %6, 1:i64
+  br ^b1(%5, %4, %9)
+^b3:
+  %11 = mul %4, 10:i64
+  %12 = add %11, %5
+  ret %12
+}
+; run @swap(1, 2, 0) = 12
+; run @swap(1, 2, 1) = 21
+; run @swap(1, 2, 2) = 12

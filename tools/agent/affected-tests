@@ -64,6 +64,7 @@ ALL = sorted({EXECUTION, PROGRAM, TRACING_UNIT, VALUE, COMMON, NIR, EXTENSION}
 FORMAT_CHECK = "./format.sh"
 DOC_CHECK = "python3 tools/doc-check/doc-check.py"
 RUST_TEST = "ctest --test-dir build/<ENABLE_RUST_PLUGIN=ON> -R nautilus-rust-tests --output-on-failure  # docs/rust-api.md"
+WASM_TEST = "cmake --preset wasm && cmake --build --preset wasm && ctest --preset wasm  # docs/wasm-engine.md"
 RUST_BINDINGS = "plugins/rust/bindgen/generate.sh --check"
 PLAYGROUND_TEST = "npm --prefix tools/playground/server test"
 DOC_EXAMPLES = "cmake --build build/dev --target nautilus-doc-examples"
@@ -90,6 +91,8 @@ RULES = [
     # the Rust API: the crate, and the C headers that its bindings are made of
     (r"^plugins/rust/", [], [RUST_TEST]),
     (r"^plugins/[^/]+/include/nautilus/c/|^plugins/rust/bindgen/", [], [RUST_BINDINGS, RUST_TEST]),
+    # the build for WebAssembly, which needs Emscripten
+    (r"^plugins/wasm/(engine|src|include)/", [], [WASM_TEST]),
     # the library, by subsystem
     (r"^nautilus/src/nautilus/nir/", [NIR, EXECUTION, PROGRAM], []),
     (r"^nautilus/src/nautilus/tracing/nir/", [C_API], []),
@@ -138,6 +141,8 @@ PLUGIN_PATH = re.compile(r"^plugins/([^/]+)/")
 
 
 def plugin_targets(path):
+    if path.startswith("plugins/wasm/engine/"):
+        return []  # not in a build for this machine: WASM_TEST
     m = PLUGIN_PATH.match(path)
     if m is None or m.group(1) not in PLUGINS:
         return None
@@ -224,7 +229,7 @@ def self_test():
         (["plugins/simd/include/nautilus/simd.hpp"], ["nautilus-simd-nir-tests", "nautilus-simd-tests"], [FORMAT_CHECK]),
         (["plugins/cache/src/Cache.cpp"], ["nautilus-cache-tests", "nautilus-cache-gpu-tests"], [FORMAT_CHECK]),
         (["plugins/wasm/src/WasmLowering.cpp"], ["nautilus-nir-wasm", "nautilus-wasm-example", "nautilus-wasm-plugin-tests",
-                                                    "nautilus-wasm-tests"], [FORMAT_CHECK]),
+                                                    "nautilus-wasm-tests"], [FORMAT_CHECK, WASM_TEST]),
         (["plugins/lint/src/LintModule.cpp"], ["nautilus-lint-tests"], [FORMAT_CHECK]),
         (["nautilus/test/nir-tests/compat/0.4.0/calls.nart"], [EXECUTION], []),
         (["nautilus/test/val-tests/ValueTest.cpp"], [VALUE], [FORMAT_CHECK]),
@@ -234,6 +239,7 @@ def self_test():
         (["nautilus/test/data/nir-conformance/a.nir"], [NIR], []),
         (["plugins/rust/nautilus-jit/src/val.rs"], [], [RUST_TEST]),
         (["plugins/simd/include/nautilus/c/simd.h"], ["nautilus-simd-nir-tests", "nautilus-simd-tests"], [FORMAT_CHECK, RUST_BINDINGS, RUST_TEST]),
+        (["plugins/wasm/engine/src/WasmBackend.cpp"], [], [FORMAT_CHECK, WASM_TEST]),
         (["AGENTS.md"], [], [DOC_CHECK]),
         (["docs/getting-started.md"], [], [DOC_EXAMPLES]),
         (["docs/plans/nautilus-0.4/00-overview.md"], [], []),

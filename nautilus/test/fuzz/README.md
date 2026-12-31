@@ -19,6 +19,8 @@ bug because every generated program is fully defined by construction.
 | `Ast.hpp`          | Tagged AST, depth/node-budgeted generator (templated on the value type, plus a bespoke enum-domain generator), and a pretty printer. |
 | `EvalNative.hpp`   | Independent C++ ground-truth interpreter (the oracle), templated on the value type, plus a bespoke enum-domain oracle. |
 | `EvalNautilus.hpp` | Walks the same AST emitting `val<T>` ops for tracing/compilation; plus a bespoke enum-domain evaluator. |
+| `Callees.hpp`      | The native functions and structs that the programs use. |
+| `LibraryOps.hpp`, `EvalLibrary.hpp` | The functions of the `std` and `builtin` plugins in the extended grammar: the operations with their oracle, and the traced side. |
 | `Harness.hpp`      | Shared differential check (`checkOne`/`runOne`) used by both drivers; dispatches each input to the right `T` and kernel signature shape (see "Kernel signature space"). |
 | `Reproducer.hpp`, `Symbols.hpp` | The pre-SSA NIR image and the call of a finding, and the names of the callees in it (see "Reproducing in the playground"). |
 | `FuzzMain.cpp`     | `LLVMFuzzerTestOneInput`: coverage-guided libFuzzer entry point. |
@@ -305,12 +307,12 @@ arithmetic, comparisons, casts, and loads/stores are fuzzed identically to
 the rest of the value domain -- following the same well-defined-by-construction
 principle as everything else here.
 
-This domain still deliberately simplifies two other surfaces raised in
-nebulastream/nautilus#357: there is one buffer of one element type `T` (no
-type-punned/mixed-width access), and no aliasing between distinct pointers
-(there's only ever one buffer to point into). Compounding pointer arithmetic
-(the third surface #357 identifies) is covered below; the other two are
-left as follow-up work.
+There is one buffer of one element type `T`. The other surfaces that
+nebulastream/nautilus#357 names are covered: compounding pointer arithmetic
+below, and accesses of another type and width, and ranges that overlap, by
+`LoadAs`/`StoreAs`, `MemMove` and `ColumnLoop` of the
+[extended grammar](#extended-grammar). Pointers into two different buffers are
+not generated.
 
 * **`Load`/`Store`**: `kid[0]` (both) is a *pointer-domain* node (see below),
   `kid[1]` (`Store` only) is a value-domain node. `Load` yields `*ptr`; `Store`
@@ -422,6 +424,32 @@ is found too.
   move. `PtrDiff` is `p - q`.
 * **`IndexedLoad`/`IndexedAssign`**: `p[*q]` and `p[*q] op= x`, where the index
   is an element that the program sets to a value in bounds right before.
+* **Memory as another type**: `LoadAs` and `StoreAs` access an element through a
+  `U*`, for every `U` that is not larger than `T`, at each `U` that fits into the
+  element. A float element that is NaN reads as 0: which NaN an operation returns
+  is not defined, so its bytes may differ between backends. For the same reason
+  there is no `MemCompare` over floats.
+* **Memory as bytes**: `MemMove` (`memmove`, or `memcpy` with a length that keeps
+  the ranges apart), `MemFill` (`memset`), `MemCompare` (the sign of `memcmp`) of
+  `val_memcpy.hpp`. Lengths are computed at runtime and may be 0.
+* **Calls**: `CallIndirect` calls through a `val<R(*)(Args...)>` that a branch
+  assigned, of a type with or without `noexcept`. `CallMayThrow` calls a function
+  that throws `CalleeException` for some arguments. The oracle then ends with the
+  exception, every peer has to throw the same one, and the buffer has to hold the
+  stores that were done until then.
+* **Objects on the stack**: `LocalStruct` writes, copies and passes a
+  `val<Struct>`. `Scoped` evaluates its last kid in the scope of a `val` of a
+  struct whose destructor stores into the buffer, so the harness sees whether it
+  ran, how often and in which order, also when a call threw.
+* **Library functions**: `LibUnary`, `LibBinary` and `LibTernary` are the bit and
+  math functions of `val_std` that are exact (no `sin` or `pow`), `Overflow` the
+  checked arithmetic of the `builtin` plugin. MLIR replaces them with intrinsics, the
+  other backends call them. Without the plugins they are calls of the oracle.
+* **Shapes for the optimizer**: `ShiftRotate` writes a rotation with two shifts.
+  `ColumnLoop` is a loop over the elements with a 64-bit counter and no early
+  exit, in the forms that the vectorizer, strength reduction and the factored
+  selects of `asmjit` look for (update, transform, filtered sums, append). A
+  `Kind::Loop` tests its break signal in every iteration, so it is none of them.
 
 The guards of the [soundness model](#soundness-model) apply to all of these:
 divisors and shift amounts are the same as those of the binary operators, and
@@ -543,7 +571,8 @@ Some backends run more:
 
 `nautilus-fuzz-replay` ends with a line `optimizations applied:` that sums the statistics counters of these passes over
 the programs it compiled. A 0 there means that the peer for the pass compared two equal
-compiles.
+compiles. `asmjit.lowering.rotations` and `factoredSelects`, and `simd.vectorize`, were 0 in 20,000 programs until the
+extended grammar had `ShiftRotate` and `ColumnLoop`.
 
 The interpreter runs uncompiled (`engine.Compilation=false`), so the IR pipeline
 never runs for it and it contributes a single `default` peer.
@@ -842,7 +871,9 @@ The files are written before a peer compiles the kernel, so a peer that kills
 the process leaves them as well. A finding of the interpreter has no NIR; the JSON says so in `unavailable`. For a
 program that computes with the address of its buffer (`Kind::PtrToInt`) the
 expected value holds in the fuzzer's process only; its JSON has a `note` that
-says so.
+says so. The runner has the functions of `Symbols.hpp` only. It refuses the
+image of a program that also calls others, such as `memcpy` or the destructor
+of `Kind::Scoped`; replay the input of such a finding instead.
 
 ### Regression inputs
 
@@ -856,6 +887,7 @@ the program before and after such a change, and re-encode the input if it moved.
 | Input | Finding |
 |---|---|
 | `mlir-canonicalizer-dead-loop.bin` | MLIR's canonicalizer did not terminate on a loop it had made unreachable; the inliner's canonicalizer now has a rewrite bound (`MLIRPassManager.cpp`). |
+| `interpreted-break-loop-frame.bin` | Not a bug of the library: `Break()` unwinds an interpreted loop body, and the evaluator left the frame of an explicit `While` on its stack, so the enclosing loop read the wrong index and accumulator (`LoopFrameScope` in `EvalNautilus.hpp`). |
 
 ## Known findings
 

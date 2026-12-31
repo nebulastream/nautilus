@@ -680,6 +680,59 @@ void addExtendedSeeds(std::vector<Seed>& seeds, TypeId root) {
 		}
 		add("indexed-load", [](X& e) { e.node(Kind::IndexedLoad).ptrVar(1).constant(T(4)); });
 	}
+	// memory as bytes, calls and objects on the stack
+	const int noexceptCall = 0, throwingCall = 1;
+	add("memcpy", [](X& e) { e.node(Kind::MemMove, {1}).ptrVar(1).mem().constant(T(1)); });
+	add("memmove", [](X& e) { e.node(Kind::MemMove, {0}).ptrVar(1).mem().constant(T(1)); });
+	add("memset", [](X& e) { e.node(Kind::MemFill, {1}).ptrVar(1).constant(T(1)); });
+	add("call-indirect", [&](X& e) { e.node(Kind::CallIndirect, {noexceptCall}).var(0).var(1).var(2); });
+	add("call-indirect-throwing", [&](X& e) { e.node(Kind::CallIndirect, {throwingCall}).var(0).var(1).var(2); });
+	add("scoped", [](X& e) { e.node(Kind::Scoped).mem().var(0).plain(Kind::Load).mem(); });
+	for (int form = 0; form < static_cast<int>(NUM_LOCAL_STRUCT_OPS); ++form) {
+		add("struct-" + std::to_string(form), [&](X& e) { e.node(Kind::LocalStruct, {form}).var(0).var(1); });
+	}
+	if constexpr (!isBool) {
+		// the guard has to store on the way out of the kernel, and nothing after the call may run
+		add("scoped-throw", [](X& e) {
+			e.node(Kind::Seq)
+			    .node(Kind::Scoped)
+			    .mem()
+			    .var(0)
+			    .node(Kind::CallMayThrow)
+			    .constant(isInteger ? T(5) : T(3));
+			e.plain(Kind::Store).ptrVar(1).constant(T(7));
+		});
+		add("may-throw", [](X& e) { e.node(Kind::CallMayThrow).var(0); });
+		for (const int access : {0, 3, 9}) { // the type of the access, and which one of the element
+			add("load-as-" + std::to_string(access), [&](X& e) { e.node(Kind::LoadAs, {access}).mem(); });
+			add("store-as-" + std::to_string(access),
+			    [&](X& e) { e.node(Kind::Seq).node(Kind::StoreAs, {access}).mem().var(0).plain(Kind::Load).mem(); });
+		}
+		for (int form = 0; form < static_cast<int>(NUM_COLUMN_LOOP_OPS); ++form) {
+			add("column-" + std::to_string(form),
+			    [&](X& e) { e.node(Kind::ColumnLoop, {form, X::op(op)}).mem().mem().var(0); });
+		}
+		constexpr int unary = static_cast<int>(isInteger ? std::size(INT_LIB_UNARY) : std::size(FLOAT_LIB_UNARY));
+		constexpr int binary = static_cast<int>(isInteger ? std::size(INT_LIB_BINARY) : std::size(FLOAT_LIB_BINARY));
+		for (int f = 0; f < unary; ++f) {
+			add(std::string("lib-") + libraryName(pickLibUnary<T>(static_cast<uint8_t>(f))),
+			    [&](X& e) { e.node(Kind::LibUnary, {f}).var(0); });
+		}
+		for (int f = 0; f < binary; ++f) {
+			add(std::string("lib-") + libraryName(pickLibBinary<T>(static_cast<uint8_t>(f))),
+			    [&](X& e) { e.node(Kind::LibBinary, {f}).var(0).var(1); });
+		}
+	}
+	if constexpr (isInteger) {
+		add("memcmp", [](X& e) { e.node(Kind::MemCompare).mem().ptrVar(1).constant(T(4)); });
+		add("shift-rotate", [](X& e) { e.node(Kind::ShiftRotate, {2}).var(0); });
+		for (int f = 0; f < static_cast<int>(NUM_OVERFLOW_OPS); ++f) {
+			add(std::string("lib-") + libraryName(static_cast<OverflowOp>(f)),
+			    [&](X& e) { e.node(Kind::Overflow, {f}).var(0).constant(std::numeric_limits<T>::max()); });
+		}
+	} else if constexpr (!isBool) {
+		add("lib-fma", [](X& e) { e.node(Kind::LibTernary).var(0).var(1).var(2); });
+	}
 }
 
 /// An enum of the underlying type of E, where shape byte @p which selects E.

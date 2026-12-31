@@ -20,9 +20,13 @@
 #include <functional>
 #include <random>
 #include <utility>
-#if defined(__unix__) || defined(__APPLE__)
+#ifdef __EMSCRIPTEN__
+#include <unistd.h>
+#define NAUTILUS_TEST_GUARDED_ARRAY
+#elif defined(__unix__) || defined(__APPLE__)
 #include <sys/mman.h>
 #include <unistd.h>
+#define NAUTILUS_TEST_GUARDED_ARRAY
 #endif
 
 namespace nautilus::compiler {
@@ -77,6 +81,12 @@ uint64_t callCounted(Executable& code, const std::vector<uint64_t>& args) {
 }
 
 uint64_t call(Executable& code, const VectorKernel& kernel, bool returnsDouble, const std::vector<uint64_t>& args) {
+#ifdef __EMSCRIPTEN__
+	// a function pointer needs the exact types of the kernel there
+	uint64_t result = 0;
+	REQUIRE(code.getGenericInvocable("kernel")->invokeRaw(args.data(), args.size(), &result));
+	return result;
+#endif
 	if (kernel.args.back() == Arg::F64Bound) {
 		return returnsDouble ? callCounted<double, double>(code, args) : callCounted<uint64_t, double>(code, args);
 	}
@@ -85,11 +95,14 @@ uint64_t call(Executable& code, const VectorKernel& kernel, bool returnsDouble, 
 
 /// The names of the backends of this build.
 std::vector<std::string> backends() {
-	return testing::availableBackends({"tbc", "asmjit", "mlir", "cpp"});
+	return testing::availableBackends({"tbc", "asmjit", "mlir", "cpp", "wasm"});
 }
 
 /// The values of `simd.isa` that make a difference on a backend.
 std::vector<std::string> instructionSets(const std::string& backend) {
+	if (backend == "wasm") {
+		return {"auto", "calls", "scalar"};
+	}
 #if defined(__aarch64__) || defined(_M_ARM64)
 	const char* other = "neon";
 #else
@@ -178,7 +191,57 @@ std::string check(const VectorKernel& kernel, const std::string& backendName, co
 	return note;
 }
 
-#if defined(__unix__) || defined(__APPLE__)
+#ifdef __EMSCRIPTEN__
+
+/// An array with bytes behind it that nobody may change. WebAssembly has no pages that cannot be touched, only an end
+/// of the memory: one of the arrays is there, another one in each run.
+class GuardedArray {
+public:
+	GuardedArray() : number_(count_++ % ARRAYS), bytes_(SIZE + GUARD, std::byte {0x5A}) {
+	}
+	GuardedArray(const GuardedArray&) = delete;
+	GuardedArray& operator=(const GuardedArray&) = delete;
+
+	static constexpr size_t ARRAYS = 6;
+	/// Chooses the array that ends with the memory.
+	static void atTheEnd(size_t number) {
+		chosen_ = number;
+	}
+	[[nodiscard]] std::byte* last(size_t bytes) const {
+		return (number_ == chosen_ ? endOfMemory() : const_cast<std::byte*>(bytes_.data()) + SIZE) - bytes;
+	}
+	[[nodiscard]] std::byte* forbidden() const {
+		return endOfMemory() + 64;
+	}
+	[[nodiscard]] bool isIntact() const {
+		return std::all_of(bytes_.begin() + SIZE, bytes_.end(), [](std::byte b) { return b == std::byte {0x5A}; });
+	}
+
+private:
+	static constexpr size_t SIZE = 4096, GUARD = 256;
+
+	/// The end of the memory, with SIZE bytes in front of it that belong to this class.
+	static std::byte* endOfMemory() {
+		static std::byte* end = nullptr;
+		const auto size = [] {
+			return reinterpret_cast<std::byte*>(__builtin_wasm_memory_size(0) * 65536);
+		};
+		while (end != size()) {
+			auto* const first = static_cast<std::byte*>(sbrk(0));
+			REQUIRE(sbrk(std::max<intptr_t>(size() - first, SIZE)) == first);
+			if (sbrk(0) == size() && size() - first >= static_cast<ptrdiff_t>(SIZE)) {
+				end = size();
+			}
+		}
+		return end;
+	}
+
+	inline static size_t count_ = 0, chosen_ = 0;
+	size_t number_;
+	std::vector<std::byte> bytes_;
+};
+
+#elif defined(NAUTILUS_TEST_GUARDED_ARRAY)
 
 /// An array that ends where memory that cannot be touched begins, and with `size` a whole page starts there too.
 class GuardedArray {
@@ -202,6 +265,12 @@ public:
 	/// An address that faults.
 	[[nodiscard]] std::byte* forbidden() const {
 		return base_ + 2 * page_ + 64;
+	}
+	static constexpr size_t ARRAYS = 1;
+	static void atTheEnd(size_t) {
+	}
+	[[nodiscard]] static bool isIntact() {
+		return true; // a page that cannot be written
 	}
 
 private:
@@ -264,7 +333,7 @@ TEST_CASE("random vectorized loops on every backend") {
 	}
 }
 
-#if defined(__unix__) || defined(__APPLE__)
+#ifdef NAUTILUS_TEST_GUARDED_ARRAY
 
 // Any access that the original loop does not make faults: every array ends at a page that is not mapped, the arrays
 // that only kept rows use end with the last kept row, and the pointers of the other rows lead nowhere.
@@ -327,6 +396,7 @@ func export @kernel : (ptr, ptr, ptr, ptr, ptr, i64) -> i64 {
 						const GuardedArray column, values, addresses, targets, stores, out;
 						std::mt19937_64 random(5);
 						for (int run = 0; run < 150; ++run) {
+							GuardedArray::atTheEnd(static_cast<size_t>(run) / 2 % GuardedArray::ARRAYS);
 							const size_t rows = random() % 150, dense = random() % 101;
 							std::vector<int32_t> a(rows);
 							size_t kept = 0, end = 0; // the number of kept rows, and the row behind the last of them
@@ -372,6 +442,9 @@ func export @kernel : (ptr, ptr, ptr, ptr, ptr, i64) -> i64 {
 							REQUIRE(got == kept);
 							REQUIRE(std::equal(wantStores.begin(), wantStores.end(), ps));
 							REQUIRE(std::equal(wantOut.begin(), wantOut.end(), po));
+							for (const auto* array : {&column, &values, &addresses, &targets, &stores, &out}) {
+								REQUIRE(array->isIntact());
+							}
 						}
 					}
 				}

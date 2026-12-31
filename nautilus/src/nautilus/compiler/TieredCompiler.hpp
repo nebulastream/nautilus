@@ -256,6 +256,16 @@ private:
 	[[nodiscard]] std::shared_ptr<engine::details::FunctionTable> makeFunctionTable(engine::details::ModuleState& owner,
 	                                                                                const nir::Module& module) const;
 
+	/// Whether there are two tiers. A WebAssembly program has no thread to compile the second one: it always compiles
+	/// with the tier-1 backend, and does not contain the code for promotions.
+	[[nodiscard]] bool promotes() const {
+#ifdef __EMSCRIPTEN__
+		return false;
+#else
+		return config_.backgroundPromotion;
+#endif
+	}
+
 	CompilationPipeline pipeline_;
 	engine::TieredCompilationConfig config_;
 	/// Created with the compiler, starts its first worker with the first job. Shared with the promotion controls of

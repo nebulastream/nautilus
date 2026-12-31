@@ -18,6 +18,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 | `cache` | finds the code of a module again, in memory and on disk (`docs/cache-plugin.md`; `ENABLE_CACHE_PLUGIN`, off by default, on in the presets) |
 | `wasm` | WebAssembly modules from compiled modules (`docs/wasm.md`; `ENABLE_WASM_PLUGIN`, off by default, on in the presets) |
 | `lint` | clang-tidy checks of the C++ code of users, no runtime library (`plugins/lint/README.md`; `ENABLE_LINT_PLUGIN`, off by default, needs `libclang-<version>-dev`) |
+| `wasm/engine` | the build of Nautilus itself for WebAssembly: the backend `wasm`, and a JavaScript API on the C API (`docs/wasm-engine.md`; with Emscripten only) |
 
 - **The C API of a plugin** is `nautilus/c/<plugin>.h`, and its source is added with `nautilus_plugin_c_api()`, which exists
   if `c-api` is built. The recorder is `nautilus/src/nautilus/tracing/nir/ModuleRecorder.hpp` in the core, a part of the tracer.
@@ -147,9 +148,15 @@ the runtime.
 
 Not a backend: it reads the SSA NIR that a compiled module keeps (as `saveModule` does) and writes a binary for another
 engine. `plugins/wasm/src/WasmLowering.hpp` describes the lowering, `WasmWriter.hpp` has the opcodes and encodings.
+Two passes run right before it, `IfConversion.*` (small ifs become `select`) and `LoopFunctions.*` (long loops become
+functions, because an engine cannot replace the code of a running call); `VectorWriter.*` writes the operations `simd.*`.
 
 - **Every operation is written by hand** in `WasmLowering.cpp`: a new operation of NIR needs a case in `emitExpression`, and
   in `movable` if it reads no memory and cannot throw. A value that `movable` allows is computed where its user is.
+- **Small `if`s are replaced before the lowering** (`IfConversion.cpp`): the engines keep every branch of the binary. What a side
+  may do is in `costOf`; an operation that can trap, call or be noticed does not belong there.
+- **Long loops are functions of their own** (`LoopFunctions.cpp`): engines do not replace the code of a call that is running, so
+  a loop returns after a number of iterations and is called again. Measure the first call of a function, not only the later ones.
 - **Narrow integers are kept zero-extended.** What can set an upper bit is masked (`mask`), and what needs the sign extends
   first (`emitSigned`).
 - **A `ptr` is an `i64` inside a function in both modes**, unless only the lower 32 bits of it are read. `analyzeWidths` finds
@@ -188,3 +195,32 @@ engine. `plugins/wasm/src/WasmLowering.hpp` describes the lowering, `WasmWriter.
   methods that call the operations by name (`plugins/extension.rs`; a composed operation if one is not enough, 04 §3.3.1). What may throw is an intrinsic of the plugin instead.
 - Tests run each case on every backend that the library has (`tests/common/mod.rs`). A library with MLIR finds more:
   the lowerings of the plugins are used there only.
+
+## The engine in WebAssembly
+
+`plugins/wasm/engine` adds no operations; it makes the core run in WebAssembly, with the preset `wasm` and an activated Emscripten SDK.
+
+| Path | Content |
+|---|---|
+| `plugins/wasm/engine/cmake/NautilusEngine.cmake` | what has to be set before the libraries are defined: none of the backends of the core, WebAssembly exceptions |
+| `plugins/wasm/engine/src/WasmBackend.cpp` | the backend `wasm`: lowers with `WasmLowering.cpp` (`HostProcess`: addresses are constants), instantiates the binary on the memory and stack of the program (a 64-bit memory, or a 32-bit one if the program is linked with `-sMEMORY64=2`, as the package is), and puts its functions into the function table. Their indices are the function pointers; they are reserved before the lowering and given back with the executable |
+| `plugins/wasm/engine/js/` | the JavaScript API, by hand on the exported C API, and its types. Everything that is specific to the ABI is in the helpers at the top of `index.mjs` |
+| `plugins/wasm/engine/CMakeLists.txt` | the package `nautilus-engine`, and the options that every program with Nautilus links with |
+| `plugins/wasm/engine/test/` | the tests of the JavaScript API, of its types (`tsc -p plugins/wasm/engine/test`), and that tracing C++ fails with an explanation |
+
+- A change of the API needs `index.mjs`, `index.d.mts`, a case in both tests and `docs/wasm-engine.md`.
+- A value of JavaScript (`any`) is a handle in compiled code (`handles` in `index.mjs`). Whoever makes one has to be in a
+  call of compiled code, which frees it, or pin it. A closure in `index.mjs` that lives as long as compiled code must not
+  hold the callback that built it; the test with `--expose-gc` notices.
+- `f.object()` is a proxy whose reads and calls wait for their type (`Reference`). A new operation that can change what
+  JavaScript sees, or that may not run, has to call `settle()` first; the test "in the same order" compares with JavaScript.
+- No exception of JavaScript may unwind compiled code: `addCallback` catches it, and the call throws it again. C++ exceptions
+  pass through compiled code (`NativeUnwind`).
+- The tests of the C API and the `.nir` run programs of the core run there too (`ctest --preset wasm`), as targets of
+  `plugins/wasm/engine/test`. `nautilus-nir-run` calls the functions through `invokeRaw` of the backend.
+- The module `nautilus-engine` exports the functions of the C API that `index.mjs` names, and contains what they need. Look at
+  the size of `nautilus-engine.wasm` after a change: a new use of the C API can link a part of the core that was left out.
+- The core knows only two things of this build: C++ functions cannot be traced (`CompilationPipeline::compileToIR`), and
+  nothing is promoted in the background (`TieredCompiler.cpp`). Keep it at that: what Emscripten lacks goes to `compat/`,
+  and tests to `plugins/wasm/engine/test`.
+- A function pointer must be called with the exact signature of its function: a cast that adds or drops parameters traps.
