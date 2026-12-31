@@ -100,6 +100,27 @@ TEST_CASE("Paths with different values alive are not merged") {
 }
 #endif
 
+/// The loop is left in its first iteration, which only the conversion finds out: until then the first difference is
+/// that of a loop variable, and afterwards that of a constant.
+static val<int32_t> subtractTwiceFromConstant(val<int32_t> x) {
+	val<int32_t> left = 20;
+	val<int32_t> flag = 1;
+	while (true) {
+		left = left - 1;
+		if (flag == 1) {
+			left = left - 1;
+			break;
+		}
+		x = x + 1;
+	}
+	return x + left;
+}
+
+PROGRAM_TEST("regressions/subtractTwiceFromConstant", subtractTwiceFromConstant) {
+	REQUIRE(f(0) == 18); // was 22: 20 - (-1 + -1)
+	REQUIRE(f(-18) == 0);
+}
+
 PROGRAM_TEST("regressions/store_mising_downcast-gh_#90", store_missing_downcast) {
 	unsigned int value = 0;
 	f(&value);
