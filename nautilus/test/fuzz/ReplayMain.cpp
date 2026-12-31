@@ -256,10 +256,10 @@ int builtinCorpus() {
 	std::printf("OK: %d generated programs agreed across all backends + interpreter", iterations);
 	if (nautilus::fuzz::edgeArithmeticMode()) {
 		// the interpreter is left out of this mode (Harness.hpp, activeConfigs)
-		std::printf(" [edge arithmetic: the interpreter left out; %llu programs threw "
-		            "ArithmeticException on every peer, as the oracle expects]",
-		            static_cast<unsigned long long>(nautilus::fuzz::oracleThrowCount()));
+		std::printf(" [edge arithmetic: the interpreter left out]");
 	}
+	std::printf(" [%llu programs threw on every peer what the oracle throws]",
+	            static_cast<unsigned long long>(nautilus::fuzz::oracleThrowCount()));
 	if (toleratedFindings > 0) {
 		std::printf(" (%d known findings tolerated, see README.md \"Known findings\")", toleratedFindings);
 	}

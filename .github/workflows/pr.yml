@@ -73,12 +73,11 @@ jobs:
           # The iOS-safe closure path: tbc hands out native function
           # pointers via libffi static trampolines instead of dyncall callbacks,
           # so no runtime-executable memory is allocated. Built nowhere else, so
-          # without this leg the configuration silently rots. The same holds for && and || that short-circuit, which
-          # only the tracing sees: the two do not touch each other and share a leg.
+          # without this leg the configuration silently rots.
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
-            flags: '-DENABLE_FFI_CLOSURES=ON -DENABLE_SHORT_CIRCUIT_BOOL=ON'
+            flags: '-DENABLE_FFI_CLOSURES=ON'
           - os: 'macos-26'
             cc: 'clang'
             cxx: 'clang++'
@@ -552,6 +551,42 @@ jobs:
         shell: bash
         run: |
           ./build/nautilus/test/fuzz/nautilus-nir-fuzz-replay nautilus/test/fuzz/corpus-nir
+  wasm:
+    runs-on: ubuntu-24.04
+    if: ${{ github.event.action != 'labeled' || github.event.label.name == '0.4' }}
+    name: WebAssembly (C API)
+    env:
+      EMSDK_VERSION: "7.0.5"
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v4
+      - name: get cmake
+        uses: lukka/get-cmake@latest
+      - name: Install Emscripten
+        shell: bash
+        run: |
+          git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          cd "$RUNNER_TEMP/emsdk"
+          ./emsdk install "$EMSDK_VERSION"
+          ./emsdk activate "$EMSDK_VERSION"
+      - name: cmake
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          cmake --preset wasm
+      - name: build
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          cmake --build --preset wasm
+      - name: check the types of the JavaScript API
+        run: npx --yes --package typescript@6.0.3 tsc -p plugins/wasm/engine/test
+      - name: test the C API, the JavaScript API and the .nir programs
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          ctest --preset wasm -j4
+
   latency-corpus:
     runs-on: ubuntu-24.04
     if: ${{ github.event.action != 'labeled' || github.event.label.name == '0.4' }}

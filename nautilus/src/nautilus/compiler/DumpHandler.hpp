@@ -1,7 +1,6 @@
 #pragma once
 #include "nautilus/JITCompiler.hpp"
 #include "nautilus/options.hpp"
-#include <filesystem>
 #include <functional>
 #include <map>
 #include <string_view>
@@ -24,10 +23,6 @@ private:
 	[[nodiscard]] bool dumpToFile() const;
 	const engine::Options& options;
 	const CompilationUnitID& id;
-	/// The folder of the dump files, resolved only when an option `dump.*` is set: resolving it queries the
-	/// environment and builds a path, which a compile without dumps, the common one, must not pay for twice.
-	std::filesystem::path rootPath;
-	bool hasRootPath = false;
 	/// Set by the first dump that is written to a file, which creates the folder.
 	mutable bool folderCreated = false;
 	mutable std::map<std::string, std::string> generatedFilesByType;

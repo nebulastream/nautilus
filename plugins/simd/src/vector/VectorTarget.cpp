@@ -62,7 +62,7 @@ bool VectorTarget::fits(simd::Shape shape) const {
 	case Isa::Avx512:
 		return shape.lanes >= 4 && size <= 64;
 	default:
-		return isa == Isa::Llvm || isa == Isa::Memory;
+		return isa == Isa::Llvm || isa == Isa::Memory || isa == Isa::Wasm;
 	}
 }
 
@@ -73,6 +73,13 @@ bool VectorTarget::legal(VOp op, TypeId elem, uint8_t flags, TypeId from) const 
 	if (isa == Isa::Llvm) {
 		return (op != VOp::Scatter || flags == 0) && op != VOp::Min && op != VOp::Max &&
 		       (op != VOp::Reduce || !nir::isFloat(elem));
+	}
+	if (isa == Isa::Wasm) {
+		// (the float to integer casts saturate, and there are none to narrow integers)
+		const auto kind = nir::castKind(flags);
+		return op != VOp::Fma && op != VOp::Scatter && !(op == VOp::Insert && elem == TypeId::Bool) &&
+		       !(op == VOp::Cast && (kind == nir::CastKind::FpToSi || kind == nir::CastKind::FpToUi) &&
+		         nir::sizeOf(elem) < 4);
 	}
 	const uint32_t size = nir::sizeOf(elem);
 	const bool wide = size >= 4, mask = elem == TypeId::Bool, avx512 = isa == Isa::Avx512,
@@ -152,6 +159,12 @@ VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& opt
 	} else if (backend == "mlir") {
 		target.isa = Isa::Llvm;
 		target.vectorizesItself = true;
+	} else if (backend == "wasm") {
+		// not a matter of this machine: the instructions are part of WebAssembly
+		target.isa = Isa::Wasm;
+		target.bytes = 64;
+		target.slowLanes = false;
+		target.slowGathers = wanted != "calls"; // (which is for tests)
 	} else if (backend == "asmjit") {
 		target.isa = isa;
 	} else {

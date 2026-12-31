@@ -3,6 +3,9 @@ include(GNUInstallDirs)
 
 add_library(nautilus-wasm)
 target_sources(nautilus-wasm PRIVATE
+        src/IfConversion.cpp
+        src/LoopFunctions.cpp
+        src/VectorWriter.cpp
         src/WasmLowering.cpp
         src/wasm.cpp)
 
@@ -16,7 +19,18 @@ target_include_directories(nautilus-wasm PRIVATE
 
 target_link_libraries(nautilus-wasm PUBLIC nautilus)
 
+if (ENABLE_SIMD_PLUGIN)
+    # the vector operations are instructions on `v128`
+    target_link_libraries(nautilus-wasm PRIVATE nautilus-simd-nir)
+    target_compile_definitions(nautilus-wasm PRIVATE NAUTILUS_WASM_VECTORS)
+endif ()
+
 add_library(${PROJECT_NAME}::nautilus-wasm ALIAS nautilus-wasm)
+
+if (EMSCRIPTEN)
+    # plugins/wasm/engine uses the lowering in the program itself; the tool, its tests and the example are for a machine
+    return()
+endif ()
 
 # nautilus-nir-wasm: NIR text or an image to a WebAssembly binary
 add_executable(nautilus-nir-wasm tools/nir-wasm.cpp)

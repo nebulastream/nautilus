@@ -426,6 +426,11 @@ public:
 
 	// Destroys the object and frees its storage. For trivially-destructible types the dtor call is elided.
 	~val() {
+#ifdef ENABLE_TRACING
+		if (!tracing::inTracer() && value_ptr.value == nullptr) {
+			return; // constructed in an operand of `&&` or `||` that was skipped
+		}
+#endif
 		if constexpr (!std::is_trivially_destructible_v<ValueType>) {
 			[[maybe_unused]] const OneSite site {*this};
 			unregister_destructor();

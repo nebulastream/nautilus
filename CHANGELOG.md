@@ -22,6 +22,9 @@
   right after `compile()` (`engine.tiered.promotion=hot`, the new default; `engine.tiered.hotThreshold`). A module whose
   functions are not called stays on tier 0, and `waitForPromotion()` right after `compile()` has nothing to wait for.
   `engine.tiered.promotion=eager` or `promote()` promote the module as before.
+- The CMake option `ENABLE_SHORT_CIRCUIT_BOOL` is gone. The option `tracing.shortCircuit=true` of an engine or a module
+  makes `&&` and `||` skip their right operand, without a branch of the tracer and also in interpreted functions
+  ([migration](docs/migration-0.3-to-0.4.md#short-circuit-evaluation)).
 - An installed Nautilus with the `mlir` backend looks for MLIR and warns if it is missing.
 - `engine.compilation=false` works in the documented spelling, not only as `engine.Compilation`.
 - Compiled code touches every page of a large stack frame, so that one that does not fit ends at the guard page of the
@@ -42,7 +45,8 @@
 - Specialized variants: a hot function is also compiled for the integer arguments that steered it, and a handle runs
   that code after it checked the arguments (`engine.tiered.specialize`, `engine.tiered.maxVariants`,
   `CompiledModule::functionStatus`, `promote(name)`). With the specialization plugin, also for the sign of an argument.
-- Explicit control flow: `If`, `While`, `For` (`nautilus/control_flow.hpp`).
+- Explicit control flow: `If`, `While`, `For` (`nautilus/control_flow.hpp`). With the module option
+  `tracing.requireExplicitControlFlow`, a native branch on a `val` is an error (`NAUT-T010`).
 - Loop attributes: `For` and `While` take a `LoopAttributes` (`nautilus_set_loop_attributes` in C), with which one loop
   asks for vector code or refuses it, promises that its accesses do not overlap, and says how often LLVM should unroll
   it ([control-flow.md](docs/control-flow.md#explicit-control-flow)). A native `for` or `while` says the same with
@@ -61,6 +65,8 @@
 - The WebAssembly plugin (`ENABLE_WASM_PLUGIN`): a compiled module or its image as a WebAssembly module, and a
   JavaScript library that calls it with typed arrays, strings and numbers ([guide](docs/wasm.md),
   [example](plugins/wasm/example/README.md)).
+- Nautilus itself as WebAssembly, with a JavaScript API to compile functions in the browser and in Node, to WebAssembly
+  ([guide](docs/wasm-engine.md)).
 - The lint plugin (`ENABLE_LINT_PLUGIN`): clang-tidy checks for code that is traced wrongly or inefficiently (#625).
 - A Claude Code plugin for users of Nautilus (`tools/claude-plugin/`), and an MCP server that compiles, runs and explains
   kernels in the sandbox of the playground (`tools/playground/`).

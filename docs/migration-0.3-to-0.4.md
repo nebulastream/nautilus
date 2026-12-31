@@ -17,6 +17,7 @@ plugin.
 | sets `engine.backend=bc`, `ENABLE_BC_BACKEND` or a `bc.*` option | use `tbc` |
 | sets `engine.tiered.backgroundPromotion` | use `engine.tiered.promotion` |
 | waits for tier 1 after `compile()` (`waitForPromotion()`, a benchmark of optimized code) | functions are promoted when they are hot: set `engine.tiered.promotion=eager` or call `promote()` first, see [engine.md](engine.md#policy) |
+| is built with `ENABLE_SHORT_CIRCUIT_BOOL` | set the option `tracing.shortCircuit=true`, see [Short-circuit evaluation](#short-circuit-evaluation) |
 | parses trace or IR dumps | the text format is new, see [graphs.md](graphs.md) |
 | writes GPU kernels | on a host without a GPU, set `gpu.device=cpu`; the launch then runs the whole grid, not one thread; see [gpu.md, "Coming from 0.3"](gpu.md#coming-from-03) |
 | uses `val_base` | use `val_view` or `any_val`, see [Vals behind val_base](#vals-behind-val_base) |
@@ -50,6 +51,20 @@ of the body of a loop.
 - Constructors and destructors with side effects run once more per move, as in C++.
 - A struct that can be neither moved nor copied cannot be returned by name or stored in a `std::vector<val<S>>` any more.
   Use a `val<S*>`, or pass a reference to the `val<S>`.
+
+## Short-circuit evaluation
+
+The CMake option `ENABLE_SHORT_CIRCUIT_BOOL` does not exist any more, and CMake warns that it is unused. Set
+`tracing.shortCircuit=true` on the engine or the module instead:
+
+<!-- example: given engine::Options options -->
+```cpp
+options.setOption("tracing.shortCircuit", true);
+```
+
+`a && b` is a `val<bool>` in every build, and can be kept. Two things differ from the operators of C++: plain C++ code in
+the right operand always runs, and `nativeBool && v` evaluates `v`. See
+[val-type.md](val-type.md#short-circuit-evaluation).
 
 ## Vals behind `val_base`
 

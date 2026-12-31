@@ -38,7 +38,7 @@ uint32_t FunctionConverter::convertUnwind(uint32_t b, uint32_t cleanupOffset) {
 
 Ref FunctionConverter::simplify(Inst& ni) {
 	using namespace semantics;
-	const auto op = static_cast<Op>(ni.op);
+	auto op = static_cast<Op>(ni.op);
 	const auto type = static_cast<TypeId>(ni.type);
 	auto isC = [&](Ref r) {
 		return isConstRef(r);
@@ -76,6 +76,7 @@ Ref FunctionConverter::simplify(Inst& ni) {
 			if (isTemp(other) && temps_[other].kind == Kind::Inst &&
 			    combines(op, static_cast<Op>(temps_[other].inst.op))) {
 				combineConstants(ni);
+				op = static_cast<Op>(ni.op); // a difference became the sum with the negated constant
 			}
 		}
 		if (type == TypeId::Ptr) {

@@ -17,8 +17,6 @@ set. `nautilus/test/README.md` has the details.
   that caused it. Reviewers diff the files separately.
 - **Every changed file must be explained** by the change: read the diff of
   each. An unexpected change is a bug, not a dump to update.
-- Short-circuit builds (`-DENABLE_SHORT_CIRCUIT_BOOL=ON`) use sibling files
-  named `<name>.shortcircuit.nir`; update them with that configuration.
 - Use an optimized build without coverage or sanitizers: inlining decides which
   copies are recorded, so another configuration can give another trace.
 

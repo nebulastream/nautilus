@@ -989,8 +989,10 @@ public:
 			const uint64_t folded = MaskFolder::applies(in.functionInsts(f)) ? MaskFolder(fn, out).run() : 0;
 			context.changes += folded;
 			if (target.isa == VectorTarget::Isa::Memory) {
+#ifdef NAUTILUS_VECTORS_IN_MEMORY
 				removeDead(fn);
 				context.changes += moveVectorsToMemory(fn, out);
+#endif
 			} else {
 				context.changes += Legalizer(fn, out, target).run();
 			}

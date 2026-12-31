@@ -69,6 +69,10 @@ function(nautilus_add_test target)
             EXTRA_ARGS --allow-running-no-tests)
 endfunction()
 
+if (EMSCRIPTEN)
+    return() # plugins/wasm/engine/test has the tests that can run there
+endif ()
+
 add_subdirectory(benchmark)
 add_subdirectory(common)
 add_subdirectory(program-tests)

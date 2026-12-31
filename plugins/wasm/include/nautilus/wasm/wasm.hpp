@@ -93,7 +93,8 @@ private:
 	std::string code_;
 };
 
-enum class ValueType : uint8_t { I32, I64, F32, F64 };
+/// (V128 is only in functions with vectors as parameters, which JavaScript cannot call.)
+enum class ValueType : uint8_t { I32, I64, F32, F64, V128 };
 
 /// The type of a function of the binary. A narrow integer is an `i32` that holds it extended as its NIR signature
 /// says, a `bool` is 0 or 1, and a `ptr` is an `i32`, or an `i64` with `Options::memory64`.

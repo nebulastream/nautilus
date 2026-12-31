@@ -33,7 +33,8 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
 - **The cost of a `val<T>`** outside a trace is one thread-local test per constructor and operator: its reference is 0,
   which its holder (`ValueRefHolder`) does not count, so holder and destructor fold away. Keep it so: what a constructor needs
   while tracing goes behind one out-of-line call (`holdCopy`, `holdConstant`), not into the header. Do not mark those
-  calls or the traced branches cold: the compiler may merge calls there, and a tag is the address of its call.
+  calls or the traced branches cold: the compiler may merge calls there, and a tag is the address of its call. For the
+  same reason an assignment writes the native value also while tracing (`traceAssignment`).
 - **The size of a `val<T>`** is that of the value and a reference of 4 bytes: 8 bytes up to `val<int32_t>`, 16 up to a
   pointer (`ValIntrospectionTest.cpp` checks it). `StaticValueRefHolder<Type>` therefore does not store the type of the
   traced value; only the value of an extension type has one that is known at run time (`TypedValueRefHolder`). There are no
@@ -92,7 +93,7 @@ What to keep in mind when changing the tracer:
 ## `&&` and `||` (`traceShortCircuit`, `traceShortCircuitEnd`)
 
 With `tracing.shortCircuit` (off by default: the operator is then `traceBinaryOp` of both operands, and no marker is
-recorded) the compiled code skips the right operand of `&&` and `||`. The operators of `val<T>` are overloads, so C++
+recorded) the right operand of `&&` and `||` is skipped as in C++. The option is the only switch. The operators of `val<T>` are overloads, so C++
 evaluates both operands while tracing. `details::ShortCircuitOperand` (val_bool.hpp), the parameter of the left operand, is constructed when the
 left operand is evaluated, which C++17 guarantees to be before the right one. Its constructor records the *marker*, a
 `var` that copies the left operand, and the operator then calls `traceShortCircuitEnd` with the marker and the right
@@ -111,7 +112,13 @@ operand. Everything recorded in between is the right operand.
   assign the marker and record on until their snapshot is a recorded one, like any two paths.
 - The split truncates and appends to a block that may be older than an open checkpoint, with records that are newer than
   it, so `FlatTrace::rollback` undoes it. `ShortCircuitTracingTest.cpp` runs it with `tracing.forceConstructRestarts`.
-- With `ENABLE_SHORT_CIRCUIT_BOOL` none of this runs: the built-in operators call `traceBool` per operand.
+- A value that is made in the split operand and used behind the join does not dominate its use. Temporaries do that:
+  C++ destroys them at the end of the full expression. `FlatTrace::operandThatIsUsedLater` looks for one in a finished
+  trace that has such a branch, and the function fails with `NAUT-T011`.
+- **Interpreted functions** have no trace. `ShortCircuitOperand::skip` installs a tracer that ignores every operation
+  (`OperandSkip.cpp`) if the left operand decides, until the operator is called. `Module.hpp` says per call whether the
+  function's module has the option (`InterpretedShortCircuit`). A `val` that makes storage or runs native code on its own
+  has to ask `skipsOperand()`, as `val<Class>` does.
 
 ## Features of the tracer
 
@@ -134,6 +141,11 @@ operand. Everything recorded in between is the right operand.
   A native loop has no header while its body is recorded, so `annotateLoop` records an operation where it is called
   (`loop.attributes`, pre-SSA only), which merges, replays and rolls back like every other one. The conversion finds
   the loop: the tracer never decides which loop a block is in.
+- **Explicit control flow only** (`tracing.requireExplicitControlFlow`). `traceBool` fails (`NAUT-T010`), so every scope,
+  the function and regions included, is optimistic, runs once and needs no checkpoint. Only constructs and regions take a
+  snapshot, their key: call stack and static values, without the alive values. A key that is met twice is a native loop
+  around the construct and fails (`rejectImplicitLoop`); without this check `while (true) { If(c, Return) }` would be
+  traced forever.
 - **The C API records without tracing** (`nir/ModuleRecorder.*`): `FunctionRecorder` drives a `NirTracer` whose function scope is
   optimistic, and opens and closes the constructs itself with the helpers of `traceIf`/`traceLoop` (`emitBranch`, `jumpTo`).
   A change to the records those emit is a change to both; `nautilus-c-api-tests` covers the recorder.
