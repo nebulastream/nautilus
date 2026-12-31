@@ -37,4 +37,8 @@ unset(_nautilus_use_external_spdlog)
 
 include("${CMAKE_CURRENT_LIST_DIR}/nautilus-targets.cmake")
 
+# Whether this build of Nautilus makes objects ahead of time, with nautilus_add_aot_library() (docs/aot.md).
+set(nautilus_AOT_OBJECTS "@NAUTILUS_AOT_OBJECTS@")
+include("${CMAKE_CURRENT_LIST_DIR}/NautilusAot.cmake")
+
 check_required_components(nautilus)

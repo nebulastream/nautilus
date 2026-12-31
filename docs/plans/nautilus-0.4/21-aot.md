@@ -400,7 +400,7 @@ Each is one PR against `nautilus-0.4` or its successor, in this order; A1 and A2
 | A3 | **`aot::emit` for modules without bindings and intrinsics.** Eligibility and `NAUT-A` codes, policy `linker`, native personality, object profile `linkable`, header. **Done**, §6.4 | a test links an emitted object into an executable *that does not link `nautilus`* and calls it; exceptions of a callee reach `catch` |
 | A4 | **Bindings.** The context pass, and the `symbols` mode. **Done**, §6.5 | two instances of one object with different bindings run concurrently under TSan |
 | A5 | **Intrinsics and plugin runtimes.** `IntrinsicInfo::linkName`; runtime libraries of `std`, `builtin` and `simd`. **Done**, §6.6 | the program tests that use those plugins pass ahead of time (§6.1) |
-| A6 | **Build integration.** `nautilus_add_aot_library`, `nautilus-aot`, installed CMake package with `nautilus::rt`; `docs/aot.md` with a compiled example; C API entry points | a project outside the tree builds with the installed package; `nautilus-doc-examples` builds the guide |
+| A6 | **Build integration.** `nautilus_add_aot_library`, `nautilus-aot`, installed CMake package with `nautilus::rt`; `docs/aot.md` with a compiled example; C API entry points. **Done**, §6.7 | a project outside the tree builds with the installed package; `nautilus-doc-examples` builds the guide |
 | A7 | **More targets.** ELF AArch64, Mach-O AArch64 | A3's tests on the ARM and macOS legs |
 | A8 | **C++ source output** (§4.9) | the AOT stage of the program tests passes with `cpp` |
 
@@ -560,6 +560,20 @@ says differently:
   has several names, `dladdr` returns any, such as `__libc_free` or `fmaxf32x`. The namer takes the link name of a
   registered intrinsic first, then the shortest public name that the dynamic linker binds to the address.
 - **Still JIT only:** `val<std::string>`, the containers and the streams (§6.2), whose functions are in templates.
+
+### 6.7 A6 as built
+
+- **`nautilus_add_aot_library`** (`cmake/NautilusAot.cmake`) is the same function in the tree and in the installed package. It
+  takes a generator or an image; the plugins that a generator links are not known to CMake, so the runtime libraries of
+  plugins are named with `RUNTIMES`. `nautilus_AOT_OBJECTS` says whether the installed Nautilus can make objects.
+- **`nautilus-aot`** (`tools/aot/`) reads images, artifacts and the text form, and has the operations of `std`, `simd`,
+  `builtin` and `specialization`.
+- **The test `package-consumer`** installs the build and uses all of it from a project outside the tree.
+- **C API:** `nautilus/c/aot.h` with `nautilus_executable_emit_object` and `nautilus_ir_emit_object`. The functions
+  `<name>$call`, which the C API adds for its own calls, are made internal first, so that they are neither in the header
+  nor symbols of the object.
+- **Rust:** `Executable::emit_object`. Functions that Rust code calls with `invoke` have names of the crate's own, which
+  include the signature and are no link symbols; such modules are refused.
 
 ## 7. Later: hybrid AOT and JIT
 

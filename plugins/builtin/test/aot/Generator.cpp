@@ -3,6 +3,7 @@
 #include <exception>
 #include <nautilus/Engine.hpp>
 #include <nautilus/aot/Emit.hpp>
+#include <nautilus/builtin/int128/int128.hpp>
 #include <nautilus/builtin/plugin.hpp>
 
 using namespace nautilus;
@@ -17,12 +18,16 @@ int main(int argc, char** argv) {
 		engine.setSymbolNamer(aot::linkSymbolNamer());
 		engine.setSymbolResolver(dlSymbolResolver());
 		auto module = engine.createModule("wide");
-		module.registerFunction("scale", +[](val<int64_t> x, val<int64_t> by, val<int64_t> divisor) {
-			return static_cast<val<int64_t>>((val<__int128>(x) * val<__int128>(by) / val<__int128>(divisor)).low());
-		});
-		module.registerFunction("rest", +[](val<int64_t> x, val<int64_t> by, val<int64_t> divisor) {
-			return static_cast<val<int64_t>>((val<__int128>(x) * val<__int128>(by) % val<__int128>(divisor)).low());
-		});
+		module.registerFunction(
+		    "scale", +[](val<int64_t> x, val<int64_t> by, val<int64_t> divisor) {
+			    return static_cast<val<int64_t>>(
+			        (val<detail::int128_t>(x) * val<detail::int128_t>(by) / val<detail::int128_t>(divisor)).low());
+		    });
+		module.registerFunction(
+		    "rest", +[](val<int64_t> x, val<int64_t> by, val<int64_t> divisor) {
+			    return static_cast<val<int64_t>>(
+			        (val<detail::int128_t>(x) * val<detail::int128_t>(by) % val<detail::int128_t>(divisor)).low());
+		    });
 		aot::emit(module.compile()).writeTo(argv[1]);
 	} catch (const std::exception& e) {
 		std::fprintf(stderr, "%s\n", e.what());

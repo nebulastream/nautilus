@@ -67,6 +67,7 @@ FORMAT_CHECK = "./format.sh"
 DOC_CHECK = "python3 tools/doc-check/doc-check.py"
 RUST_TEST = "ctest --test-dir build/<ENABLE_RUST_PLUGIN=ON> -R nautilus-rust-tests --output-on-failure  # docs/rust-api.md"
 WASM_TEST = "cmake --preset wasm && cmake --build --preset wasm && ctest --preset wasm  # docs/wasm-engine.md"
+PACKAGE_TEST = "ctest --test-dir build/<preset> -R package-consumer --output-on-failure"
 RUST_BINDINGS = "plugins/rust/bindgen/generate.sh --check"
 PLAYGROUND_TEST = "npm --prefix tools/playground/server test"
 DOC_EXAMPLES = "cmake --build build/dev --target nautilus-doc-examples"
@@ -134,6 +135,8 @@ RULES = [
     (r"^plugins/simd/test/(data/|VectorLLVMIR)", ["nautilus-simd-llvm-ir-test"], []),
     (r"^plugins/inlining/test/(data/|LLVMIR)", ["nautilus-inlining-llvm-ir-test"], []),
     # tools and vendored code
+    (r"^(tools/aot/|cmake/NautilusAot|cmake/NautilusPluginRuntime)", [*AOT, "nautilus-aot-tool-tests"], [PACKAGE_TEST]),
+    (r"^(nautilus/test/package/|cmake/nautilusConfig)", [], [PACKAGE_TEST]),
     (r"^tools/nir-opt/", ["nautilus-nir-opt", NIR], []),
     (r"^tools/nir-run/", ["nautilus-nir-run", NIR], []),
     (r"^tools/playground/server/.*\.(ts|json)$", [], [PLAYGROUND_TEST]),
@@ -254,6 +257,7 @@ def self_test():
         (["docs/getting-started.md"], [], [DOC_EXAMPLES]),
         (["docs/plans/nautilus-0.4/00-overview.md"], [], []),
         (["tools/doc-check/doc-check.py"], [], [DOC_CHECK]),
+        (["tools/aot/main.cpp"], [*AOT, "nautilus-aot-tool-tests"], [FORMAT_CHECK, PACKAGE_TEST]),
         (["tools/nir-opt/main.cpp"], ["nautilus-nir-opt", NIR], [FORMAT_CHECK]),
         (["third_party/xxhash/xxhash.h"], [NIR], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/brand_new_dir/x.cpp"], [EXECUTION, PROGRAM], [FORMAT_CHECK]),

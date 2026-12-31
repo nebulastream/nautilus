@@ -349,6 +349,10 @@ if (ENABLE_C_API_SHARED_LIBRARY)
     # after the plugins that it contains
     add_subdirectory(plugins/c-api/shared)
 endif ()
+if (ENABLE_COMPILER AND ENABLE_MLIR_BACKEND)
+    # after the plugins whose operations it knows
+    add_subdirectory(tools/aot)
+endif ()
 if (EMSCRIPTEN)
     add_subdirectory(plugins/wasm/engine)
 endif ()

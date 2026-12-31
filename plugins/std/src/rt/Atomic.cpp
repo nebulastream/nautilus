@@ -4,23 +4,23 @@
 extern "C" {
 
 #define NAUTILUS_ATOMIC_LOAD_THUNK(suffix, T, order_enum)                                                              \
-	T nautilus_std_rt_atomic_load_##T##_##suffix(std::atomic<T>* p) noexcept {                                                \
+	T nautilus_std_rt_atomic_load_##T##_##suffix(std::atomic<T>* p) noexcept {                                         \
 		return p->load(order_enum);                                                                                    \
 	}
 #define NAUTILUS_ATOMIC_STORE_THUNK(suffix, T, order_enum)                                                             \
-	void nautilus_std_rt_atomic_store_##T##_##suffix(std::atomic<T>* p, T v) noexcept {                                       \
+	void nautilus_std_rt_atomic_store_##T##_##suffix(std::atomic<T>* p, T v) noexcept {                                \
 		p->store(v, order_enum);                                                                                       \
 	}
 #define NAUTILUS_ATOMIC_RMW_THUNK(op, suffix, T, order_enum)                                                           \
-	T nautilus_std_rt_atomic_##op##_##T##_##suffix(std::atomic<T>* p, T v) noexcept {                                         \
+	T nautilus_std_rt_atomic_##op##_##T##_##suffix(std::atomic<T>* p, T v) noexcept {                                  \
 		return p->op(v, order_enum);                                                                                   \
 	}
 #define NAUTILUS_ATOMIC_EXCHANGE_THUNK(suffix, T, order_enum)                                                          \
-	T nautilus_std_rt_atomic_exchange_##T##_##suffix(std::atomic<T>* p, T v) noexcept {                                       \
+	T nautilus_std_rt_atomic_exchange_##T##_##suffix(std::atomic<T>* p, T v) noexcept {                                \
 		return p->exchange(v, order_enum);                                                                             \
 	}
 #define NAUTILUS_ATOMIC_CMPXCHG_THUNK(T)                                                                               \
-	bool nautilus_std_rt_atomic_cmpxchg_strong_##T##_seqcst(std::atomic<T>* p, T* expected, T desired) noexcept {             \
+	bool nautilus_std_rt_atomic_cmpxchg_strong_##T##_seqcst(std::atomic<T>* p, T* expected, T desired) noexcept {      \
 		return p->compare_exchange_strong(*expected, desired);                                                         \
 	}
 
@@ -65,61 +65,61 @@ NAUTILUS_ATOMIC_PER_TYPE(uint64_t)
 // std::atomic<T>* thunks above and is registered with the same MLIR lowerings.
 // =====================================================================================
 #define NAUTILUS_ATOMIC_REF_THUNKS(T)                                                                                  \
-	T nautilus_std_rt_atomic_ref_load_##T##_seqcst(T* p) noexcept {                                                           \
+	T nautilus_std_rt_atomic_ref_load_##T##_seqcst(T* p) noexcept {                                                    \
 		return std::atomic_ref<T>(*p).load(std::memory_order_seq_cst);                                                 \
 	}                                                                                                                  \
-	T nautilus_std_rt_atomic_ref_load_##T##_acquire(T* p) noexcept {                                                          \
+	T nautilus_std_rt_atomic_ref_load_##T##_acquire(T* p) noexcept {                                                   \
 		return std::atomic_ref<T>(*p).load(std::memory_order_acquire);                                                 \
 	}                                                                                                                  \
-	T nautilus_std_rt_atomic_ref_load_##T##_relaxed(T* p) noexcept {                                                          \
+	T nautilus_std_rt_atomic_ref_load_##T##_relaxed(T* p) noexcept {                                                   \
 		return std::atomic_ref<T>(*p).load(std::memory_order_relaxed);                                                 \
 	}                                                                                                                  \
-	void nautilus_std_rt_atomic_ref_store_##T##_seqcst(T* p, T v) noexcept {                                                  \
+	void nautilus_std_rt_atomic_ref_store_##T##_seqcst(T* p, T v) noexcept {                                           \
 		std::atomic_ref<T>(*p).store(v, std::memory_order_seq_cst);                                                    \
 	}                                                                                                                  \
-	void nautilus_std_rt_atomic_ref_store_##T##_release(T* p, T v) noexcept {                                                 \
+	void nautilus_std_rt_atomic_ref_store_##T##_release(T* p, T v) noexcept {                                          \
 		std::atomic_ref<T>(*p).store(v, std::memory_order_release);                                                    \
 	}                                                                                                                  \
-	void nautilus_std_rt_atomic_ref_store_##T##_relaxed(T* p, T v) noexcept {                                                 \
+	void nautilus_std_rt_atomic_ref_store_##T##_relaxed(T* p, T v) noexcept {                                          \
 		std::atomic_ref<T>(*p).store(v, std::memory_order_relaxed);                                                    \
 	}                                                                                                                  \
-	T nautilus_std_rt_atomic_ref_exchange_##T##_seqcst(T* p, T v) noexcept {                                                  \
+	T nautilus_std_rt_atomic_ref_exchange_##T##_seqcst(T* p, T v) noexcept {                                           \
 		return std::atomic_ref<T>(*p).exchange(v, std::memory_order_seq_cst);                                          \
 	}                                                                                                                  \
-	T nautilus_std_rt_atomic_ref_exchange_##T##_relaxed(T* p, T v) noexcept {                                                 \
+	T nautilus_std_rt_atomic_ref_exchange_##T##_relaxed(T* p, T v) noexcept {                                          \
 		return std::atomic_ref<T>(*p).exchange(v, std::memory_order_relaxed);                                          \
 	}                                                                                                                  \
-	T nautilus_std_rt_atomic_ref_fetch_add_##T##_seqcst(T* p, T v) noexcept {                                                 \
+	T nautilus_std_rt_atomic_ref_fetch_add_##T##_seqcst(T* p, T v) noexcept {                                          \
 		return std::atomic_ref<T>(*p).fetch_add(v, std::memory_order_seq_cst);                                         \
 	}                                                                                                                  \
-	T nautilus_std_rt_atomic_ref_fetch_add_##T##_relaxed(T* p, T v) noexcept {                                                \
+	T nautilus_std_rt_atomic_ref_fetch_add_##T##_relaxed(T* p, T v) noexcept {                                         \
 		return std::atomic_ref<T>(*p).fetch_add(v, std::memory_order_relaxed);                                         \
 	}                                                                                                                  \
-	T nautilus_std_rt_atomic_ref_fetch_sub_##T##_seqcst(T* p, T v) noexcept {                                                 \
+	T nautilus_std_rt_atomic_ref_fetch_sub_##T##_seqcst(T* p, T v) noexcept {                                          \
 		return std::atomic_ref<T>(*p).fetch_sub(v, std::memory_order_seq_cst);                                         \
 	}                                                                                                                  \
-	T nautilus_std_rt_atomic_ref_fetch_sub_##T##_relaxed(T* p, T v) noexcept {                                                \
+	T nautilus_std_rt_atomic_ref_fetch_sub_##T##_relaxed(T* p, T v) noexcept {                                         \
 		return std::atomic_ref<T>(*p).fetch_sub(v, std::memory_order_relaxed);                                         \
 	}                                                                                                                  \
-	T nautilus_std_rt_atomic_ref_fetch_and_##T##_seqcst(T* p, T v) noexcept {                                                 \
+	T nautilus_std_rt_atomic_ref_fetch_and_##T##_seqcst(T* p, T v) noexcept {                                          \
 		return std::atomic_ref<T>(*p).fetch_and(v, std::memory_order_seq_cst);                                         \
 	}                                                                                                                  \
-	T nautilus_std_rt_atomic_ref_fetch_and_##T##_relaxed(T* p, T v) noexcept {                                                \
+	T nautilus_std_rt_atomic_ref_fetch_and_##T##_relaxed(T* p, T v) noexcept {                                         \
 		return std::atomic_ref<T>(*p).fetch_and(v, std::memory_order_relaxed);                                         \
 	}                                                                                                                  \
-	T nautilus_std_rt_atomic_ref_fetch_or_##T##_seqcst(T* p, T v) noexcept {                                                  \
+	T nautilus_std_rt_atomic_ref_fetch_or_##T##_seqcst(T* p, T v) noexcept {                                           \
 		return std::atomic_ref<T>(*p).fetch_or(v, std::memory_order_seq_cst);                                          \
 	}                                                                                                                  \
-	T nautilus_std_rt_atomic_ref_fetch_or_##T##_relaxed(T* p, T v) noexcept {                                                 \
+	T nautilus_std_rt_atomic_ref_fetch_or_##T##_relaxed(T* p, T v) noexcept {                                          \
 		return std::atomic_ref<T>(*p).fetch_or(v, std::memory_order_relaxed);                                          \
 	}                                                                                                                  \
-	T nautilus_std_rt_atomic_ref_fetch_xor_##T##_seqcst(T* p, T v) noexcept {                                                 \
+	T nautilus_std_rt_atomic_ref_fetch_xor_##T##_seqcst(T* p, T v) noexcept {                                          \
 		return std::atomic_ref<T>(*p).fetch_xor(v, std::memory_order_seq_cst);                                         \
 	}                                                                                                                  \
-	T nautilus_std_rt_atomic_ref_fetch_xor_##T##_relaxed(T* p, T v) noexcept {                                                \
+	T nautilus_std_rt_atomic_ref_fetch_xor_##T##_relaxed(T* p, T v) noexcept {                                         \
 		return std::atomic_ref<T>(*p).fetch_xor(v, std::memory_order_relaxed);                                         \
 	}                                                                                                                  \
-	bool nautilus_std_rt_atomic_ref_cmpxchg_strong_##T##_seqcst(T* p, T* expected, T desired) noexcept {                      \
+	bool nautilus_std_rt_atomic_ref_cmpxchg_strong_##T##_seqcst(T* p, T* expected, T desired) noexcept {               \
 		return std::atomic_ref<T>(*p).compare_exchange_strong(*expected, desired);                                     \
 	}
 

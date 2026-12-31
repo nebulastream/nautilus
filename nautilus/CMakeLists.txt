@@ -123,6 +123,8 @@ install(FILES
         ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}-config-version.cmake
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME}"
 )
+install(FILES ${PROJECT_SOURCE_DIR}/cmake/NautilusAot.cmake
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME}")
 if (NAUTILUS_EXPORT_FFI)
     install(FILES ${PROJECT_SOURCE_DIR}/cmake/FindNautilusFFI.cmake
             DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME}")

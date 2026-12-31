@@ -3,13 +3,13 @@
 #include <atomic>
 #include <cstdint>
 
-/// The library `nautilus-std-rt`: the functions of the `std` plugin that compiled code calls. They are apart from the rest
-/// of the plugin so that code compiled ahead of time finds them without `nautilus` (docs/plans/nautilus-0.4/21-aot.md
-/// §4.5); the plugin itself links the library as well.
+/// The library `nautilus-std-rt`: the functions of the `std` plugin that compiled code calls. They are apart from the
+/// rest of the plugin so that code compiled ahead of time finds them without `nautilus`
+/// (docs/plans/nautilus-0.4/21-aot.md §4.5); the plugin itself links the library as well.
 ///
 /// The functions are `extern "C"`: templates and overloads have no address or name that is the same everywhere, and the
-/// backends recognize a function by its address to emit instructions for it. A function `nautilus_<plugin>_rt_*` is in the
-/// library `nautilus-<plugin>-rt`.
+/// backends recognize a function by its address to emit instructions for it. A function `nautilus_<plugin>_rt_*` is in
+/// the library `nautilus-<plugin>-rt`.
 extern "C" {
 
 // <bit>
@@ -62,44 +62,44 @@ uint32_t nautilus_std_rt_byteswap_u32(uint32_t x) noexcept;
 uint64_t nautilus_std_rt_byteswap_u64(uint64_t x) noexcept;
 
 // <atomic>: on `std::atomic<T>*`, and on `T*` by way of `std::atomic_ref`
-#define NAUTILUS_STD_RT_ATOMICS(T) \
-	T nautilus_std_rt_atomic_load_##T##_seqcst(std::atomic<T>*) noexcept; \
-	T nautilus_std_rt_atomic_load_##T##_acquire(std::atomic<T>*) noexcept; \
-	T nautilus_std_rt_atomic_load_##T##_relaxed(std::atomic<T>*) noexcept; \
-	void nautilus_std_rt_atomic_store_##T##_seqcst(std::atomic<T>*, T) noexcept; \
-	void nautilus_std_rt_atomic_store_##T##_release(std::atomic<T>*, T) noexcept; \
-	void nautilus_std_rt_atomic_store_##T##_relaxed(std::atomic<T>*, T) noexcept; \
-	T nautilus_std_rt_atomic_exchange_##T##_seqcst(std::atomic<T>*, T) noexcept; \
-	T nautilus_std_rt_atomic_exchange_##T##_relaxed(std::atomic<T>*, T) noexcept; \
-	T nautilus_std_rt_atomic_fetch_add_##T##_seqcst(std::atomic<T>*, T) noexcept; \
-	T nautilus_std_rt_atomic_fetch_add_##T##_relaxed(std::atomic<T>*, T) noexcept; \
-	T nautilus_std_rt_atomic_fetch_sub_##T##_seqcst(std::atomic<T>*, T) noexcept; \
-	T nautilus_std_rt_atomic_fetch_sub_##T##_relaxed(std::atomic<T>*, T) noexcept; \
-	T nautilus_std_rt_atomic_fetch_and_##T##_seqcst(std::atomic<T>*, T) noexcept; \
-	T nautilus_std_rt_atomic_fetch_and_##T##_relaxed(std::atomic<T>*, T) noexcept; \
-	T nautilus_std_rt_atomic_fetch_or_##T##_seqcst(std::atomic<T>*, T) noexcept; \
-	T nautilus_std_rt_atomic_fetch_or_##T##_relaxed(std::atomic<T>*, T) noexcept; \
-	T nautilus_std_rt_atomic_fetch_xor_##T##_seqcst(std::atomic<T>*, T) noexcept; \
-	T nautilus_std_rt_atomic_fetch_xor_##T##_relaxed(std::atomic<T>*, T) noexcept; \
-	bool nautilus_std_rt_atomic_cmpxchg_strong_##T##_seqcst(std::atomic<T>*, T*, T) noexcept; \
-	T nautilus_std_rt_atomic_ref_load_##T##_seqcst(T*) noexcept; \
-	T nautilus_std_rt_atomic_ref_load_##T##_acquire(T*) noexcept; \
-	T nautilus_std_rt_atomic_ref_load_##T##_relaxed(T*) noexcept; \
-	void nautilus_std_rt_atomic_ref_store_##T##_seqcst(T*, T) noexcept; \
-	void nautilus_std_rt_atomic_ref_store_##T##_release(T*, T) noexcept; \
-	void nautilus_std_rt_atomic_ref_store_##T##_relaxed(T*, T) noexcept; \
-	T nautilus_std_rt_atomic_ref_exchange_##T##_seqcst(T*, T) noexcept; \
-	T nautilus_std_rt_atomic_ref_exchange_##T##_relaxed(T*, T) noexcept; \
-	T nautilus_std_rt_atomic_ref_fetch_add_##T##_seqcst(T*, T) noexcept; \
-	T nautilus_std_rt_atomic_ref_fetch_add_##T##_relaxed(T*, T) noexcept; \
-	T nautilus_std_rt_atomic_ref_fetch_sub_##T##_seqcst(T*, T) noexcept; \
-	T nautilus_std_rt_atomic_ref_fetch_sub_##T##_relaxed(T*, T) noexcept; \
-	T nautilus_std_rt_atomic_ref_fetch_and_##T##_seqcst(T*, T) noexcept; \
-	T nautilus_std_rt_atomic_ref_fetch_and_##T##_relaxed(T*, T) noexcept; \
-	T nautilus_std_rt_atomic_ref_fetch_or_##T##_seqcst(T*, T) noexcept; \
-	T nautilus_std_rt_atomic_ref_fetch_or_##T##_relaxed(T*, T) noexcept; \
-	T nautilus_std_rt_atomic_ref_fetch_xor_##T##_seqcst(T*, T) noexcept; \
-	T nautilus_std_rt_atomic_ref_fetch_xor_##T##_relaxed(T*, T) noexcept; \
+#define NAUTILUS_STD_RT_ATOMICS(T)                                                                                     \
+	T nautilus_std_rt_atomic_load_##T##_seqcst(std::atomic<T>*) noexcept;                                              \
+	T nautilus_std_rt_atomic_load_##T##_acquire(std::atomic<T>*) noexcept;                                             \
+	T nautilus_std_rt_atomic_load_##T##_relaxed(std::atomic<T>*) noexcept;                                             \
+	void nautilus_std_rt_atomic_store_##T##_seqcst(std::atomic<T>*, T) noexcept;                                       \
+	void nautilus_std_rt_atomic_store_##T##_release(std::atomic<T>*, T) noexcept;                                      \
+	void nautilus_std_rt_atomic_store_##T##_relaxed(std::atomic<T>*, T) noexcept;                                      \
+	T nautilus_std_rt_atomic_exchange_##T##_seqcst(std::atomic<T>*, T) noexcept;                                       \
+	T nautilus_std_rt_atomic_exchange_##T##_relaxed(std::atomic<T>*, T) noexcept;                                      \
+	T nautilus_std_rt_atomic_fetch_add_##T##_seqcst(std::atomic<T>*, T) noexcept;                                      \
+	T nautilus_std_rt_atomic_fetch_add_##T##_relaxed(std::atomic<T>*, T) noexcept;                                     \
+	T nautilus_std_rt_atomic_fetch_sub_##T##_seqcst(std::atomic<T>*, T) noexcept;                                      \
+	T nautilus_std_rt_atomic_fetch_sub_##T##_relaxed(std::atomic<T>*, T) noexcept;                                     \
+	T nautilus_std_rt_atomic_fetch_and_##T##_seqcst(std::atomic<T>*, T) noexcept;                                      \
+	T nautilus_std_rt_atomic_fetch_and_##T##_relaxed(std::atomic<T>*, T) noexcept;                                     \
+	T nautilus_std_rt_atomic_fetch_or_##T##_seqcst(std::atomic<T>*, T) noexcept;                                       \
+	T nautilus_std_rt_atomic_fetch_or_##T##_relaxed(std::atomic<T>*, T) noexcept;                                      \
+	T nautilus_std_rt_atomic_fetch_xor_##T##_seqcst(std::atomic<T>*, T) noexcept;                                      \
+	T nautilus_std_rt_atomic_fetch_xor_##T##_relaxed(std::atomic<T>*, T) noexcept;                                     \
+	bool nautilus_std_rt_atomic_cmpxchg_strong_##T##_seqcst(std::atomic<T>*, T*, T) noexcept;                          \
+	T nautilus_std_rt_atomic_ref_load_##T##_seqcst(T*) noexcept;                                                       \
+	T nautilus_std_rt_atomic_ref_load_##T##_acquire(T*) noexcept;                                                      \
+	T nautilus_std_rt_atomic_ref_load_##T##_relaxed(T*) noexcept;                                                      \
+	void nautilus_std_rt_atomic_ref_store_##T##_seqcst(T*, T) noexcept;                                                \
+	void nautilus_std_rt_atomic_ref_store_##T##_release(T*, T) noexcept;                                               \
+	void nautilus_std_rt_atomic_ref_store_##T##_relaxed(T*, T) noexcept;                                               \
+	T nautilus_std_rt_atomic_ref_exchange_##T##_seqcst(T*, T) noexcept;                                                \
+	T nautilus_std_rt_atomic_ref_exchange_##T##_relaxed(T*, T) noexcept;                                               \
+	T nautilus_std_rt_atomic_ref_fetch_add_##T##_seqcst(T*, T) noexcept;                                               \
+	T nautilus_std_rt_atomic_ref_fetch_add_##T##_relaxed(T*, T) noexcept;                                              \
+	T nautilus_std_rt_atomic_ref_fetch_sub_##T##_seqcst(T*, T) noexcept;                                               \
+	T nautilus_std_rt_atomic_ref_fetch_sub_##T##_relaxed(T*, T) noexcept;                                              \
+	T nautilus_std_rt_atomic_ref_fetch_and_##T##_seqcst(T*, T) noexcept;                                               \
+	T nautilus_std_rt_atomic_ref_fetch_and_##T##_relaxed(T*, T) noexcept;                                              \
+	T nautilus_std_rt_atomic_ref_fetch_or_##T##_seqcst(T*, T) noexcept;                                                \
+	T nautilus_std_rt_atomic_ref_fetch_or_##T##_relaxed(T*, T) noexcept;                                               \
+	T nautilus_std_rt_atomic_ref_fetch_xor_##T##_seqcst(T*, T) noexcept;                                               \
+	T nautilus_std_rt_atomic_ref_fetch_xor_##T##_relaxed(T*, T) noexcept;                                              \
 	bool nautilus_std_rt_atomic_ref_cmpxchg_strong_##T##_seqcst(T*, T*, T) noexcept;
 NAUTILUS_STD_RT_ATOMICS(int32_t)
 NAUTILUS_STD_RT_ATOMICS(int64_t)

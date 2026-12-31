@@ -176,10 +176,12 @@ void* linkAheadOfTime(const engine::CompiledModule& compiled, std::shared_ptr<vo
 		emitted = aot::emit(compiled);
 	} catch (const aot::EmitError& e) {
 		// A value that depends on this process. Every address has a name here, so that the other codes would be
-		// mistakes.
+		// mistakes. An intrinsic for which the backend has code needs no link name, unless that code is switched off.
+		const auto& options = compiled.getState()->compileOptions;
+		const bool calls = options != nullptr && !options->getOptionOrDefault("mlir.enableIntrinsics", true);
 		for (const auto& diagnostic : e.diagnostics()) {
 			INFO(e.what());
-			REQUIRE(diagnostic.code == "NAUT-A003");
+			REQUIRE((diagnostic.code == "NAUT-A003" || (calls && diagnostic.code == "NAUT-A005")));
 		}
 		return nullptr;
 	}

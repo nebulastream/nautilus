@@ -161,6 +161,7 @@ The [`docs/`](docs) directory has in-depth guides:
 | [Control Flow](docs/control-flow.md) | Using if/else and branching with `val<bool>` |
 | [Migrating from 0.3](docs/migration-0.3-to-0.4.md) | What changed in 0.4 and what to do about it |
 | [API Overview](docs/api.md) | The public headers on one page |
+| [Compiling ahead of time](docs/aot.md) | Objects and C headers for programs without an engine |
 | [C API](docs/c-api.md) | Building, compiling and calling functions from C and other languages |
 | [Rust API](docs/rust-api.md) | Writing and compiling functions in Rust |
 | [Loops](docs/loops.md) | Writing traced for and while loops |

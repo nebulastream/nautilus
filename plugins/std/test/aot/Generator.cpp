@@ -23,25 +23,29 @@ void emitModule(bool intrinsics, const std::string& name, const char* stem) {
 	engine.setSymbolNamer(aot::linkSymbolNamer());
 	engine.setSymbolResolver(dlSymbolResolver());
 	auto module = engine.createModule(name);
-#define FUNCTION1(NAME, T)                                                                                             \
-	module.registerFunction(#NAME "_" #T, +[](val<T> x) { return nautilus::NAME(x); });
+#define FUNCTION1(NAME, T) module.registerFunction(#NAME "_" #T, +[](val<T> x) { return nautilus::NAME(x); });
 #define FUNCTION2(NAME, T)                                                                                             \
 	module.registerFunction(#NAME "_" #T, +[](val<T> x, val<T> y) { return nautilus::NAME(x, y); });
 #include "Functions.inc.hpp"
 #undef FUNCTION1
 #undef FUNCTION2
-	module.registerFunction("sin", +[](val<float> x, val<double> y) { return val<double>(nautilus::sin(x)) + nautilus::sin(y); });
-	module.registerFunction("add", +[](val<int64_t*> at, val<int64_t> by) { return atomic_ref_fetch_add_seqcst(at, by); });
-	module.registerFunction("exchange", +[](val<int32_t*> at, val<int32_t*> expected, val<int32_t> to) {
-		return atomic_ref_compare_exchange_strong(at, expected, to);
-	});
-	module.registerFunction("parse", +[](val<const char*> text) {
-		const auto copy = nautilus::malloc(nautilus::strlen(text) + 1);
-		nautilus::strcpy(static_cast<val<char*>>(copy), text);
-		const auto value = nautilus::strtol(static_cast<val<const char*>>(copy), val<const char**>(nullptr), val<int>(10));
-		nautilus::free(copy);
-		return value;
-	});
+	module.registerFunction(
+	    "sin", +[](val<float> x, val<double> y) { return val<double>(nautilus::sin(x)) + nautilus::sin(y); });
+	module.registerFunction(
+	    "add", +[](val<int64_t*> at, val<int64_t> by) { return atomic_ref_fetch_add_seqcst(at, by); });
+	module.registerFunction(
+	    "exchange", +[](val<int32_t*> at, val<int32_t*> expected, val<int32_t> to) {
+		    return atomic_ref_compare_exchange_strong(at, expected, to);
+	    });
+	module.registerFunction(
+	    "parse", +[](val<const char*> text) {
+		    const auto copy = nautilus::malloc(nautilus::strlen(text) + 1);
+		    nautilus::strcpy(static_cast<val<char*>>(copy), text);
+		    const auto value =
+		        nautilus::strtol(static_cast<val<const char*>>(copy), val<const char**>(nullptr), val<int>(10));
+		    nautilus::free(copy);
+		    return value;
+	    });
 	aot::emit(module.compile()).writeTo(stem);
 }
 

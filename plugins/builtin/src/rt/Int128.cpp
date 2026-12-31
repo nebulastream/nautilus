@@ -1,5 +1,5 @@
-#include "rt/BuiltinRuntime.hpp"
 #include "nautilus/exceptions/ArithmeticException.hpp"
+#include "rt/BuiltinRuntime.hpp"
 #include <cstring>
 
 namespace nautilus::builtin::detail {
