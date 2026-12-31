@@ -83,6 +83,13 @@ if (ENABLE_MLIR_BACKEND)
             DIRECTORY ${_nautilus_target_dir}
             PROPERTIES COMPILE_OPTIONS "-fno-rtti;-fno-exceptions"
     )
+    # MachOObject handles an llvm::Error with a template of LLVM, which refers to the typeinfo of llvm::ErrorInfoBase
+    # where it is not optimized.
+    set_source_files_properties(
+            ${CMAKE_CURRENT_SOURCE_DIR}/MachOObject.cpp
+            DIRECTORY ${_nautilus_target_dir}
+            PROPERTIES COMPILE_OPTIONS "-fno-rtti;-fno-exceptions"
+    )
     # ThreadTargetMachineCompiler subclasses llvm::orc::IRCompileLayer::IRCompiler, which LLVM (built with -fno-rtti)
     # does not export typeinfo for either.
     set_source_files_properties(
