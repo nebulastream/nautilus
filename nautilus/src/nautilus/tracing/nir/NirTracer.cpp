@@ -260,6 +260,7 @@ void NirTracer::runScope(std::function<void()>& body) {
 	if (optimistic_ && !session_->requireExplicit_) {
 		checkpoint_ = state->trace.checkpoint(entryBlock_);
 	}
+	untaggedEnd_ = (checkpoint_ ? checkpoint_->records : 0) + MAX_UNTAGGED;
 #if defined(__clang__)
 #pragma clang loop unroll(disable)
 #endif
@@ -425,6 +426,9 @@ PausedPass NirTracer::finishPass() {
 
 Snapshot NirTracer::recordSnapshot(bool force) {
 	if (optimistic_) [[unlikely]] {
+		if (!force && state->trace.nextId() <= untaggedEnd_) [[likely]] {
+			return {};
+		}
 		return force ? constructSnapshot() : operationWithoutSnapshot();
 	}
 	++session_->stats_.snapshots;
@@ -437,10 +441,10 @@ Snapshot NirTracer::recordSnapshot(bool force) {
 }
 
 __attribute__((noinline)) Snapshot NirTracer::operationWithoutSnapshot() {
-	if (checkpoint_ && state->trace.nextId() - checkpoint_->records > MAX_UNTAGGED) [[unlikely]] {
+	if (checkpoint_) {
 		recordAgainWithTags(); // a loop without a construct, which nothing else would notice
 	}
-	if (session_->requireExplicit_ && state->trace.nextId() > MAX_UNTAGGED) [[unlikely]] {
+	if (session_->requireExplicit_) {
 		// The same loop where nothing is recorded again. An operation that repeats is in it: nothing merges here.
 		const Snapshot key {state->tagRecorder.createTag(), hashStaticVector(staticVars) ^ aliveVars.hash()};
 		if (state->trace.tags.find(key) != nir::NONE) {
