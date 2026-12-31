@@ -1,15 +1,14 @@
-// The operations of the tracer one by one, and constant data.
+// The operations of the tracer one by one, calls, and constant data.
 #include "ProgramTest.hpp"
+#include "TracerFunctions.hpp"
 #include "nautilus/data.hpp"
 #include "nautilus/select.hpp"
 
 namespace nautilus::testing {
 
-namespace {
+using namespace nirtracer;
 
-val<int32_t> linearSum(val<int32_t> a, val<int32_t> b) {
-	return (a + b) * a - b;
-}
+namespace {
 
 val<int32_t> ifElse(val<int32_t> a, val<int32_t> b) {
 	val<int32_t> r = 0;
@@ -116,18 +115,6 @@ val<int32_t> nestedIf(val<int32_t> a, val<int32_t> b) {
 	return r * 2;
 }
 
-const int32_t kTable[6] = {11, 22, 33, 44, 55, 66};
-
-val<int32_t> constDataFixed() {
-	val<const int32_t*> table = constData(kTable);
-	return table[1] + table[4];
-}
-
-val<int32_t> constDataLookup(val<int32_t> i) {
-	val<const int32_t*> table = constData(kTable);
-	return table[i];
-}
-
 val<char> constDataString(val<int32_t> i) {
 	val<const char*> text = constData("hello");
 	val<char> c = text[i];
@@ -186,6 +173,25 @@ PROGRAM_TEST("nir-trace/nestedIf", nestedIf) {
 	REQUIRE(f(1, 2) == 6);
 	REQUIRE(f(1, -2) == 6);
 	REQUIRE(f(-1, 2) == -2);
+}
+
+// The calls of a trace keep their arguments: when they share the entries of their callee, and when the tracer starts
+// the blocks over to hoist a declaration.
+PROGRAM_TEST("nir-trace/runtimeCalls", runtimeCalls) {
+	REQUIRE(f(0) == 17);
+	REQUIRE(f(5) == 22);
+}
+PROGRAM_TEST("nir-trace/guardedCalls", guardedCalls) {
+	REQUIRE(f(0) == 0);
+	REQUIRE(f(3) == 3);
+	REQUIRE(f(5) == 2);
+	REQUIRE(f(10) == 0);
+}
+PROGRAM_TEST("nir-trace/guardedPointer", guardedPointer) {
+	int32_t value = 100;
+	REQUIRE(f(3, &value) == 103);
+	REQUIRE(f(0, &value) == 7);
+	REQUIRE(f(10, &value) == 17);
 }
 
 PROGRAM_TEST("nir-trace/constDataFixed", constDataFixed) {

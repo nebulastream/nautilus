@@ -1,26 +1,12 @@
 // Constant data (M2.6) on the direct NIR tracer: what the module holds and what the conversion folds.
 #include "NirTestUtil.hpp"
+#include "TracerFunctions.hpp"
 #include "nautilus/data.hpp"
 #include <catch2/catch_all.hpp>
 
 using namespace nautilus;
 using namespace nautilus::testing;
-
-namespace {
-
-const int32_t kTable[6] = {11, 22, 33, 44, 55, 66};
-
-val<int32_t> constDataFixed() {
-	val<const int32_t*> table = constData(kTable);
-	return table[1] + table[4];
-}
-
-val<int32_t> constDataLookup(val<int32_t> i) {
-	val<const int32_t*> table = constData(kTable);
-	return table[i];
-}
-
-} // namespace
+using namespace nautilus::testing::nirtracer;
 
 TEST_CASE("constData: the table is a data object and loads at constant offsets fold", "[nir-tracer][frontend]") {
 	common::Arena arena;
@@ -60,7 +46,7 @@ TEST_CASE("constData: the data does not depend on the host array", "[nir-tracer]
 	mutableTable[2] = 200;
 	const auto text = nir::print(conversion::convert(module));
 	INFO(text);
-	CHECK(text.find("4") != std::string::npos);
+	CHECK(text.find("ret 4:i32") != std::string::npos);
 	CHECK(module.pointers.empty());
 	mutableTable[0] = 1;
 	mutableTable[2] = 3;
