@@ -507,10 +507,7 @@ TieredJITCompiler::TieredJITCompiler(engine::Options options, common::ArenaPool&
 			}
 		}
 	}
-#ifdef __EMSCRIPTEN__
-	config_.backgroundPromotion = false; // a WebAssembly program has no thread for it: tier 1 is the only one
-#endif
-	if (config_.backgroundPromotion) {
+	if (promotes()) {
 		service_ = std::make_shared<PromotionService>(serviceConfig);
 	}
 }
@@ -519,7 +516,7 @@ TieredJITCompiler::TieredJITCompiler(engine::Options options, engine::TieredComp
                                      common::ArenaPool& traceArenaPool)
     : pipeline_(options, traceArenaPool), config_(std::move(config)) {
 	const auto serviceConfig = promotionServiceConfig(options);
-	if (config_.backgroundPromotion) {
+	if (promotes()) {
 		service_ = std::make_shared<PromotionService>(serviceConfig);
 	}
 }
@@ -585,8 +582,7 @@ std::unique_ptr<Executable> TieredJITCompiler::compileTier(const Frontend& front
 
 std::unique_ptr<Executable> TieredJITCompiler::compile(std::list<CompilableFunction>& functions,
                                                        const engine::ModuleOptions& moduleOptions) const {
-	if (!config_.backgroundPromotion || config_.promoteOnlyForPasses ||
-	    config_.tier0.backend == engine::INTERPRETER_BACKEND) {
+	if (!promotes() || config_.promoteOnlyForPasses || config_.tier0.backend == engine::INTERPRETER_BACKEND) {
 		// Single-tier: compile directly with the high-performance backend.
 		// The interpreter tier-0 also lands here: without a module state
 		// there is nothing to run interpreted, so compile tier-1 up front.
@@ -780,7 +776,7 @@ void TieredJITCompiler::compileCached(std::list<CompilableFunction>& functions,
 
 std::shared_ptr<CacheRequest> TieredJITCompiler::beginRequest(const std::list<CompilableFunction>& functions,
                                                               const engine::ModuleOptions& moduleOptions) const {
-	const bool twoBackends = config_.backgroundPromotion && !config_.promoteOnlyForPasses;
+	const bool twoBackends = promotes() && !config_.promoteOnlyForPasses;
 	return cache_->begin(functions, moduleOptions, twoBackends ? config_.tier0.backend : std::string {},
 	                     config_.tier1.backend);
 }
@@ -911,7 +907,7 @@ void TieredJITCompiler::compileModuleFrom(const Frontend& frontend, const engine
                                           std::shared_ptr<engine::details::ModuleState> state,
                                           const std::shared_ptr<CacheRequest>& request) const {
 	state->compileOptions = std::make_shared<const engine::ModuleOptions>(moduleOptions);
-	if (!config_.backgroundPromotion) {
+	if (!promotes()) {
 		// Single-tier: compile directly with the high-performance backend, no promotion.
 		state->setInitialExecutable(compileTier(
 		                                frontend, moduleOptions, {config_.tier1.backend, TIER1},
@@ -1001,7 +997,7 @@ size_t TieredJITCompiler::promotionWorkerCount() const {
 }
 
 std::string TieredJITCompiler::getName() const {
-	if (!config_.backgroundPromotion || config_.promoteOnlyForPasses) {
+	if (!promotes() || config_.promoteOnlyForPasses) {
 		// Single-tier mode reports the bare backend name so callers of
 		// NautilusEngine::getNameOfBackend() can gate on it directly.
 		return config_.tier1.backend;
