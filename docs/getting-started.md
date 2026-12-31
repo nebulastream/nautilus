@@ -54,6 +54,9 @@ find_package(nautilus 0.4 REQUIRED)
 target_link_libraries(my-app PRIVATE nautilus::nautilus)
 ```
 
+The target adds the compiler flags that traced code needs. Without CMake, set them yourself
+([tracing.md](tracing.md#compiler-flags)).
+
 If Nautilus was built with the `mlir` backend, the project also needs the same MLIR: set `MLIR_DIR` or
 `CMAKE_PREFIX_PATH` to it.
 
