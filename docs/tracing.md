@@ -216,9 +216,10 @@ With the option `tracing.shortCircuit`, where the compiled code has to skip the 
 branch that no pass has to decide
 (`tracing.shortCircuits` counts them, [val-type.md](val-type.md#short-circuit-evaluation)).
 
-A pass is finished at a merge with no missing side left, or when it leaves the function: a chain of
-`if (x == i) return ...` still takes a pass per branch, because each one ends in its `return`. After a last merge the C++
-body still runs to its end on a *paused* path. `engine.logStatistics=true` shows what that costs: `tracing.iterations`,
+After its last missing side, a pass follows the recording to the end of the function: a chain of
+`if (x == i) return ...` still takes a pass per branch, because each one ends in its `return`. A pass that stops
+earlier (`tracing.continueAfterMerge=false`, a difference that `tracing.checkDivergence=false` lets pass) still runs
+the C++ body to its end, on a *paused* path, where a traced branch is false. `engine.logStatistics=true` shows what that costs: `tracing.iterations`,
 `tracing.replayedOperations` (operations a re-run stepped over), `tracing.pausedOperations` (operations the paused tails
 ran), `tracing.rerun.{follow,record,paused}.ms`, `tracing.rerun.share` (the part of the pass time that went into re-runs)
 and `tracing.copies.{construct,assign,explicit}`.

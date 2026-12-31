@@ -15,8 +15,8 @@ struct Scope {
 	PathExplorer explorer;
 	std::vector<PathExplorer::CondInfo> conds;
 
-	explicit Scope(bool continueAfterMerge = false, bool checkOperands = false) {
-		explorer.reset(continueAfterMerge, checkOperands);
+	explicit Scope(bool continueAfterMerge = false) {
+		explorer.reset(continueAfterMerge);
 	}
 
 	/// A branch that the pass meets for the first time: it is recorded and goes to its true side.
@@ -98,21 +98,14 @@ TEST_CASE("PathExplorer: a pass that goes on after a merge flips the next open b
 	REQUIRE(s.explorer.mode() == Mode::Continue);
 	REQUIRE_FALSE(s.flip(b));
 	REQUIRE(s.explorer.mode() == Mode::Record);
-	// nothing is open any more
-	REQUIRE_FALSE(s.explorer.continueAfterMerge(10));
+	// nothing is open any more, and the pass still follows the recording to the end
+	REQUIRE(s.explorer.continueAfterMerge(10));
 
 	REQUIRE_FALSE(s.startPass()); // two passes for two branches
 }
 
-TEST_CASE("PathExplorer: a pass goes on without an open branch only to compare operands", "[path-explorer]") {
-	Scope plain(true);
-	REQUIRE(plain.startPass());
-	const auto a = plain.record();
-	REQUIRE(plain.startPass());
-	REQUIRE_FALSE(plain.replay(a));
-	REQUIRE_FALSE(plain.explorer.continueAfterMerge(10));
-
-	Scope checking(true, true);
+TEST_CASE("PathExplorer: a pass goes on after a merge also without an open branch", "[path-explorer]") {
+	Scope checking(true);
 	REQUIRE(checking.startPass());
 	const auto c = checking.record();
 	REQUIRE(checking.startPass());

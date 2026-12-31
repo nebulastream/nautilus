@@ -102,8 +102,7 @@ void NirTracer::initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit
 	region.exitBlock = exit;
 	region.attributes = attributes;
 	region.exitSnapshot.reset();
-	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_ || session_->checkDivergence_,
-	                          session_->exploreSeed_);
+	region.explorer.reset(session_->continueAfterMerge_, session_->exploreSeed_);
 	state.emplace(TraceScope {recorder, parent.state->trace, region.explorer, parent.state->options});
 }
 
@@ -282,8 +281,7 @@ void NirTracer::initConstructScope(NirTracer& parent, uint32_t entry, uint32_t e
 	region.exitBlock = exit;
 	region.attributes = {};
 	region.exitSnapshot.reset();
-	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_ || session_->checkDivergence_,
-	                          session_->exploreSeed_);
+	region.explorer.reset(session_->continueAfterMerge_, session_->exploreSeed_);
 	state.emplace(TraceScope {recorder, parent.state->trace, region.explorer, parent.state->options});
 }
 
@@ -319,8 +317,7 @@ void NirTracer::restartScope() {
 	restart_ = false;
 	auto& region = regionState();
 	region.exitSnapshot.reset();
-	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_ || session_->checkDivergence_,
-	                          session_->exploreSeed_);
+	region.explorer.reset(session_->continueAfterMerge_, session_->exploreSeed_);
 	// the restarting pass is paused, and not an explored path
 	--session_->stats_.iterations;
 	++session_->stats_.constructRestarts;

@@ -105,7 +105,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		TagRecorder tr(arena, ++lastRecorder_);
 		// kept by the thread: its tables survive from one function to the next
 		static thread_local PathExplorer explorer;
-		explorer.reset(continueAfterMerge_, checkOperands_ || checkDivergence_, exploreSeed_);
+		explorer.reset(continueAfterMerge_, exploreSeed_);
 		state.emplace(TraceScope {tr, trace, explorer, options});
 
 		if (regionState_) {

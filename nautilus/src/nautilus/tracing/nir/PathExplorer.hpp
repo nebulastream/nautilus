@@ -33,15 +33,13 @@ public:
 		Continue, ///< the pass reached recorded operations and follows them
 	};
 
-	/// Forgets the branches; @p continueAfterMerge is `tracing.continueAfterMerge` and @p checkOperands
-	/// `tracing.checkOperands`. A @p seed other than 0 (`tracing.exploreSeed`) picks the open branch a pass flips and
+	/// Forgets the branches; @p continueAfterMerge is `tracing.continueAfterMerge`. A @p seed other than 0 (`tracing.exploreSeed`) picks the open branch a pass flips and
 	/// the directions a pass takes after a merge at random, so that other seeds follow other paths.
-	void reset(bool continueAfterMerge, bool checkOperands, uint64_t seed = 0) {
+	void reset(bool continueAfterMerge, uint64_t seed = 0) {
 		mode_ = Mode::Record;
 		seed_ = seed;
 		random_ = seed * 0x9E3779B97F4A7C15ull + 1;
 		continueAfterMerge_ = continueAfterMerge;
-		checkOperands_ = checkOperands;
 		queue_.clear();
 		next_ = 0;
 		arms_.assign(1, Arm {nir::NONE, 0});
@@ -129,12 +127,12 @@ public:
 		return false;
 	}
 
-	/// The pass reached a recorded operation. True if it goes on from there: to an open branch, or to compare the
-	/// operands of what follows with the recorded ones.
+	/// The pass reached a recorded operation. True if it goes on from there, to an open branch or to the end of the
+	/// function: a pass that stopped here would run the C++ code to its end with dummy values, which can loop forever.
 	/// @p operations is the size of the recording: no more of it is followed before a branch flips, so that a cycle
 	/// without a branch ends.
 	bool continueAfterMerge(size_t operations) {
-		if (!continueAfterMerge_ || (arms_.front().open == 0 && !checkOperands_)) {
+		if (!continueAfterMerge_) {
 			return false;
 		}
 		mode_ = Mode::Continue;
@@ -208,7 +206,6 @@ private:
 	uint64_t random_ = 1;
 	Mode mode_ = Mode::Record;
 	bool continueAfterMerge_ = false;
-	bool checkOperands_ = false;
 	uint32_t pass_ = 0;
 	/// The decision after which the pass records: the path to the next new branch.
 	uint32_t last_ = nir::NONE;
