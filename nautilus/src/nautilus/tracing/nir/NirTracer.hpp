@@ -215,6 +215,7 @@ private:
 	std::string hotFile_;
 	uint32_t hotLine_ = 0;
 	uint64_t maxPasses_ = 256, maxReplayed_ = 100000;
+	uint64_t sanitizedPaths_ = 256; ///< `tracing.sanitizePaths` (on the session's tracer)
 	const Tag* lastBranchTag_ = nullptr;
 	const Tag* hotTag_ = nullptr;
 	const Tag* lastTag_ = nullptr;

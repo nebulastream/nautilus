@@ -265,8 +265,11 @@ val<int64_t> f(val<int64_t> x) {
    `static_val` has to be one that is still there (`NAUT-T009`), and a path that comes back to a recorded operation has to
    do the same as the path that recorded it (`NAUT-T006`, `NAUT-T007`).
 2. **The finished recording.** The function runs again, against the recording instead of the tracer, until it took both
-   sides of every branch, and goes round every loop twice. These runs execute the bodies of the regions and constructs
-   as C++ does, so they also find C++ state that a `region()` sets and that is used behind it.
+   sides of every branch, and goes round every loop twice. Then it runs along whole paths, up to `tracing.sanitizePaths`
+   (256) of them, since state may differ for a combination of branches only. These runs execute the bodies of the regions
+   and constructs as C++ does, so they also find C++ state that a `region()` sets and that is used behind it, and an
+   object that was moved out of the body of a loop. Each step is also compared with the instruction that was recorded
+   for it.
 3. **The module**, with the NIR verifier (`tracing.verifyNir`).
 
 The trace is the same with and without the sanitizer. Turn it on in the tests of traced code, for every engine at once:
@@ -275,13 +278,37 @@ The trace is the same with and without the sanitizer. Turn it on in the tests of
 NAUTILUS_OPTIONS="tracing.sanitize=true" ctest
 ```
 
-It makes tracing about 4 to 11 times slower (off, it costs less than 1%), and it runs the traced function a few times more: code in the function with an
-effect on the host, such as a counter, sees these runs. It does not see
+It is for tests: a function without branches traces about 15 times slower, and one with more branches than paths can be
+run, such as a chain of 100, about 300 times (13 ms instead of 0.04 ms). `tracing.sanitizePaths=0` leaves out the whole
+paths. Off, the sanitizer costs less than 1%. Code in the function with an effect on the host, such as a counter, sees
+the additional runs. The sanitizer does not see
 
-- a combination of branches that neither the tracer nor the repetition took. Each side of each branch is run, not each
-  path, of which there are too many;
+- in a function with more paths than `tracing.sanitizePaths` (the statistic `tracing.sanitizer.incompleteFunctions`
+  counts them), a combination of branches that none of its runs took;
 - C++ state that differs only between compilations, such as a random number that is drawn once and kept;
 - functions that are recorded through the C API, which have no body that could run again.
+
+### Valid code that it rejects
+
+Two kinds of valid C++ cannot be traced. Without the sanitizer they may compile to wrong code, without an error.
+
+**One call for both sides of a branch.** The tracer tells operations apart by their call stack. An optimizing compiler
+turns the same call at the end of both sides of a branch into one, whose arguments differ:
+
+```cpp
+void addUpTo(val<int>& x, int n) { for (val<int> i = 0; i < n; i = i + 1) x = x + i; }
+void f(val<int>& c, val<int>& x) {
+    if (c > 0) addUpTo(x, 2); else addUpTo(x, 5);   // one call: `n` is 2 on both paths
+}
+```
+
+Keep the C++ argument in a `static_val` in the called function (`static_val<int> n = bound;`): it is part of what tells
+the operations apart. Or compile the traced code so that the calls stay two: with `-fno-optimize-sibling-calls`, and with
+Clang also `-mllvm -enable-tail-merge=false -mllvm -simplifycfg-sink-common=false`.
+
+**A moved object with a destructor.** A `val<T>` of such a class notes in C++ that it was moved from. If only one side of
+a branch or the body of a `region()` moves it, the compiled code destroys it twice or never. An object that a loop body
+declares and moves out of it (`last = std::move(next)`) leaves its storage to the next iteration. Copy the object instead.
 
 ## Limitations and Considerations
 

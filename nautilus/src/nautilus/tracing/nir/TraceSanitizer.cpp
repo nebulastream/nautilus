@@ -74,6 +74,11 @@ __attribute__((always_inline)) inline bool visitFrames(const void* root, Visit&&
 	return false;
 }
 
+/// A pass of the repetition that follows a path goes round a loop up to this many times.
+constexpr uint32_t MAX_VISITS = 3;
+/// When the repetition of a function starts no further path. A huge trace would take minutes otherwise.
+constexpr uint64_t MAX_REPEATED_OPERATIONS = 2'000'000;
+
 constexpr auto REPEAT_HINT =
     "a traced function has to do the same whenever it runs: track C++ state that a traced branch, a loop or a region "
     "changes with a static_val or keep it in a val, and do not depend on a counter, a global or a container that the "
@@ -381,28 +386,65 @@ void TraceSanitizer::repeatFunction(std::function<void()>& body) {
 		return branch != nullptr && trace().conds[branch->c].shortCircuit == 0 &&
 		       shared.branches[branch->c].taken != (Branch::TRUE_SIDE | Branch::FALSE_SIDE);
 	};
+	shared.search = Search::Sides;
 	do {
-		shared.over = shared.progress = false;
-		shared.exit = ExitKind::None;
-		// A path goes through a block a few times at most. Without a bound, a recording with a cycle that no branch
-		// leaves would never end.
-		shared.budget = 16 * trace().recs.size() + 1000;
-		shared.pass = ++tracer_.session_->stats_.sanitizerPasses;
-		activate();
-		beginPass();
-		setActiveTracer(this); // which publishes no reference counts, so that every one gets here
-		try {
-			body();
-		} catch (const PausedPass&) {
-			// `Return`
-		}
-		shared.exit = ExitKind::None;
-		checkEnd();
-		reportFailure();
+		repeatPass(body);
 		shared.toUntaken = distancesTo(isUntaken);
 		shared.untakenIsOld = false;
 	} while (shared.progress && shared.toUntaken[tracer_.entryBlock_] != nir::NONE);
+
+	// Every operation was reached from both sides of every branch before it, but not with every combination of them.
+	auto& stats = tracer_.session_->stats_;
+	const auto paths = tracer_.session_->sanitizedPaths_;
+	const auto lastOperation = stats.sanitizedOperations + MAX_REPEATED_OPERATIONS;
+	const auto isAffordable = [&] {
+		return stats.sanitizedOperations < lastOperation;
+	};
+	bool complete = false;
+	shared.search = Search::Paths;
+	shared.path.clear();
+	for (uint64_t pass = 0; pass < (paths + 1) / 2 && !complete && isAffordable(); ++pass) {
+		repeatPass(body);
+		// the next path is the same up to the last true side, and takes the false one there
+		auto& path = shared.path;
+		path.resize(shared.onPath);
+		while (!path.empty() && !path.back()) {
+			path.pop_back();
+		}
+		complete = path.empty();
+		if (!complete) {
+			path.back() = false;
+		}
+	}
+	shared.search = Search::Random;
+	shared.random = 0x9E3779B97F4A7C15ull; // the same paths in every compilation
+	for (uint64_t pass = 0; pass < paths / 2 && !complete && isAffordable(); ++pass) {
+		repeatPass(body);
+	}
+	stats.sanitizerIncomplete += complete ? 0 : 1;
 	shared.repeating = false;
+}
+
+void TraceSanitizer::repeatPass(std::function<void()>& body) {
+	auto& shared = *shared_;
+	shared.over = shared.progress = false;
+	shared.exit = ExitKind::None;
+	shared.onPath = 0;
+	// A path goes through a block a few times at most. Without a bound, a recording with a cycle that no branch leaves
+	// would never end.
+	shared.budget = 16 * trace().recs.size() + 1000;
+	shared.pass = ++tracer_.session_->stats_.sanitizerPasses;
+	activate();
+	beginPass();
+	setActiveTracer(this); // which publishes no reference counts, so that every one gets here
+	try {
+		body();
+	} catch (const PausedPass&) {
+		// `Return`
+	}
+	shared.exit = ExitKind::None;
+	checkEnd();
+	reportFailure();
 }
 
 uint32_t TraceSanitizer::repeatStep(Step step) {
@@ -416,14 +458,20 @@ uint32_t TraceSanitizer::repeatStep(Step step) {
 	Pending pending {std::move(step), {}};
 	begin(pending);
 	pending_ = nullptr;
+	if (isPaused()) {
+		return nir::NONE;
+	}
+	checkRecord(pending.step, pending.recorded);
 	return isPaused() ? nir::NONE : pending.recorded;
 }
 
 TypedValueRef& TraceSanitizer::repeat(Step step) {
 	const bool returns = step.kind == StepKind::Return;
-	const auto id = repeatStep(std::move(step));
+	const auto id = repeatStep(step);
 	result_ = {0, Type::v};
 	if (id != nir::NONE) {
+		checkPointers(step);
+		followPointers(step, trace().meta[id].result);
 		const auto& record = trace().meta[id];
 		result_ = {record.result, record.type};
 		define(result_);
@@ -432,6 +480,58 @@ TypedValueRef& TraceSanitizer::repeat(Step step) {
 		shared_->over = returns;
 	}
 	return result_;
+}
+
+const TraceSanitizer::Pointer* TraceSanitizer::pointerOf(const TypedValueRef& operand) const {
+	const auto& pointers = shared_->pointers;
+	const auto known = operand.type == Type::ptr ? pointers.find(operand.ref) : pointers.end();
+	return known != pointers.end() && known->second.pass == shared_->pass && known->second.slot != 0 ? &known->second
+	                                                                                                 : nullptr;
+}
+
+void TraceSanitizer::followPointers(const Step& step, ValueRef result) {
+	const std::string_view name = step.name;
+	auto& pointers = shared_->pointers;
+	if (name == "alloca") {
+		auto& slot = pointers[result];
+		slot = {shared_->pass, result, slot.pass == shared_->pass ? slot.object + 1 : 0};
+		return;
+	}
+	const bool assigns = name == "assign";
+	if (step.type != Type::ptr) {
+		return;
+	}
+	Pointer pointer {shared_->pass, 0, 0};
+	if (assigns || name == "copy") {
+		if (const auto* source = pointerOf(step.operands.back())) {
+			pointer = *source;
+		}
+	} else if (name == toString(ADD) || name == toString(SUB) || name == toString(CAST)) {
+		if (const auto* base = pointerOf(step.operands.front())) {
+			pointer = *base;
+		}
+	}
+	pointers[assigns ? step.operands.front().ref : result] = pointer;
+}
+
+void TraceSanitizer::checkPointers(const Step& step) {
+	const std::string_view name = step.name;
+	if (name != toString(LOAD) && name != toString(STORE) && !name.ends_with("call") && name != "extension operation") {
+		return;
+	}
+	for (const auto& operand : step.operands) {
+		const auto* pointer = pointerOf(operand);
+		if (pointer != nullptr && pointer->object != shared_->pointers[pointer->slot].object) {
+			fail("NAUT-T008", "invalid operand",
+			     "an operand of " + describe(step) +
+			         " points to an object of an earlier iteration of a loop, and this iteration made its own one in "
+			         "the same storage",
+			     "do not keep a pointer to an object that is declared in the body of a loop, or move from it: declare "
+			     "the object before the loop, or copy it",
+			     nullptr);
+			return;
+		}
+	}
 }
 
 bool TraceSanitizer::repeatBranch(Step step) {
@@ -444,8 +544,14 @@ bool TraceSanitizer::takeBranch(uint32_t record) {
 	const auto& inst = trace().recs[record];
 	const auto falseBlock = trace().conds[inst.c].falseBlock;
 	auto& branch = shared.branches[inst.c];
+	if (branch.pass != shared.pass) {
+		branch.visits = 0;
+	}
+	++branch.visits;
 	bool direction = false;
-	if (branch.pass == shared.pass && !branch.iterated) {
+	if (shared.search != Search::Sides) {
+		direction = sideOnPath(branch, inst.b, falseBlock);
+	} else if (branch.pass == shared.pass && !branch.iterated) {
 		// It led back to itself: a loop. What was recorded is one iteration. Another one shows whether they are the
 		// same.
 		direction = branch.last;
@@ -474,6 +580,23 @@ bool TraceSanitizer::takeBranch(uint32_t record) {
 	branch.last = direction;
 	enter(direction ? inst.b : falseBlock);
 	return direction;
+}
+
+bool TraceSanitizer::sideOnPath(Branch& branch, uint32_t trueBlock, uint32_t falseBlock) {
+	auto& shared = *shared_;
+	if (branch.visits > MAX_VISITS) {
+		return shared.toEnd[trueBlock] < shared.toEnd[falseBlock]; // out of the loop
+	}
+	if (shared.search == Search::Random) {
+		shared.random ^= shared.random << 13;
+		shared.random ^= shared.random >> 7;
+		shared.random ^= shared.random << 17;
+		return (shared.random >> 32 & 1) != 0;
+	}
+	if (shared.onPath == shared.path.size()) {
+		shared.path.push_back(true);
+	}
+	return shared.path[shared.onPath++];
 }
 
 void TraceSanitizer::repeatExit(Step step, ExitKind kind) {
@@ -763,6 +886,125 @@ bool TraceSanitizer::compare(const Pending& pending, uint32_t id) {
 		              " than the pass that recorded it");
 	}
 	return true;
+}
+
+namespace {
+/// The instruction of a unary, binary or ternary operation, `NOp::Var` if it depends on the types.
+NOp instructionOf(Op op) {
+	switch (op) {
+	case ADD:
+		return NOp::Add;
+	case SUB:
+		return NOp::Sub;
+	case MUL:
+		return NOp::Mul;
+	case DIV:
+		return NOp::Div;
+	case MOD:
+		return NOp::Rem;
+	case LSH:
+		return NOp::Shl;
+	case RSH:
+		return NOp::Shr;
+	case EQ:
+	case NEQ:
+	case LT:
+	case LTE:
+	case GT:
+	case GTE:
+		return NOp::Cmp;
+	case NOT:
+		return NOp::Not;
+	case LOAD:
+		return NOp::Load;
+	case STORE:
+		return NOp::Store;
+	case SELECT:
+		return NOp::Select;
+	default:
+		return NOp::Var;
+	}
+}
+
+/// The predicate of a comparison, or -1.
+int predicateOf(Op op) {
+	return op == EQ ? 0 : op == NEQ ? 1 : op == LT ? 2 : op == LTE ? 3 : op == GT ? 4 : op == GTE ? 5 : -1;
+}
+} // namespace
+
+void TraceSanitizer::checkRecord(const Step& step, uint32_t id) {
+	auto& recording = trace();
+	const auto wrong = [&](const std::string& what) {
+		failInternal(fmt::format("{} is recorded as ${} with {}", describe(step), id, what));
+	};
+	if (step.kind == StepKind::Construct || step.kind == StepKind::Exit) {
+		// A jump, whose target the next step sees to. The condition of an `If` is that of the branch it goes to, and
+		// `Return` is a `ret`.
+		const auto* record = &recording.recs[id];
+		if (step.kind == StepKind::Construct && !step.operands.empty()) {
+			record = branchOf(record->a);
+		}
+		if (!step.operands.empty() && step.operands[0].type != Type::v &&
+		    (record == nullptr || record->a != step.operands[0].ref)) {
+			wrong("another operand");
+		}
+		return;
+	}
+	// Conversions of the operands are in front of the operation, which makes the result. What follows it is of another
+	// step: an exit destroys the values that it leaves.
+	const auto last = std::max(id, recording.meta[id].result);
+	std::vector<nir::Ref> operands;
+	for (auto record = id; record <= last; ++record) {
+		auto inst = recording.recs[record];
+		if (inst.op == static_cast<uint16_t>(NOp::CondBr)) {
+			operands.push_back(inst.a);
+			break; // its targets are not in the form of NIR yet
+		}
+		nir::forEachRef(inst, recording.module().extra.data(), nir::Level::PreSSA, [&](nir::Ref ref) {
+			if (nir::isConstRef(ref) || ref < id || ref > last) { // else it is an intermediate result
+				operands.push_back(ref);
+			}
+		});
+	}
+	const auto& inst = recording.recs[last];
+	if (step.kind == StepKind::Constant && step.type != Type::ptr) {
+		if (operands.empty() || !nir::isConstRef(operands.back()) ||
+		    recording.module().consts.record(operands.back()).bits != step.detail) {
+			wrong("another value");
+		}
+		return;
+	}
+	if (inst.op == static_cast<uint16_t>(NOp::Assign) && std::string_view(step.name) != "assign" && !operands.empty()) {
+		operands.erase(operands.begin()); // a further path writes to the variable of the first one
+	}
+	const auto count = step.kind == StepKind::Return && step.type == Type::v ? 0 : step.operands.size();
+	const auto op = static_cast<Op>(step.detail);
+	const bool isOperation =
+	    step.kind == StepKind::Plain && step.detail <= FUNC_ADDR && std::string_view(step.name) == toString(op);
+	if (isOperation && (op == AND || op == OR) && tracer_.session_->shortCircuit_) {
+		// it has the left operand itself or none, not the marker
+		if (operands.empty() || operands.back() != step.operands.back().ref) {
+			wrong("another operand");
+		}
+		return;
+	}
+	if (operands.size() < count) {
+		return wrong("too few operands");
+	}
+	for (size_t i = 0; i < count; ++i) {
+		const auto operand = step.operands[i].ref;
+		if (operands[i] != operand && !(nir::isConstRef(operand) && isMergedConstant(operands[i]))) {
+			return wrong("another operand");
+		}
+	}
+	if (!isOperation) {
+		return;
+	}
+	const auto expected = instructionOf(op);
+	if (expected != NOp::Var &&
+	    (inst.op != static_cast<uint16_t>(expected) || (predicateOf(op) >= 0 && (inst.flags & 7) != predicateOf(op)))) {
+		wrong("another instruction");
+	}
 }
 
 std::string TraceSanitizer::problemOf(uint32_t index) const {

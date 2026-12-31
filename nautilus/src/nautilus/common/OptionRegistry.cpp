@@ -51,6 +51,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"dump.after_nir_legalization", OptionType::Bool, "false", false, {}},
 	    {"tracing.verifyNir", OptionType::Bool, "false", false, {}},
 	    {"tracing.sanitize", OptionType::Bool, "false", false, {}},
+	    {"tracing.sanitizePaths", OptionType::Int, "256", false, {}},
 	    {"tracing.nirAttributesFile", OptionType::String, "", false, {}},
 	    {"tracing.continueAfterMerge", OptionType::Bool, "true", false, {}},
 	    {"tracing.checkOperands", OptionType::Bool, "true", false, {}},

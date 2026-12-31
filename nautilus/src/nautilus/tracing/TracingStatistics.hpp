@@ -37,6 +37,8 @@ struct TracingStatistics {
 	/// other counters do not include those passes.
 	uint64_t sanitizedOperations = 0;
 	uint64_t sanitizerPasses = 0;
+	/// The functions it did not run on every path, because there are too many.
+	uint64_t sanitizerIncomplete = 0;
 	/// Scopes traced and the most passes any one needed.
 	uint64_t scopes = 0;
 	uint64_t maxScopeIterations = 0;

@@ -138,6 +138,7 @@ void recordTracingStatistics(CompilationStatistics& statistics, const tracing::T
 		if (t.sanitizedOperations != 0) {
 			s.set("tracing.sanitizer.operations", static_cast<int64_t>(t.sanitizedOperations));
 			s.set("tracing.sanitizer.passes", static_cast<int64_t>(t.sanitizerPasses));
+			s.set("tracing.sanitizer.incompleteFunctions", static_cast<int64_t>(t.sanitizerIncomplete));
 		}
 	});
 }

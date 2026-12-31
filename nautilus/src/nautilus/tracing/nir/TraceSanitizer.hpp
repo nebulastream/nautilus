@@ -34,7 +34,8 @@ namespace nautilus::tracing::nirtrace {
 /// it. They do not run what they skip, so C++ state that a region or a construct sets is an old one in them. When the
 /// recording is finished, the body therefore runs once more along every direction of every branch
 /// (`repeatFunction`), without the tracer: the sanitizer hands out the recorded values, picks the directions, runs the
-/// regions and constructs as C++ would, and goes round every loop twice.
+/// regions and constructs as C++ would, and goes round every loop twice. State may differ on a combination of branches
+/// only, so it then runs whole paths: all of them if there are few, else some.
 ///
 /// It takes no part in what is recorded: with and without it the trace is the same. A problem is never thrown where it
 /// is found, which may be in a destructor: the pass is paused, runs out, and reports it at its end.
@@ -188,6 +189,14 @@ private:
 		uint64_t destroyedIn = 0; ///< the pass in which the last `val` that held it went away
 	};
 
+	/// Where a pointer into a stack slot comes from. The slot belongs to the place that allocates it: the next
+	/// iteration of a loop makes its object where the one of this iteration was.
+	struct Pointer {
+		uint64_t pass = 0; ///< the pass of the repetition that knows it
+		ValueRef slot = 0;
+		uint32_t object = 0; ///< which of the objects that the pass made in the slot
+	};
+
 	/// A branch in the repetition.
 	struct Branch {
 		static constexpr uint8_t TRUE_SIDE = 1, FALSE_SIDE = 2;
@@ -195,6 +204,14 @@ private:
 		uint8_t taken = 0;     ///< the sides that some pass took
 		bool last = false;     ///< the side it took last
 		bool iterated = false; ///< a pass came back to it and took the same side again
+		uint32_t visits = 0;   ///< how often the current pass was at it (`Search::Paths`, `Search::Random`)
+	};
+
+	/// How the repetition picks the side of a branch.
+	enum class Search : uint8_t {
+		Sides, ///< one that no pass took yet: ends when every side of every branch was taken
+		Paths, ///< that of the next path, in the order of a depth-first search: ends when there is none
+		Random ///< any
 	};
 
 	enum class ExitKind : uint8_t { None, Break, Continue, Return };
@@ -233,9 +250,16 @@ private:
 		/// Whether the pass took a side for the first time.
 		bool progress = false;
 		std::vector<Branch> branches;
+		/// By value: the slot it points into. That of a slot is its last object.
+		std::unordered_map<ValueRef, Pointer> pointers;
 		/// By block: the branches on the way to a side that no pass took, and to the end of the function.
 		std::vector<uint32_t> toUntaken, toEnd;
 		bool untakenIsOld = true;
+		Search search = Search::Sides;
+		/// The sides that the current pass takes, in `Search::Paths`, and how many of them it has taken.
+		std::vector<bool> path;
+		size_t onPath = 0;
+		uint64_t random = 0;
 	};
 
 	/// Runs @p forward, which hands the step to the tracer, between `begin` and `end`; or repeats the step.
@@ -253,7 +277,17 @@ private:
 	/// The recorded operation that @p step is, or NONE if the pass is over.
 	uint32_t repeatStep(Step step);
 	TypedValueRef& repeat(Step step);
+	/// The slot that @p operand points into in this pass, or null if it is not known.
+	[[nodiscard]] const Pointer* pointerOf(const TypedValueRef& operand) const;
+	/// Follows the pointers into stack slots through @p step with the result @p result.
+	void followPointers(const Step& step, ValueRef result);
+	/// An access must not go to an object of an earlier iteration, whose slot has another one by now.
+	void checkPointers(const Step& step);
 	bool repeatBranch(Step step);
+	/// One run of @p body, on the path that `shared_->search` says.
+	void repeatPass(std::function<void()>& body);
+	/// The side of a branch by `Search::Paths` or `Search::Random`.
+	bool sideOnPath(Branch& branch, uint32_t trueBlock, uint32_t falseBlock);
 	/// The side of the branch @p cond of the recording that the pass takes, and goes to its block.
 	bool takeBranch(uint32_t record);
 	[[noreturn]] void repeatExit(Step step, ExitKind kind);
@@ -290,6 +324,8 @@ private:
 	[[nodiscard]] ::nautilus::nir::Ref expectedOperand(uint32_t id, size_t index) const;
 	/// Whether an operand is the variable that a merge made for a constant.
 	[[nodiscard]] bool isMergedConstant(::nautilus::nir::Ref operand) const;
+	/// Whether the records of the step that starts with @p id say what @p step says: the operation and its operands.
+	void checkRecord(const Step& step, uint32_t id);
 	/// What is wrong with the block structure around @p block, empty if nothing is.
 	[[nodiscard]] std::string problemOf(uint32_t block) const;
 	void checkBlock(uint32_t block);

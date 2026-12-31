@@ -42,6 +42,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	session.runtimeBindings = &options.getRuntimeBindings();
 	sanitizer_ =
 	    options.getOptionOrDefault("tracing.sanitize", false) ? std::make_unique<TraceSanitizer>(*this) : nullptr;
+	sanitizedPaths_ = static_cast<uint64_t>(std::max<int>(0, options.getOptionOrDefault("tracing.sanitizePaths", 256)));
 	activate();
 	ActiveTracerGuard activeTracerGuard;
 	// engine.checkDeclarations: declared callees are traced through the checking thunks of DeclarationChecks.hpp
