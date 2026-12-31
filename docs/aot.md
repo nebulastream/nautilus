@@ -88,6 +88,40 @@ the function calls with `invoke` has to be a function that the linker finds in t
   name. It has to be linked into the generator, too.
 - C++ functions are found by their mangled names.
 
+So a function in a source file belongs in a library that both link: `LIBRARIES runtime` for the generator, and
+`target_link_libraries(application PRIVATE kernels runtime)`. The generator only needs its address and does not call it.
+
+### Templates and inline functions
+
+An instance of a template, such as what `val<std::vector<T>>` calls, or an `inline` function is in the generator, and
+often nowhere else. On Linux, `nautilus_add_aot_library` copies those that the emitted code calls, with everything they
+need, from the sources of `GENERATOR` to the library. The application has nothing to do, and if it uses the same function,
+there is one of it, with one state. So the containers and `val<std::string>` of `std` work as in an engine:
+
+```cpp
+#include <nautilus/std/vector.h>
+
+using namespace nautilus;
+
+void evens(val<std::vector<int64_t>*> out, val<int64_t> count) {
+	val<std::vector<int64_t>> values(out);
+	for (val<int64_t> i = 0; i < count; i = i + 1) {
+		if (i % 2 == 0) {
+			values.push_back(i);
+		}
+	}
+	values.release(); // the caller keeps the vector
+}
+```
+
+- The generator and the application need the same C++ standard library and the same definitions of the types.
+- Only `GENERATOR` is copied from, not `LIBRARIES`. Code with a state of the program belongs in a library.
+- A global variable that is initialized when a program starts is copied without that. The build warns about it.
+- The header lists the copied functions like others that it needs.
+- A string literal in a traced function is an address without a name and is refused. Declare it as
+  `extern const char TEXT[]` and define it in the library of the application.
+- On macOS nothing is copied: the application has to use the same instances itself.
+
 The comment at the top of the header lists what the application has to define, and `Emitted::requiredSymbols` has the
 same for a program. Everything that cannot be compiled ahead of time is reported by `aot::EmitError`, all of it at once,
 with a [code `NAUT-A…`](diagnostics.md).
@@ -113,8 +147,8 @@ application defines, once per program, and the functions keep their parameters.
 
 What the backend has code for needs nothing: vectors, most functions of `std`, 128-bit integers. The functions that stay calls
 are in a library of the plugin, which depends on `nautilus-rt` only: `nautilus-std-rt`, `nautilus-builtin-rt`,
-`nautilus-simd-rt`. Not available are `val<std::string>`, the containers and the streams of `std`, the profiling of the
-specialization plugin, the inlining plugin and GPU code.
+`nautilus-simd-rt`. The containers and strings of `std` are [templates](#templates-and-inline-functions). Not available are
+the profiling of the specialization plugin, the inlining plugin and GPU code.
 
 ## Without CMake
 

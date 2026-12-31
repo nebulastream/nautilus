@@ -1,6 +1,12 @@
 // Calls the functions of Generator.cpp and links nothing of Nautilus but its runtime libraries.
 #include "called.h"
 #include "inlined.h"
+#ifdef WITH_CONTAINERS
+#include "Containers.hpp"
+#include "containers.h"
+#include <stdexcept>
+#include <vector>
+#endif
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -62,6 +68,28 @@ int main() {
 	check(expected, 2, "what it found");
 	char text[] = "4711";
 	check(inlined_parse(text) + called_parse(text), int64_t(9422), "functions of the C library");
+
+#ifdef WITH_CONTAINERS
+	// what the containers call are templates, which nautilus_add_aot_library copies
+	std::vector<int64_t> values;
+	containers_evens(&values, 1000);
+	check(values.size(), size_t(500), "a vector that grows");
+	check(values.back() + containers_at(&values, 1), int64_t(1000), "elements of a vector");
+	const std::vector<Row> rows(100, Row {7, std::string(80, 'x')});
+	std::vector<Row> copies;
+	containers_copy_rows(const_cast<std::vector<Row>*>(&rows), &copies);
+	check(copies.size() == 100 && copies.back().text == rows.back().text, true, "a vector of a class");
+	std::string start = "a", suffix(40, 'b');
+	check(containers_append_twice(&start, &suffix), int64_t(81), "a string");
+	check(start == "a" + suffix + suffix, true, "its characters");
+	bool thrown = false;
+	try {
+		containers_at(&values, 5000);
+	} catch (const std::out_of_range&) {
+		thrown = true;
+	}
+	check(thrown, true, "an index out of range");
+#endif
 
 	if (failures == 0) {
 		std::puts("aot: all checks passed");

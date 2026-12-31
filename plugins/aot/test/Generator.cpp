@@ -1,6 +1,7 @@
 // A program as a user writes it to compile functions at build time: traces the kernels and writes an object and a
 // header for each module.
 #include "HostFunctions.h"
+#include "InlineFunctions.hpp"
 #include <array>
 #include <cstdio>
 #include <exception>
@@ -13,6 +14,16 @@
 #include <nautilus/val_func.hpp>
 
 using namespace nautilus;
+
+int64_t onlyInGenerator(int64_t value) {
+	return 2 * value;
+}
+
+int64_t tracerAtStart() {
+	return aot::linkSymbolNamer() ? 1 : 0;
+}
+
+template int64_t usesTracer<int>;
 
 namespace {
 
@@ -88,11 +99,18 @@ engine::CompiledModule compileStateful(engine::NautilusModule module, State& sta
 	return module.compile();
 }
 
+engine::CompiledModule compileInlines(engine::NautilusModule module) {
+	module.registerFunction("triple", +[](val<int64_t> x) { return invoke(tripled<int64_t>, x); });
+	module.registerFunction<val<int64_t>()>("ticket", [] { return invoke(nextTicket); });
+	module.registerFunction("checked", +[](val<int64_t> x) { return invoke(notNegative, x); });
+	return module.compile();
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-	if (argc != 4) {
-		std::fprintf(stderr, "usage: %s <kernels> <stateful> <single>\n", argv[0]);
+	if (argc != 4 && argc != 5) {
+		std::fprintf(stderr, "usage: %s <kernels> <stateful> <single> [<inlines>]\n", argv[0]);
 		return 1;
 	}
 	try {
@@ -117,6 +135,9 @@ int main(int argc, char** argv) {
 		aot::EmitOptions options;
 		options.bindings = aot::EmitOptions::Bindings::Symbols;
 		aot::emit(compileStateful(engine.createModule("single"), state), options).writeTo(argv[3]);
+		if (argc == 5) {
+			aot::emit(compileInlines(engine.createModule("inlines"))).writeTo(argv[4]);
+		}
 	} catch (const std::exception& e) {
 		std::fprintf(stderr, "%s\n", e.what());
 		return 1;

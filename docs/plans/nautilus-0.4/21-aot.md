@@ -557,7 +557,7 @@ says differently:
   functions are, the address in the process is that of the variant for this CPU, which has no name; and where an address
   has several names, `dladdr` returns any, such as `__libc_free` or `fmaxf32x`. The namer takes the link name of a
   registered intrinsic first, then the shortest public name that the dynamic linker binds to the address.
-- **Still JIT only:** `val<std::string>`, the containers and the streams (§6.2): the application lacks the instantiated functions.
+- **Templates:** `val<std::string>`, the containers and the streams (§6.2) call functions that the application lacks. §6.9.
 
 ### 6.7 A6 as built
 
@@ -586,6 +586,24 @@ says differently:
   program tests stays on Linux: it gives the symbols addresses in the test process with `--defsym`, for which the linker
   of macOS has no equivalent.
 - **Not done:** `EmitOptions::triple` (§4.6).
+
+### 6.9 Templates and inline functions, as built
+
+What a `val` of a container calls are lambdas in class templates. They have link names, since both compilers emit them as
+weak symbols, so `emit` accepts them; but only the generator has the code. `plugins/aot/cmake/NautilusAotCopy.cmake`
+copies it at build time, from the objects of the generator, with `nm`, `objcopy` and `ld -r --gc-sections`:
+
+- **Roots** are the symbols that the emitted objects lack and an object of the generator defines weakly. A strong
+  definition is of a source file, which the application has as well, so it is left to the application.
+- **What the roots reach** comes along, also strong functions, which become weak in the copy. A definition of the
+  application takes precedence, and state exists once.
+- **Initializers are removed**, since they are roots of the linker and lead to the tracer. If a copied function uses a
+  variable that one of them sets, the build warns.
+- **COMDAT groups are removed.** Clang marks a dynamically initialized variable of a template as retained, and the group
+  would keep its initializer. Weak symbols merge without groups. The variable itself stays, unused.
+- **GNU ld is needed** (`ld.bfd`), and ELF. Without it, and on macOS, nothing is copied and the application has to have the
+  functions.
+- **Each call stays a call**, as in the JIT without the inlining plugin.
 
 ## 7. Later: hybrid AOT and JIT
 

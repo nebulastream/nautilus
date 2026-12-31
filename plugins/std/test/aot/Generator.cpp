@@ -1,5 +1,6 @@
 // Compiles functions that use the plugin ahead of time: twice, with the code that the backend has for them, and with
 // calls of all their functions.
+#include "Containers.hpp"
 #include <cstdio>
 #include <exception>
 #include <nautilus/Engine.hpp>
@@ -10,6 +11,8 @@
 #include <nautilus/std/cstdlib.h>
 #include <nautilus/std/cstring.h>
 #include <nautilus/std/plugin.hpp>
+#include <nautilus/std/string.h>
+#include <nautilus/std/vector.h>
 #include <string>
 
 using namespace nautilus;
@@ -49,16 +52,69 @@ void emitModule(bool intrinsics, const std::string& name, const char* stem) {
 	aot::emit(module.compile()).writeTo(stem);
 }
 
+// A `val` of a container that is made from a pointer owns the object until it is released.
+
+void evens(val<std::vector<int64_t>*> out, val<int64_t> count) {
+	val<std::vector<int64_t>> values(out);
+	for (val<int64_t> i = 0; i < count; i = i + 1) {
+		if (i % 2 == 0) {
+			values.push_back(i);
+		}
+	}
+	values.release();
+}
+
+void copyRows(val<std::vector<Row>*> from, val<std::vector<Row>*> to) {
+	val<std::vector<Row>> source(from), target(to);
+	for (val<uint64_t> i = 0; i < source.size(); i = i + 1) {
+		target.push_back(source[i]);
+	}
+	source.release();
+	target.release();
+}
+
+val<uint64_t> appendTwice(val<std::string*> text, val<std::string*> suffix) {
+	val<std::string> result(text), appended(suffix);
+	result.append(appended);
+	result.append(appended);
+	val<uint64_t> size = result.size();
+	result.release();
+	appended.release();
+	return size;
+}
+
+val<int64_t> checkedAt(val<std::vector<int64_t>*> pointer, val<uint64_t> index) {
+	val<std::vector<int64_t>> values(pointer);
+	val<int64_t> result = values.at(index);
+	values.release();
+	return result;
+}
+
+void emitContainers(const char* stem) {
+	engine::NautilusEngine engine;
+	engine.setSymbolNamer(aot::linkSymbolNamer());
+	engine.setSymbolResolver(dlSymbolResolver());
+	auto module = engine.createModule("containers");
+	module.registerFunction("evens", evens);
+	module.registerFunction("copy_rows", copyRows);
+	module.registerFunction("append_twice", appendTwice);
+	module.registerFunction("at", checkedAt);
+	aot::emit(module.compile()).writeTo(stem);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-	if (argc != 3) {
-		std::fprintf(stderr, "usage: %s <inline> <calls>\n", argv[0]);
+	if (argc != 3 && argc != 4) {
+		std::fprintf(stderr, "usage: %s <inline> <calls> [<containers>]\n", argv[0]);
 		return 1;
 	}
 	try {
 		emitModule(true, "inlined", argv[1]);
 		emitModule(false, "called", argv[2]);
+		if (argc == 4) {
+			emitContainers(argv[3]);
+		}
 	} catch (const std::exception& e) {
 		std::fprintf(stderr, "%s\n", e.what());
 		return 1;

@@ -34,7 +34,9 @@
 ### Added
 
 - The plugin `aot` ([docs](docs/aot.md)) compiles a module ahead of time into an object and a C header. A program links them
-  with the small library `nautilus-rt`, without an engine or LLVM (Linux and Apple silicon, `mlir` backend).
+  with the small library `nautilus-rt`, without an engine or LLVM (Linux and Apple silicon, `mlir` backend). On Linux the library that
+  `nautilus_add_aot_library` makes also has the templates and inline functions that the code calls, such as those of
+  `val<std::vector<T>>`.
 - Array elements (`p[i]`, `*p`, a `val<T&>`) take every operator of the value: with a literal on the left, shifts, unary
   operators, `++` and `--`, `x &= p[i]`, and those of `bool` and pointer elements. Assignments return the reference.
 - Operators that C++ has and `val` did not: all of `static_val`, `!`, `&&`, `||` and conditions on numbers, the order of

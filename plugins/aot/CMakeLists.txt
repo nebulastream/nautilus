@@ -51,5 +51,5 @@ install(TARGETS nautilus-aot
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/include/nautilus/
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/nautilus)
-install(FILES ${CMAKE_CURRENT_LIST_DIR}/cmake/NautilusAot.cmake
+install(FILES ${CMAKE_CURRENT_LIST_DIR}/cmake/NautilusAot.cmake ${CMAKE_CURRENT_LIST_DIR}/cmake/NautilusAotCopy.cmake
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME})

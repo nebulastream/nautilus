@@ -3,6 +3,10 @@
 #include "kernels.h"
 #include "kernels_single.h"
 #include "kernels_stateful.h"
+#ifdef WITH_INLINES
+#include "InlineFunctions.hpp"
+#include "kernels_inlines.h"
+#endif
 #include <cstdio>
 #include <nautilus/exceptions/ArithmeticException.hpp>
 #include <stdexcept>
@@ -88,6 +92,18 @@ int main() {
 	check(single_accumulate(values, 2) == 109, "a binding that this program defines");
 	check(single_binding_calls == 2, "a second one");
 	check(single_negate(5) == -5, "a kernel without bindings in a module with some");
+
+#ifdef WITH_INLINES
+	check(inlines_triple(14) == 42, "a template that only the generator has, and what it calls");
+	check(inlines_ticket() + nextTicket() + inlines_ticket() == 6, "an inline function that this program has as well");
+	bool rejected = false;
+	try {
+		(void) inlines_checked(-1);
+	} catch (const std::invalid_argument&) {
+		rejected = inlines_checked(3) == 3;
+	}
+	check(rejected, "an exception of an inline function");
+#endif
 
 	if (failures == 0) {
 		std::puts("aot: all checks passed");
