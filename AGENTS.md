@@ -54,7 +54,7 @@ Test binaries (Catch2) under `build/<preset>/`:
 | `nautilus/test/val-tests/nautilus-value-tests` | `val<T>` semantics |
 | `nautilus/test/common/nautilus-common-tests` | exception transport (arenas and the chunk pool are in the tracing tests) |
 | `nautilus/test/rt-tests/nautilus-rt-tests` | `nautilus-rt` linked without `nautilus`: the helpers compiled code calls by name, the exception types |
-| `nautilus/test/aot-tests/nautilus-aot-tests`, `nautilus-aot-linked-tests` | compiling ahead of time: what `aot::emit` refuses and writes; a program that links emitted kernels and `nautilus-rt`, not `nautilus` |
+| `nautilus/test/aot-tests/nautilus-aot-tests`, `nautilus-aot-linked-tests` | compiling ahead of time: what `aot::emit` refuses and writes; a program that links emitted kernels and `nautilus-rt`, not `nautilus` (`nautilus-<plugin>-aot-linked-tests` in `std` and `builtin`: with the runtime library of the plugin) |
 | `nautilus/test/nir-tests/nautilus-nir-tests` | NIR (0.4): data structures, verifier, text form, canonical form and hash, images, option registry, conformance corpus |
 | `nautilus/test/extension-tests/nautilus-extension-tests` | extensions in NIR: registry, verifier, text form, conversion |
 | `nautilus/test/pass-tests/nautilus-pass-tests` | passes that a plugin adds to the pipeline |

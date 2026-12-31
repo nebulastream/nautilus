@@ -188,6 +188,22 @@ std::vector<Diagnostic> diagnose(const Source& source, const std::string& prefix
 	return found;
 }
 
+/// The library that defines `symbol` by its name: `nautilus-rt` for `nautilus_rt_*`, `nautilus-<plugin>-rt` for
+/// `nautilus_<plugin>_rt_*`; otherwise empty.
+std::string runtimeLibrary(std::string_view symbol) {
+	constexpr std::string_view start = "nautilus_", end = "rt_";
+	if (!symbol.starts_with(start)) {
+		return {};
+	}
+	symbol.remove_prefix(start.size());
+	if (symbol.starts_with(end)) {
+		return "nautilus-rt";
+	}
+	const auto plugin = symbol.substr(0, symbol.find('_'));
+	symbol.remove_prefix(std::min(plugin.size() + 1, symbol.size()));
+	return symbol.starts_with(end) ? "nautilus-" + std::string(plugin) + "-rt" : std::string();
+}
+
 /// The error for a module that the backend refused.
 [[noreturn]] void failFor(const compiler::nirbackend::LinkableResult& result) {
 	if (result.reason == "intrinsics") {
@@ -197,7 +213,8 @@ std::vector<Diagnostic> diagnose(const Source& source, const std::string& prefix
 			found.push_back({"NAUT-A005",
 			                 "the intrinsic " + name +
 			                     " is a call of a function that has no link name: the backend has no code for it",
-			                 "call a function with external linkage with invoke() instead"});
+			                 "register it with a link name (IntrinsicInfo::linkName), or call a function with external "
+			                 "linkage with invoke() instead"});
 		}
 		throw EmitError(std::move(found));
 	}
@@ -284,15 +301,14 @@ Emitted emitSource(Source source, const EmitOptions& options) {
 	for (const auto& undefined : result.undefined) {
 		auto provider = RequiredSymbol::Provider::System;
 		std::string signature;
-		if (undefined.cls == nir::ImportClass::Binding) {
-			provider = RequiredSymbol::Provider::Application;
-		} else if (undefined.cls == nir::ImportClass::Pointer) {
-			provider = RequiredSymbol::Provider::Application;
-			signature = callSignatures(module, undefined.name);
-		} else if (undefined.cls == nir::ImportClass::RuntimeHelper) {
+		auto library = runtimeLibrary(undefined.name);
+		if (!library.empty()) {
 			provider = RequiredSymbol::Provider::Runtime;
+		} else if (undefined.cls != nir::ImportClass::SystemSymbol) {
+			provider = RequiredSymbol::Provider::Application;
+			signature = undefined.cls == nir::ImportClass::Pointer ? callSignatures(module, undefined.name) : "";
 		}
-		emitted.requiredSymbols.push_back({undefined.name, provider, std::move(signature)});
+		emitted.requiredSymbols.push_back({undefined.name, provider, std::move(signature), std::move(library)});
 	}
 	emitted.header =
 	    writeHeader(module, prefix, {result.triple, result.cpu, result.features}, emitted.requiredSymbols, bindings);
@@ -328,10 +344,6 @@ std::string describe(const std::vector<Diagnostic>& diagnostics) {
 }
 
 } // namespace
-
-SymbolNamer linkSymbolNamer() {
-	return dlSymbolNamer();
-}
 
 EmitError::EmitError(std::vector<Diagnostic> diagnostics)
     : std::runtime_error(describe(diagnostics)), diagnostics_(std::move(diagnostics)) {

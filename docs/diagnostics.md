@@ -71,7 +71,7 @@ hint, and the message names the function and, if it was recorded, the source lin
 | `NAUT-A002` | uses the address of a function or an object that the namer of the engine does not know. Typically `invoke` of a `static` function or a lambda. The module has a build id and an offset for it, which only a loader understands. | As for `NAUT-A001`. |
 | `NAUT-A003` | contains a value that is an address of this process: a pointer that was cast to an integer, or one that a plugin puts into the code. | Pass the value as a parameter. |
 | `NAUT-A004` | has a name that cannot be a symbol, an exported function that cannot be declared in C, or one with the name of a function that the module calls or of a library function. | Use the mangled or `extern "C"` name; register the function under another name, or set `EmitOptions::prefix`. |
-| `NAUT-A005` | calls an intrinsic for which the backend has no code of its own; its function has no link name. | Call a function with external linkage instead. |
+| `NAUT-A005` | calls an intrinsic for which the backend has no code of its own; its function has no link name. | Register it with one (`IntrinsicInfo::linkName`), or call a function with external linkage instead. |
 | `NAUT-A006` | exports a function that takes or returns a value of an extension type, such as a vector. | Pass it by pointer. |
 | `NAUT-A007` | has no NIR, since it runs interpreted; or this build has no `mlir` backend, or makes no objects on this platform. | Compile with `engine.compilation=true`, with a build that has `mlir`, on Linux. |
 | `NAUT-A008` | is compiled with `mlir.inline_invoke_calls`: the inlining plugin would copy code of this process into the object. | Compile it without the option. |

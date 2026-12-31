@@ -1,4 +1,5 @@
-// A program as a user writes it to compile functions at build time: traces the kernels and writes <argv[1]>.o and .h.
+// A program as a user writes it to compile functions at build time: traces the kernels and writes an object and a
+// header for each module.
 #include "HostFunctions.h"
 #include <array>
 #include <cstdio>
@@ -90,8 +91,8 @@ engine::CompiledModule compileStateful(engine::NautilusModule module, State& sta
 } // namespace
 
 int main(int argc, char** argv) {
-	if (argc != 2) {
-		std::fprintf(stderr, "usage: %s <stem>\n", argv[0]);
+	if (argc != 4) {
+		std::fprintf(stderr, "usage: %s <kernels> <stateful> <single>\n", argv[0]);
 		return 1;
 	}
 	try {
@@ -112,11 +113,10 @@ int main(int argc, char** argv) {
 		aot::emit(module.compile()).writeTo(argv[1]);
 
 		State state;
-		aot::emit(compileStateful(engine.createModule("stateful"), state)).writeTo(std::string(argv[1]) + "_stateful");
+		aot::emit(compileStateful(engine.createModule("stateful"), state)).writeTo(argv[2]);
 		aot::EmitOptions options;
 		options.bindings = aot::EmitOptions::Bindings::Symbols;
-		aot::emit(compileStateful(engine.createModule("single"), state), options)
-		    .writeTo(std::string(argv[1]) + "_single");
+		aot::emit(compileStateful(engine.createModule("single"), state), options).writeTo(argv[3]);
 	} catch (const std::exception& e) {
 		std::fprintf(stderr, "%s\n", e.what());
 		return 1;

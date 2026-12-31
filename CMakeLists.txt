@@ -290,6 +290,13 @@ if (ENABLE_PROFILING_PLUGIN AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     disable_target_warnings(perf-cpp)
 endif ()
 
+# Objects for a linker (aot::emit) are made by the MLIR backend, for ELF.
+if (ENABLE_COMPILER AND ENABLE_MLIR_BACKEND AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+        AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
+    set(NAUTILUS_AOT_OBJECTS ON)
+endif ()
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NautilusPluginRuntime.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NautilusAot.cmake)
 # Define nautilus_inline() globally so callers can use it regardless of
 # whether the inlining plugin is actually being built. When the plugin is
 # disabled, the function degrades to a warning-only no-op.

@@ -1,6 +1,6 @@
 #include "int128_ops.hpp"
-#include "nautilus/exceptions/ArithmeticException.hpp"
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
+#include "rt/BuiltinRuntime.hpp"
 #include <array>
 #include <cstring>
 #include <span>
@@ -35,26 +35,6 @@ void int128_sub_impl(int128_data* out, const int128_data* a, const int128_data* 
 }
 void int128_mul_impl(int128_data* out, const int128_data* a, const int128_data* b) {
 	saveUnsigned(out, loadUnsigned(a) * loadUnsigned(b));
-}
-// D10 (06 §4): a division or remainder by zero, and the minimum divided by -1, throw ArithmeticException like the
-// checked `div`/`rem` of the core, instead of the trap or the undefined behavior of the C++ operator.
-namespace {
-void checkDivision(native_int dividend, native_int divisor) {
-	constexpr native_int minimum = static_cast<native_int>(static_cast<native_uint>(1) << 127);
-	if (divisor == 0 || (divisor == -1 && dividend == minimum)) {
-		throw ArithmeticException("integer division or remainder by zero, or the minimum divided by -1");
-	}
-}
-} // namespace
-void int128_div_impl(int128_data* out, const int128_data* a, const int128_data* b) {
-	const auto dividend = load(a), divisor = load(b);
-	checkDivision(dividend, divisor);
-	save(out, dividend / divisor);
-}
-void int128_rem_impl(int128_data* out, const int128_data* a, const int128_data* b) {
-	const auto dividend = load(a), divisor = load(b);
-	checkDivision(dividend, divisor);
-	save(out, dividend % divisor);
 }
 void int128_and_impl(int128_data* out, const int128_data* a, const int128_data* b) {
 	*out = {a->low & b->low, a->high & b->high};
@@ -401,8 +381,10 @@ struct Registrar {
 		int128Operations();
 		using nir::makeTypeWord;
 		const auto type = makeTypeWord(static_cast<NirType>(int128Operations().type));
-		ext::registerIntrinsicFor("builtin.i128_div", &int128_div_impl, {type, type, type});
-		ext::registerIntrinsicFor("builtin.i128_rem", &int128_rem_impl, {type, type, type});
+		ext::registerIntrinsicFor("builtin.i128_div", &nautilus_builtin_rt_i128_div, {type, type, type}, 0,
+		                          "nautilus_builtin_rt_i128_div");
+		ext::registerIntrinsicFor("builtin.i128_rem", &nautilus_builtin_rt_i128_rem, {type, type, type}, 0,
+		                          "nautilus_builtin_rt_i128_rem");
 	}
 };
 const Registrar registrar_;
@@ -442,10 +424,10 @@ NAUTILUS_INT128_BINARY(int128_or, bitOr)
 NAUTILUS_INT128_BINARY(int128_xor, bitXor)
 #undef NAUTILUS_INT128_BINARY
 Int128Value int128_div(const Int128Value& a, const Int128Value& b) {
-	return ext::extensionInvoke<int128_data>(int128Operations().type, kDivision, &int128_div_impl, a, b);
+	return ext::extensionInvoke<int128_data>(int128Operations().type, kDivision, &nautilus_builtin_rt_i128_div, a, b);
 }
 Int128Value int128_rem(const Int128Value& a, const Int128Value& b) {
-	return ext::extensionInvoke<int128_data>(int128Operations().type, kDivision, &int128_rem_impl, a, b);
+	return ext::extensionInvoke<int128_data>(int128Operations().type, kDivision, &nautilus_builtin_rt_i128_rem, a, b);
 }
 Int128Value int128_neg(const Int128Value& a) {
 	return ext::extensionValue<int128_data>(int128Operations().type, int128Operations().neg, a);

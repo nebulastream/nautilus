@@ -15,6 +15,8 @@
 #include "nautilus/nir/Image.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include <catch2/catch_all.hpp>
+#include <cmath>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #ifdef ENABLE_MLIR_BACKEND
@@ -261,6 +263,23 @@ TEST_CASE("aot: a function with bindings whose address is taken is NAUT-A009") {
 }
 #endif
 
+TEST_CASE("aot: functions of the C library have the name that a linker knows") {
+	// with glibc the address of many of them is that of an implementation for this CPU, without a name
+	const auto namer = aot::linkSymbolNamer();
+	const auto named = [&](auto* function) {
+		return namer(reinterpret_cast<const void*>(function)).value_or("");
+	};
+	CHECK(named(static_cast<double (*)(double)>(&::expm1)) == "expm1");
+	CHECK(named(static_cast<double (*)(double, double)>(&::fmod)) == "fmod");
+	CHECK(named(static_cast<float (*)(float)>(&::sinf)) == "sinf");
+	CHECK(named(static_cast<size_t (*)(const char*)>(&::strlen)) == "strlen");
+	CHECK(named(&::free) == "free");
+	CHECK(named(static_cast<double (*)(double, double)>(&::remainder)) == "remainder");
+	CHECK(named(&::memcmp) == "memcmp");
+	CHECK(named(&aot_test_add) == "aot_test_add");
+	CHECK(named(&localFunction).empty());
+}
+
 TEST_CASE("aot: bytes that are no image") {
 	const std::vector<uint8_t> bytes(64, 1);
 	CHECK_THROWS_AS(aot::emit(std::span<const uint8_t>(bytes)), ImageError);
@@ -361,7 +380,7 @@ TEST_CASE("aot: the header and the required symbols") {
 	CHECK(emitted.header.find(", CPU generic. Do not edit.") != std::string::npos);
 	const auto from = emitted.header.find(" * Link with");
 	REQUIRE(from != std::string::npos);
-	CHECK(emitted.header.substr(from) == " * Link with nautilus-rt, and define:\n"
+	CHECK(emitted.header.substr(from) == " * Link with nautilus-rt, and with what defines:\n"
 	                                     " *   host_function: int32_t (int32_t)\n"
 	                                     " */\n"
 	                                     "#pragma once\n"

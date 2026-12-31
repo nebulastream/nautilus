@@ -29,7 +29,8 @@ TEST_CASE("the math intrinsics are registered without a backend", "[std][intrins
 			CHECK((info->attrs & ext::AttrNoUnwind) != 0);
 		}
 	}
-	for (auto name : {"std.pow_f64", "std.atan2_f32", "std.copysign_f64"}) {
+	for (auto name :
+	     {"std.pow_f64", "std.atan2_f32", "std.copysign_f64", "std.fmod_f32", "std.fmin_f64", "std.fmax_f32"}) {
 		auto id = registry.findIntrinsic(name);
 		REQUIRE(id.has_value());
 		CHECK(registry.intrinsic(*id)->signature.size() == 3);

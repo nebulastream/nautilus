@@ -34,7 +34,8 @@ target_include_directories(nautilus-std PUBLIC
 target_include_directories(nautilus-std PRIVATE
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>)
 
-target_link_libraries(nautilus-std PUBLIC nautilus)
+nautilus_plugin_runtime(std src/rt/Atomic.cpp src/rt/Bit.cpp src/rt/Math.cpp src/rt/Stdlib.cpp)
+target_link_libraries(nautilus-std PUBLIC nautilus nautilus-std-rt)
 
 if (ENABLE_MLIR_BACKEND OR ENABLE_ASMJIT_BACKEND)
     # The handlers of both backends need access to nautilus internal headers.

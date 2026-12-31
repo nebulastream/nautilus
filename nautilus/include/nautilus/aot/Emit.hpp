@@ -57,7 +57,7 @@ struct EmitOptions {
 struct RequiredSymbol {
 	enum class Provider : uint8_t {
 		Application, ///< a function or object that the traced code names
-		Runtime,     ///< `nautilus-rt`
+		Runtime,     ///< `nautilus-rt`, or the runtime library of a plugin (`library`)
 		System,      ///< the C or C++ runtime, libm or the compiler's runtime library
 	};
 	std::string name;
@@ -66,6 +66,8 @@ struct RequiredSymbol {
 	/// with
 	/// `; ` between them, if the calls differ. Empty for what is only used by its address, and for the other providers.
 	std::string signature;
+	/// For `Runtime`: the library, such as `nautilus-std-rt`.
+	std::string library;
 };
 
 struct Emitted {

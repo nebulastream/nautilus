@@ -1,42 +1,11 @@
 
 #include "MLIRBitIntrinsics.hpp"
 #include "nautilus/compiler/backends/mlir/intrinsics/MLIRBackendIntrinsic.hpp"
+#include "rt/StdRuntime.hpp"
 #include <bit>
 #include <cstdint>
 #include <mlir/Dialect/LLVMIR/LLVMDialect.h>
 #include <mlir/Dialect/LLVMIR/LLVMTypes.h>
-
-// Declare extern "C" wrapper functions from bit.cpp
-extern "C" {
-uint8_t countl_zero_u8_impl(uint8_t) noexcept;
-uint16_t countl_zero_u16_impl(uint16_t) noexcept;
-uint32_t countl_zero_u32_impl(uint32_t) noexcept;
-uint64_t countl_zero_u64_impl(uint64_t) noexcept;
-
-uint8_t countr_zero_u8_impl(uint8_t) noexcept;
-uint16_t countr_zero_u16_impl(uint16_t) noexcept;
-uint32_t countr_zero_u32_impl(uint32_t) noexcept;
-uint64_t countr_zero_u64_impl(uint64_t) noexcept;
-
-uint8_t popcount_u8_impl(uint8_t) noexcept;
-uint16_t popcount_u16_impl(uint16_t) noexcept;
-uint32_t popcount_u32_impl(uint32_t) noexcept;
-uint64_t popcount_u64_impl(uint64_t) noexcept;
-
-uint8_t rotl_u8_impl(uint8_t, uint8_t) noexcept;
-uint16_t rotl_u16_impl(uint16_t, uint16_t) noexcept;
-uint32_t rotl_u32_impl(uint32_t, uint32_t) noexcept;
-uint64_t rotl_u64_impl(uint64_t, uint64_t) noexcept;
-
-uint8_t rotr_u8_impl(uint8_t, uint8_t) noexcept;
-uint16_t rotr_u16_impl(uint16_t, uint16_t) noexcept;
-uint32_t rotr_u32_impl(uint32_t, uint32_t) noexcept;
-uint64_t rotr_u64_impl(uint64_t, uint64_t) noexcept;
-
-uint16_t byteswap_u16_impl(uint16_t) noexcept;
-uint32_t byteswap_u32_impl(uint32_t) noexcept;
-uint64_t byteswap_u64_impl(uint64_t) noexcept;
-}
 
 namespace nautilus::compiler::mlir {
 
@@ -130,55 +99,55 @@ void MLIRBitIntrinsicPlugin::registerIntrinsics(MLIRIntrinsicManager& manager) {
 	// ========================================================================
 	// Count leading zeros (ctlz)
 	// ========================================================================
-	manager.addIntrinsic(reinterpret_cast<void*>(countl_zero_u8_impl), replaceWithCtlzIntrinsic);
-	manager.addIntrinsic(reinterpret_cast<void*>(countl_zero_u16_impl), replaceWithCtlzIntrinsic);
-	manager.addIntrinsic(reinterpret_cast<void*>(countl_zero_u32_impl), replaceWithCtlzIntrinsic);
-	manager.addIntrinsic(reinterpret_cast<void*>(countl_zero_u64_impl), replaceWithCtlzIntrinsic);
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_countl_zero_u8), replaceWithCtlzIntrinsic);
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_countl_zero_u16), replaceWithCtlzIntrinsic);
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_countl_zero_u32), replaceWithCtlzIntrinsic);
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_countl_zero_u64), replaceWithCtlzIntrinsic);
 
 	// ========================================================================
 	// Count trailing zeros (cttz)
 	// ========================================================================
-	manager.addIntrinsic(reinterpret_cast<void*>(countr_zero_u8_impl), replaceWithCttzIntrinsic);
-	manager.addIntrinsic(reinterpret_cast<void*>(countr_zero_u16_impl), replaceWithCttzIntrinsic);
-	manager.addIntrinsic(reinterpret_cast<void*>(countr_zero_u32_impl), replaceWithCttzIntrinsic);
-	manager.addIntrinsic(reinterpret_cast<void*>(countr_zero_u64_impl), replaceWithCttzIntrinsic);
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_countr_zero_u8), replaceWithCttzIntrinsic);
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_countr_zero_u16), replaceWithCttzIntrinsic);
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_countr_zero_u32), replaceWithCttzIntrinsic);
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_countr_zero_u64), replaceWithCttzIntrinsic);
 
 	// ========================================================================
 	// Population count (ctpop)
 	// ========================================================================
-	manager.addIntrinsic(reinterpret_cast<void*>(popcount_u8_impl),
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_popcount_u8),
 	                     replaceWithUnaryBitIntrinsic<::mlir::LLVM::CtPopOp>);
-	manager.addIntrinsic(reinterpret_cast<void*>(popcount_u16_impl),
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_popcount_u16),
 	                     replaceWithUnaryBitIntrinsic<::mlir::LLVM::CtPopOp>);
-	manager.addIntrinsic(reinterpret_cast<void*>(popcount_u32_impl),
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_popcount_u32),
 	                     replaceWithUnaryBitIntrinsic<::mlir::LLVM::CtPopOp>);
-	manager.addIntrinsic(reinterpret_cast<void*>(popcount_u64_impl),
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_popcount_u64),
 	                     replaceWithUnaryBitIntrinsic<::mlir::LLVM::CtPopOp>);
 
 	// ========================================================================
 	// Rotate left (rotl) - using funnel shift left
 	// ========================================================================
-	manager.addIntrinsic(reinterpret_cast<void*>(rotl_u8_impl), replaceWithRotlIntrinsic);
-	manager.addIntrinsic(reinterpret_cast<void*>(rotl_u16_impl), replaceWithRotlIntrinsic);
-	manager.addIntrinsic(reinterpret_cast<void*>(rotl_u32_impl), replaceWithRotlIntrinsic);
-	manager.addIntrinsic(reinterpret_cast<void*>(rotl_u64_impl), replaceWithRotlIntrinsic);
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_rotl_u8), replaceWithRotlIntrinsic);
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_rotl_u16), replaceWithRotlIntrinsic);
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_rotl_u32), replaceWithRotlIntrinsic);
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_rotl_u64), replaceWithRotlIntrinsic);
 
 	// ========================================================================
 	// Rotate right (rotr) - using funnel shift right
 	// ========================================================================
-	manager.addIntrinsic(reinterpret_cast<void*>(rotr_u8_impl), replaceWithRotrIntrinsic);
-	manager.addIntrinsic(reinterpret_cast<void*>(rotr_u16_impl), replaceWithRotrIntrinsic);
-	manager.addIntrinsic(reinterpret_cast<void*>(rotr_u32_impl), replaceWithRotrIntrinsic);
-	manager.addIntrinsic(reinterpret_cast<void*>(rotr_u64_impl), replaceWithRotrIntrinsic);
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_rotr_u8), replaceWithRotrIntrinsic);
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_rotr_u16), replaceWithRotrIntrinsic);
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_rotr_u32), replaceWithRotrIntrinsic);
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_rotr_u64), replaceWithRotrIntrinsic);
 
 	// ========================================================================
 	// Byte swap (bswap)
 	// ========================================================================
-	manager.addIntrinsic(reinterpret_cast<void*>(byteswap_u16_impl),
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_byteswap_u16),
 	                     replaceWithUnaryBitIntrinsic<::mlir::LLVM::ByteSwapOp>);
-	manager.addIntrinsic(reinterpret_cast<void*>(byteswap_u32_impl),
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_byteswap_u32),
 	                     replaceWithUnaryBitIntrinsic<::mlir::LLVM::ByteSwapOp>);
-	manager.addIntrinsic(reinterpret_cast<void*>(byteswap_u64_impl),
+	manager.addIntrinsic(reinterpret_cast<void*>(nautilus_std_rt_byteswap_u64),
 	                     replaceWithUnaryBitIntrinsic<::mlir::LLVM::ByteSwapOp>);
 
 	// Note: The following bit operations don't have direct LLVM intrinsics:

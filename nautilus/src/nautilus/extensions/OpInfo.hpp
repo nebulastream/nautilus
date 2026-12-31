@@ -163,6 +163,10 @@ struct IntrinsicInfo {
 	void* fallback = nullptr;
 	/// Calls the fallback and captures an exception it throws; required unless the attributes have `noUnwind`.
 	void* captureThunk = nullptr;
+	/// The link symbol of the fallback, for code that is compiled ahead of time (docs/plans/nautilus-0.4/21-aot.md
+	/// §4.5): a function of the C library, or `nautilus_<plugin>_rt_*` in the library `nautilus-<plugin>-rt`, which
+	/// does not depend on `nautilus`. Empty if there is none: such code then cannot call the intrinsic.
+	std::string linkName;
 };
 
 } // namespace nautilus::ext

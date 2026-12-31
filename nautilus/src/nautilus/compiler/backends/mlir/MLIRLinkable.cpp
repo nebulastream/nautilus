@@ -80,9 +80,17 @@ nirbackend::LinkableResult MLIRNirBackend::compileLinkable(const std::shared_ptr
 	for (const auto& binding : module->bindings) {
 		bound.insert(runtime_binding::symbolName(module->name(binding.nameId)));
 	}
+	std::set<std::string> intrinsics;
+	for (const auto& import : lowered.imports) {
+		if (import.cls == nir::ImportClass::Intrinsic) {
+			intrinsics.insert(linkNameOf(*module, import.index));
+		}
+	}
 	for (const auto& name : info.undefined) {
 		if (named.contains(name)) {
 			result.undefined.push_back({name, nir::ImportClass::Pointer});
+		} else if (intrinsics.contains(name) && !isSystemSymbol(name)) {
+			result.undefined.push_back({name, nir::ImportClass::Intrinsic});
 		} else if (bound.contains(name)) {
 			result.undefined.push_back({name, nir::ImportClass::Binding});
 		} else if (name == PAYLOAD_THROW_ARITH || name == request.runtimeVersion) {

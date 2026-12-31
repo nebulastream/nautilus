@@ -2,4 +2,5 @@
 add_source_files(nautilus
         Emit.cpp
         Header.cpp
+        LinkSymbolNamer.cpp
 )

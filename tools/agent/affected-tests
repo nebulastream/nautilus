@@ -39,9 +39,9 @@ C_API = "nautilus-c-api-tests"
 API_COMPAT = "nautilus-api-compat-tests"
 PLUGINS = {
     "c-api": [C_API],
-    "std": ["nautilus-std-tests"],
+    "std": ["nautilus-std-tests", "nautilus-std-aot-linked-tests"],
     "simd": ["nautilus-simd-tests", "nautilus-simd-nir-tests"],
-    "builtin": ["nautilus-builtin-tests"],
+    "builtin": ["nautilus-builtin-tests", "nautilus-builtin-aot-linked-tests"],
     "specialization": ["nautilus-specialization-tests"],
     "inlining": ["nautilus-inlining-tests"],
     "profiling": ["nautilus-profiling-tests"],
@@ -58,6 +58,7 @@ OPTIONAL = {
     "nautilus-gpu-source-tests", "nautilus-gpu-tracing-tests", "nautilus-gpu-codegen-tests",
     "nautilus-gpu-fuzz-replay", "nautilus-gpu-benchmark", "nautilus-api-compat-gpu-tests",
     "nautilus-cache-gpu-tests", "nautilus-lint-tests", "nautilus-simd-llvm-ir-test", "nautilus-inlining-llvm-ir-test",
+    "nautilus-std-aot-linked-tests", "nautilus-builtin-aot-linked-tests",
 }
 ALL = sorted({EXECUTION, PROGRAM, TRACING_UNIT, VALUE, COMMON, NIR, RT, EXTENSION}
              | {t for ts in PLUGINS.values() for t in ts if t not in OPTIONAL})
@@ -234,7 +235,7 @@ def self_test():
         (["nautilus/src/nautilus/aot/Emit.cpp"], [*AOT, EXECUTION, PROGRAM], [FORMAT_CHECK]),
         (["nautilus/test/rt-tests/RtTest.cpp"], [RT], [FORMAT_CHECK]),
         (["nautilus/include/nautilus/val.hpp"], ALL, [FORMAT_CHECK]),
-        (["plugins/std/src/string.cpp"], ["nautilus-std-tests"], [FORMAT_CHECK]),
+        (["plugins/std/src/string.cpp"], ["nautilus-std-aot-linked-tests", "nautilus-std-tests"], [FORMAT_CHECK]),
         (["plugins/simd/include/nautilus/simd.hpp"], ["nautilus-simd-nir-tests", "nautilus-simd-tests"], [FORMAT_CHECK]),
         (["plugins/cache/src/Cache.cpp"], ["nautilus-cache-tests", "nautilus-cache-gpu-tests"], [FORMAT_CHECK]),
         (["plugins/wasm/src/WasmLowering.cpp"], ["nautilus-nir-wasm", "nautilus-wasm-example", "nautilus-wasm-plugin-tests",

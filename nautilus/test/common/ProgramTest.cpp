@@ -10,6 +10,7 @@
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/aot/Emit.hpp"
 #include "nautilus/conversion/Conversion.hpp"
+#include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/rt/runtime.h"
 #include <charconv>
@@ -148,6 +149,13 @@ void* definitionOf(const aot::RequiredSymbol& symbol) {
 	if (symbol.name == "nautilus_rt_abi_1") {
 		return const_cast<unsigned char*>(&nautilus_rt_abi_1);
 	}
+	const auto& registry = ext::ExtensionRegistry::instance();
+	for (uint32_t id = 0; id < registry.intrinsicCount(); ++id) {
+		if (const auto* intrinsic = registry.intrinsic(id);
+		    intrinsic != nullptr && intrinsic->linkName == symbol.name) {
+			return intrinsic->fallback;
+		}
+	}
 	return nullptr;
 }
 
@@ -167,11 +175,11 @@ void* linkAheadOfTime(const engine::CompiledModule& compiled, std::shared_ptr<vo
 	try {
 		emitted = aot::emit(compiled);
 	} catch (const aot::EmitError& e) {
-		// A value that depends on this process, and an intrinsic that is a call. Every address has a name here, so
-		// that the other codes would be mistakes.
+		// A value that depends on this process. Every address has a name here, so that the other codes would be
+		// mistakes.
 		for (const auto& diagnostic : e.diagnostics()) {
 			INFO(e.what());
-			REQUIRE((diagnostic.code == "NAUT-A003" || diagnostic.code == "NAUT-A005"));
+			REQUIRE(diagnostic.code == "NAUT-A003");
 		}
 		return nullptr;
 	}

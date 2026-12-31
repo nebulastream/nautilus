@@ -77,6 +77,17 @@ void defineDataObjects(llvm::Module& llvmModule, const nir::Module& module,
 	}
 }
 
+std::string linkNameOf(const nir::Module& module, uint32_t extension) {
+	nir::CalleeRecord callee {};
+	callee.kind = static_cast<uint8_t>(nir::CalleeKind::Intrinsic);
+	callee.target = extension;
+	const auto* info = nir::intrinsicOf(module, callee);
+	if (info == nullptr) {
+		throw std::logic_error("mlir: an intrinsic of the module is not registered");
+	}
+	return info->linkName;
+}
+
 std::vector<std::string> referredIntrinsics(const llvm::Module& llvmModule, const nir::Module& module,
                                             const std::vector<nir::PayloadImport>& imports) {
 	std::set<std::string> names;
@@ -85,7 +96,7 @@ std::vector<std::string> referredIntrinsics(const llvm::Module& llvmModule, cons
 			continue;
 		}
 		const auto* global = llvmModule.getNamedValue(import.symbol);
-		if (global != nullptr && !global->use_empty()) {
+		if (global != nullptr && !global->use_empty() && linkNameOf(module, import.index).empty()) {
 			names.emplace(module.name(module.extensions.at(import.index).nameId));
 		}
 	}
@@ -118,6 +129,8 @@ void giveLinkNames(llvm::Module& llvmModule, const nir::Module& module, const st
 		} else if (import.cls == nir::ImportClass::Binding) {
 			external.emplace_back(declared,
 			                      runtime_binding::symbolName(module.name(module.bindings.at(import.index).nameId)));
+		} else if (import.cls == nir::ImportClass::Intrinsic && !declared->use_empty()) {
+			external.emplace_back(declared, linkNameOf(module, import.index));
 		} else if (import.symbol == PAYLOAD_PERSONALITY) {
 			// a linked object has unwind tables that the system knows, so it needs no bridge
 			external.emplace_back(declared, PERSONALITY);

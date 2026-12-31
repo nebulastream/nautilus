@@ -56,12 +56,13 @@ constexpr nir::TypeWord typeWordOf() {
 /// `NoUnwind` is a template parameter so that a noexcept function does not instantiate the capture thunk, which needs
 /// the runtime's exception transport (the core registers its intrinsics from the library that lacks it).
 template <bool NoUnwind, class R, class... Args>
-IntrinsicInfo makeIntrinsic(std::string name, R (*fn)(Args...), uint32_t attrs) {
+IntrinsicInfo makeIntrinsic(std::string name, R (*fn)(Args...), uint32_t attrs, std::string linkName = {}) {
 	IntrinsicInfo info;
 	info.name = std::move(name);
 	info.signature = {typeWordOf<R>(), typeWordOf<Args>()...};
 	info.attrs = attrs | (NoUnwind ? uint32_t(AttrNoUnwind) : 0u);
 	info.fallback = reinterpret_cast<void*>(fn);
+	info.linkName = std::move(linkName);
 	// a function that may throw is called through a capture thunk, which keeps the exception from crossing a frame
 	// without unwind tables (04 §3.3)
 	if constexpr (!NoUnwind) {
@@ -74,19 +75,23 @@ IntrinsicInfo makeIntrinsic(std::string name, R (*fn)(Args...), uint32_t attrs) 
 
 /// Registers `fn` as the intrinsic `name`, deriving the NIR signature from its C++ type. The fallback is `fn` itself;
 /// a function whose type is not `noexcept` and whose attributes lack `AttrNoUnwind` gets a `captureThrowingCall` thunk.
-/// (A C library function is `noexcept` only on some platforms; pass `AttrNoUnwind` to state it.)
+/// (A C library function is `noexcept` only on some platforms; pass `AttrNoUnwind` to state it.) `linkName` is
+/// `IntrinsicInfo::linkName`.
 template <class R, class... Args>
-uint32_t registerIntrinsicFor(std::string name, R (*fn)(Args...), uint32_t attrs = 0, Owner owner = Owner::Plugin) {
-	auto info = (attrs & AttrNoUnwind) != 0 ? detail::makeIntrinsic<true>(std::move(name), fn, attrs)
-	                                        : detail::makeIntrinsic<false>(std::move(name), fn, attrs);
+uint32_t registerIntrinsicFor(std::string name, R (*fn)(Args...), uint32_t attrs = 0, Owner owner = Owner::Plugin,
+                              std::string linkName = {}) {
+	auto info = (attrs & AttrNoUnwind) != 0
+	                ? detail::makeIntrinsic<true>(std::move(name), fn, attrs, std::move(linkName))
+	                : detail::makeIntrinsic<false>(std::move(name), fn, attrs, std::move(linkName));
 	return ExtensionRegistry::instance().registerIntrinsic(std::move(info), owner);
 }
 
 template <class R, class... Args>
 uint32_t registerIntrinsicFor(std::string name, R (*fn)(Args...) noexcept, uint32_t attrs = 0,
-                              Owner owner = Owner::Plugin) {
+                              Owner owner = Owner::Plugin, std::string linkName = {}) {
 	return ExtensionRegistry::instance().registerIntrinsic(
-	    detail::makeIntrinsic<true>(std::move(name), static_cast<R (*)(Args...)>(fn), attrs), owner);
+	    detail::makeIntrinsic<true>(std::move(name), static_cast<R (*)(Args...)>(fn), attrs, std::move(linkName)),
+	    owner);
 }
 
 /// Registers `fn` as the fallback of an intrinsic with extension types in its signature (04 §3.3). `signature` is the
@@ -94,9 +99,10 @@ uint32_t registerIntrinsicFor(std::string name, R (*fn)(Args...) noexcept, uint3
 /// extension type, the result's as the leading parameter.
 template <class R, class... Args>
 uint32_t registerIntrinsicFor(std::string name, R (*fn)(Args...), std::vector<nir::TypeWord> signature,
-                              uint32_t attrs = 0) {
-	auto info = (attrs & AttrNoUnwind) != 0 ? detail::makeIntrinsic<true>(std::move(name), fn, attrs)
-	                                        : detail::makeIntrinsic<false>(std::move(name), fn, attrs);
+                              uint32_t attrs = 0, std::string linkName = {}) {
+	auto info = (attrs & AttrNoUnwind) != 0
+	                ? detail::makeIntrinsic<true>(std::move(name), fn, attrs, std::move(linkName))
+	                : detail::makeIntrinsic<false>(std::move(name), fn, attrs, std::move(linkName));
 	if (signature.empty() || pointerConvention(signature) != info.signature) {
 		throw RegistrationError("intrinsic '" + info.name +
 		                        "': the type of the native fallback is not the pointer convention of the signature");

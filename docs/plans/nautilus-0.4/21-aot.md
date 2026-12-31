@@ -268,8 +268,8 @@ reach an AOT backend in `context` mode.
   call at run time. *n* changes when a helper changes its signature or meaning, never otherwise.
 - **Intrinsic fallbacks.** `ext::IntrinsicInfo` gains `linkName`: the external symbol of the fallback. A plugin
   that wants its intrinsics usable ahead of time puts the fallbacks into a library that does not depend on the
-  core (`nautilus-std-rt`, …) and registers the name; where it is empty, `emit` tries `dladdr` on the fallback
-  address and otherwise fails with `NAUT-A005`. Intrinsics a backend lowers inline need nothing.
+  core (`nautilus-std-rt`, …) and registers the name; where it is empty, `emit` fails
+  with `NAUT-A005`. Intrinsics a backend lowers inline need nothing.
   Which in-tree plugin fallbacks are free of the core, and what it takes to make the others so, is the first work
   package (§6, A1): it decides how much of `std` AOT can offer in its first version.
 - **Extension operations** are expanded or lowered before the backend as in every compile
@@ -399,7 +399,7 @@ Each is one PR against `nautilus-0.4` or its successor, in this order; A1 and A2
 | A2 | **Symbol policy in the MLIR payload lowering.** The lowering takes the names from a policy object; `loader` reproduces today's objects. **Done**, §6.3 | payload objects are byte-identical before and after |
 | A3 | **`aot::emit` for modules without bindings and intrinsics.** Eligibility and `NAUT-A` codes, policy `linker`, native personality, object profile `linkable`, header. **Done**, §6.4 | a test links an emitted object into an executable *that does not link `nautilus`* and calls it; exceptions of a callee reach `catch` |
 | A4 | **Bindings.** The context pass, and the `symbols` mode. **Done**, §6.5 | two instances of one object with different bindings run concurrently under TSan |
-| A5 | **Intrinsics and plugin runtimes.** `IntrinsicInfo::linkName`; runtime libraries of `std` and `builtin` as far as A1 allows | the program tests that use those plugins pass ahead of time (§6.1) |
+| A5 | **Intrinsics and plugin runtimes.** `IntrinsicInfo::linkName`; runtime libraries of `std`, `builtin` and `simd`. **Done**, §6.6 | the program tests that use those plugins pass ahead of time (§6.1) |
 | A6 | **Build integration.** `nautilus_add_aot_library`, `nautilus-aot`, installed CMake package with `nautilus::rt`; `docs/aot.md` with a compiled example; C API entry points | a project outside the tree builds with the installed package; `nautilus-doc-examples` builds the guide |
 | A7 | **More targets.** ELF AArch64, Mach-O AArch64 | A3's tests on the ARM and macOS legs |
 | A8 | **C++ source output** (§4.9) | the AOT stage of the program tests passes with `cpp` |
@@ -541,6 +541,25 @@ says differently:
   copy without the parameter. If it uses one, it is `NAUT-A009` in the mode `context`.
 - **In the mode `symbols`** the header has a macro for each binding, `<prefix>binding_<identity>`, since the symbol encodes
   the identity in hexadecimal.
+
+### 6.6 A5 as built
+
+- **`IntrinsicInfo::linkName`** is a trailing parameter of `registerIntrinsicFor`. There is no `dladdr` for an intrinsic
+  without one: an address that happens to have a dynamic symbol in the generator says nothing about the libraries of the
+  application.
+- **The runtime libraries** are `nautilus-std-rt`, `nautilus-builtin-rt` (the 128-bit division) and `nautilus-simd-rt`
+  (`fma` of a vector in scalar code); the sources are in `plugins/<name>/src/rt/`, and `nautilus_plugin_runtime()` makes
+  the library. They depend on `nautilus-rt` only. A function in one is called `nautilus_<plugin>_rt_*`, which tells `emit`
+  the library, for `RequiredSymbol::library` and the header's "Link with". The plugin calls the same functions in the JIT.
+- **Functions of the C library** are called by their C names. An overload such as `std::sin(float)` is an inline function
+  in libstdc++, so its address has a name that no library defines; its link name is `sinf`. The functions without a
+  registration (`std::erf(float)`, `std::malloc`) are now invoked by the C name, not through a lambda. `fmod`, `fmin` and
+  `fmax`, which had MLIR handlers only, are registered as well.
+- **`aot::linkSymbolNamer()` is more than `dladdr`.** For a GNU indirect function, which much of glibc's libm and its string
+  functions are, the address in the process is that of the variant for this CPU, which has no name; and where an address
+  has several names, `dladdr` returns any, such as `__libc_free` or `fmaxf32x`. The namer takes the link name of a
+  registered intrinsic first, then the shortest public name that the dynamic linker binds to the address.
+- **Still JIT only:** `val<std::string>`, the containers and the streams (§6.2), whose functions are in templates.
 
 ## 7. Later: hybrid AOT and JIT
 

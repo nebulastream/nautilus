@@ -240,13 +240,24 @@ std::string writeHeader(const nir::Module& module, const std::string& prefix, co
 	if (!target.features.empty()) {
 		text += " * CPU features: " + target.features + "\n";
 	}
-	text += " *\n * Link with nautilus-rt";
+	std::set<std::string> libraries {"nautilus-rt"};
+	for (const auto& symbol : requiredSymbols) {
+		if (symbol.provider == RequiredSymbol::Provider::Runtime) {
+			libraries.insert(symbol.library);
+		}
+	}
+	text += " *\n * Link with";
+	const char* separator = " ";
+	for (const auto& library : libraries) {
+		text += separator + library;
+		separator = ", ";
+	}
 	bool first = true;
 	for (const auto& symbol : requiredSymbols) {
 		if (symbol.provider != RequiredSymbol::Provider::Application) {
 			continue;
 		}
-		text += first ? ", and define:\n" : "\n";
+		text += first ? ", and with what defines:\n" : "\n";
 		first = false;
 		text += " *   " + symbol.name;
 		if (!symbol.signature.empty()) {

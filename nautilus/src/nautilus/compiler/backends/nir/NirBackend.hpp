@@ -95,7 +95,7 @@ struct LinkableRequest {
 struct LinkableResult {
 	struct Undefined {
 		std::string name;
-		/// `Pointer` for a name of the module, `Binding`, `RuntimeHelper` or `SystemSymbol`.
+		/// `Pointer` for a name of the module, `Binding`, `Intrinsic`, `RuntimeHelper` or `SystemSymbol`.
 		nir::ImportClass cls;
 	};
 	std::vector<uint8_t> object;

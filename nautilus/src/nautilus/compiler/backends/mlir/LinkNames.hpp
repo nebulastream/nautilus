@@ -20,13 +20,17 @@ constexpr const char* PERSONALITY = "__gxx_personality_v0";
 void defineDataObjects(llvm::Module& llvmModule, const nir::Module& module,
                        const std::vector<nir::PayloadImport>& imports);
 
-/// The intrinsics that `llvmModule` still refers to, as `name@version`, sorted.
+/// The link name of the fallback of the intrinsic that entry `extension` of the extension table stands for; may be
+/// empty.
+std::string linkNameOf(const nir::Module& module, uint32_t extension);
+
+/// The intrinsics without a link name that `llvmModule` still refers to, as `name@version`, sorted.
 std::vector<std::string> referredIntrinsics(const llvm::Module& llvmModule, const nir::Module& module,
                                             const std::vector<nir::PayloadImport>& imports);
 
-/// After the optimizer: gives the exported functions, the `pointers` entries, the bindings and the personality routine
-/// their link names, and adds the reference to the runtime. No two of the names that `request` leads to may be equal,
-/// except those of `pointers` entries, which then become one symbol.
+/// After the optimizer: gives the exported functions, the `pointers` entries, the bindings, the intrinsics and the
+/// personality routine their link names, and adds the reference to the runtime. No two of the names that `request`
+/// leads to may be equal, except those of `pointers` entries, which then become one symbol.
 void giveLinkNames(llvm::Module& llvmModule, const nir::Module& module, const std::vector<nir::PayloadImport>& imports,
                    const nirbackend::LinkableRequest& request);
 
