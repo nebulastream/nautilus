@@ -351,6 +351,59 @@ val<int32_t> explicitReturnInArm(val<int32_t> n) {
 	});
 	return i;
 }
+
+/// No native branch: the arm is recorded without tags until the tracer meets the inner `If` a second time.
+val<int32_t> onlyExplicitReturnInArm(val<int32_t> n) {
+	val<int32_t> i = 0;
+	If(n < 50, [&] {
+		while (true) {
+			i = i + 1;
+			If(i > n, [&] { Return(i * 2); });
+		}
+	});
+	return i;
+}
+
+val<int32_t> onlyExplicitBreakInBody(val<int32_t> n) {
+	val<int32_t> i = 0;
+	For(val<int32_t>(0), val<int32_t>(3), [&](val<int32_t>&) {
+		while (true) {
+			i = i + 1;
+			If(i > n, [&] { Break(); });
+		}
+	});
+	return i;
+}
+
+val<int32_t> onlyExplicitContinueInBody(val<int32_t> n) {
+	val<int32_t> i = 0;
+	val<int32_t> round = 0;
+	While([&] { return round < 3; },
+	      [&] {
+		      round = round + 1;
+		      while (true) {
+			      i = i + 1;
+			      If(i > n, [&] { Continue(); });
+		      }
+	      });
+	return i;
+}
+
+/// The construct that repeats is not the one that leaves the loop.
+val<int32_t> otherConstructsInLoop(val<int32_t> n) {
+	val<int32_t> i = 0;
+	val<int32_t> sum = 0;
+	If(n < 50, [&] {
+		while (true) {
+			region([&] { sum = sum + i; });
+			val<int32_t> j = 0;
+			While([&] { return j < 2; }, [&] { j = j + 1; });
+			i = i + j;
+			If(i > n, [&] { Return(sum); });
+		}
+	});
+	return i;
+}
 #endif
 
 } // namespace
@@ -413,6 +466,18 @@ PROGRAM_TEST("native-loop-exit-tests/everyArmReturns", everyArmReturns) {
 	f.matchesInterpreter(someInts);
 }
 PROGRAM_TEST("native-loop-exit-tests/explicitReturnInArm", explicitReturnInArm) {
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/onlyExplicitReturnInArm", onlyExplicitReturnInArm) {
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/onlyExplicitBreakInBody", onlyExplicitBreakInBody) {
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/onlyExplicitContinueInBody", onlyExplicitContinueInBody) {
+	f.matchesInterpreter(someInts);
+}
+PROGRAM_TEST("native-loop-exit-tests/otherConstructsInLoop", otherConstructsInLoop) {
 	f.matchesInterpreter(someInts);
 }
 PROGRAM_TEST("native-loop-exit-tests/explicitReturn", explicitReturn) {

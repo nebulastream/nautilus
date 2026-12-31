@@ -423,11 +423,34 @@ PausedPass NirTracer::finishPass() {
 }
 
 Snapshot NirTracer::recordSnapshot(bool force) {
-	if (optimistic_ && !force) {
-		return {};
+	if (optimistic_) [[unlikely]] {
+		return force ? constructSnapshot() : operationWithoutSnapshot();
 	}
 	++session_->stats_.snapshots;
 	return {state->tagRecorder.createTag(), hashStaticVector(staticVars) ^ aliveVars.hash()};
+}
+
+__attribute__((noinline)) Snapshot NirTracer::operationWithoutSnapshot() {
+	if (checkpoint_ && state->trace.nextId() - checkpoint_->records > MAX_UNTAGGED) [[unlikely]] {
+		recordAgainWithTags(); // a loop without a construct, which nothing else would notice
+	}
+	return {};
+}
+
+__attribute__((noinline)) Snapshot NirTracer::constructSnapshot() {
+	++session_->stats_.snapshots;
+	// The values are no part of the key: without tags, each round of a native loop makes new ones. The same construct
+	// in the same static state is such a loop, which only a recording with tags can close.
+	const Snapshot key {state->tagRecorder.createTag(), hashStaticVector(staticVars)};
+	if (checkpoint_ && state->trace.tags.find(key) != nir::NONE) {
+		recordAgainWithTags();
+	}
+	return key;
+}
+
+void NirTracer::recordAgainWithTags() {
+	restart_ = true;
+	throw finishPass();
 }
 
 void NirTracer::checkOperands(uint32_t operation, uint32_t operands) {

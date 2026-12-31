@@ -172,6 +172,9 @@ private:
 	/// optimistic scope (explicit constructs, 01 §5.2) records its operations without one, which is a snapshot with no
 	/// tag; @p force takes it anyway, for the constructs and regions that are memo keys.
 	Snapshot recordSnapshot(bool force = false);
+	/// The two cases of an optimistic scope, out of the way of the others.
+	Snapshot operationWithoutSnapshot();
+	Snapshot constructSnapshot();
 	void runScope(std::function<void()>& body);
 	void traceScopeExit();
 	void initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit, TagRecorder& recorder,
@@ -215,6 +218,10 @@ private:
 	uint32_t destructorCallee(void* destructor);
 	/// Called when the scope that was recording optimistically meets an implicit branch.
 	void requestRestart();
+	/// The same, but leaves the body: called when the pass goes round a native loop, which it might never leave.
+	[[noreturn]] void recordAgainWithTags();
+	/// The records after which a scope without tags is taken for an endless loop.
+	static constexpr uint32_t MAX_UNTAGGED = 1u << 20;
 	/// Takes back everything the optimistic pass recorded and records again with snapshots.
 	void restartScope();
 	NirTracer& acquireChildScope();

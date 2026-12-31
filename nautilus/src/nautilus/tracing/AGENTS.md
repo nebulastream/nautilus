@@ -138,6 +138,9 @@ operand. Everything recorded in between is the right operand.
   that is older than the scope must go through `FlatTrace::addPred` (or be reproduced in `rollback`), and any new table
   that grows while recording must be truncated there**, or a restart leaves stale state. `tracing.forceConstructRestarts`
   runs every construct scope through a restart: use it in the test of any change to this code.
+  Without tags a native loop is not seen to repeat, so two more things restart the scope (`recordAgainWithTags`): a
+  construct that is reached again with the same tag and static state (`constructSnapshot`, whose key leaves out the live
+  values, as every round makes new ones), and more than `MAX_UNTAGGED` records.
   What the author of a loop says about it (`LoopAttributes`) is recorded in `FlatBlock::loop` of the header block and
   written out with the block (`BlockRecord.loop`, 13 §4.3.1). It changes nothing that is recorded otherwise.
   A native loop has no header while its body is recorded, so `annotateLoop` records an operation where it is called

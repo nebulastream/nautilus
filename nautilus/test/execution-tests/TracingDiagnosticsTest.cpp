@@ -133,6 +133,24 @@ TEST_CASE("Diagnostics: NAUT-T001 constant loop", "[diagnostics]") {
 	}
 }
 
+TEST_CASE("Diagnostics: NAUT-T001 for a loop without an exit in the arm of an If", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	// the arm is recorded without tags, so nothing sees that the loop repeats until the recording is very long
+	const auto message = compileError(+[](val<int32_t> x) {
+		val<int32_t> r = 0;
+		If(x > 3, [&] {
+			while (true) {
+				r = r + 1;
+			}
+		});
+		return r;
+	});
+	INFO(message);
+	CHECK(message.find("NAUT-T001 constant loop at ") == 0);
+}
+
 TEST_CASE("Diagnostics: NAUT-T002 path explosion and NAUT-T003 replay share", "[diagnostics]") {
 	if (nirBackend().empty()) {
 		SKIP("No compilation backend available");

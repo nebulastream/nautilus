@@ -65,15 +65,6 @@ struct LoopShape {
 		// a Return may not leave a region or the condition of a loop (NAUT-T005)
 		return exit != 3 || (context != 6 && context != 12 && context != 15);
 	}
-
-	/// A native loop without a native branch, in the arm or body of an explicit construct: the scope records without
-	/// tags until it meets a native branch, so it never sees that the loop repeats, and records until memory is full.
-	bool isRecordedForever() const {
-		const bool endless = form <= 2;
-		const bool inConstruct = context >= 1 && context <= 5;
-		const bool noNativeBranch = (work == 0 || work == 6 || work == 8) && condition != 9;
-		return exit == 3 && endless && inConstruct && noNativeBranch;
-	}
 };
 
 LoopShape shape {};
@@ -246,7 +237,7 @@ TEST_CASE("Native loop shapes: every way to leave a loop") {
 	const auto compiler = compilingEngine(continueAfterMerge);
 	for (size_t index = 0; index < LoopShape::COUNT; index += step) {
 		shape = LoopShape::at(index);
-		if (!shape.isValid() || shape.isRecordedForever()) {
+		if (!shape.isValid()) {
 			continue;
 		}
 		INFO(shape.name());
