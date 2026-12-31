@@ -58,6 +58,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	recordCopySites_ = options.getOptionOrDefault("dump.copySites", false);
 	copyTags_.clear();
 	checkOperands_ = options.getOptionOrDefault("tracing.checkOperands", true);
+	checkPaths_ = checkOperands_ && options.getOptionOrDefault("tracing.checkPaths", false);
 	shortCircuit_ = options.getOptionOrDefault("tracing.shortCircuit", false);
 	requireExplicit_ = options.getOptionOrDefault("tracing.requireExplicitControlFlow", false);
 	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);
@@ -114,6 +115,9 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		loops_.clear();
 		try {
 			runScope(wrapperFunc);
+			if (checkPaths_) {
+				checkPaths(wrapperFunc);
+			}
 		} catch (const ConstantLoopError&) {
 			state.reset();
 			failConstantLoop(trace.lastMerge().getTag());
@@ -355,6 +359,9 @@ __attribute__((noinline)) TypedValueRef& NirTracer::followNoFurther(uint32_t ope
 }
 
 bool NirTracer::stopFollowing() {
+	if (check_ != nullptr) {
+		throw finishPass(); // a cycle without a branch
+	}
 	if (pauseOnWayOut()) {
 		return true;
 	}
@@ -907,6 +914,9 @@ void NirTracer::traceReturnOperation(Type resultType, TypedValueRef ref) {
 		                       "function; assign to a val<T> captured by reference instead.");
 	}
 	if (state->explorer.mode() == PathExplorer::Mode::Continue) {
+		if (check_ != nullptr) {
+			checkReturn(ref);
+		}
 		// a pass that went on after a merge reached the end of the function; the recorded path has to end here too
 		if (const auto ahead = state->trace.recordAhead();
 		    ahead != nir::NONE && state->trace.recs[ahead].op != static_cast<uint16_t>(NOp::Ret)) {
@@ -976,6 +986,9 @@ bool NirTracer::traceBool(TypedValueRef value, double probability) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return pausedBranch();
+	}
+	if (check_ != nullptr) [[unlikely]] {
+		return checkedBranch(value);
 	}
 	if (session_->requireExplicit_) [[unlikely]] {
 		failImplicitBranch();

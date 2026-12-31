@@ -44,6 +44,7 @@ struct NirTraceResult {
 /// and by a merge with `tracing.unwindPausedPasses`. It derives from nothing, so a `catch (const std::exception&)` of
 /// the traced code does not see it.
 struct PausedPass {};
+struct PathCheck;
 
 /**
  * @brief The tracer (docs/plans/nautilus-0.4/01-tracing-frontend.md §6), which records the pre-SSA NIR of a function
@@ -398,6 +399,23 @@ private:
 	bool continueAfterMerge_ = true;
 	/// `tracing.checkOperands` (on the session's tracer).
 	bool checkOperands_ = true;
+	/// `tracing.checkPaths` (on the session's tracer), and the check while it runs the function (NirTracerCheck.cpp).
+	bool checkPaths_ = false;
+	PathCheck* check_ = nullptr;
+	void checkPaths(std::function<void()>& body);
+	/// Runs the body of a construct or region on the path.
+	void runChecked(std::function<void()>& body, ScopeKind kind);
+	bool checkedBranch(const TypedValueRef& condition);
+	/// Goes to the start of a construct or region of the kind @p scope, or to @p target, which @p what leads to; fails
+	/// (NAUT-T007) if the recording has something else there.
+	uint32_t enterChecked(FlatBlock::Scope scope, const char* what);
+	void arriveAt(uint32_t target, const char* what);
+	void checkIf(const TypedValueRef& condition, std::function<void()>& thenArm, std::function<void()>& elseArm);
+	void checkRegion(std::function<void()>& body);
+	void checkLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step);
+	void checkLoopCondition(const TypedValueRef& condition);
+	[[noreturn]] void checkLoopExit(bool isBreak);
+	void checkReturn(const TypedValueRef& ref);
 	/// `tracing.shortCircuit` (on the session's tracer).
 	bool shortCircuit_ = true;
 	/// `tracing.requireExplicitControlFlow` (on the session's tracer).

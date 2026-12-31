@@ -131,6 +131,11 @@ public:
 		route_.clear();
 		return continueAfterMerge_ && (arms_.front().open != 0 || checkOperands_);
 	}
+	/// Follows the finished recording, for at most @p operations until the next branch (`NirTracer::checkPaths`).
+	void followAll(size_t operations) {
+		mode_ = Mode::Continue;
+		budget_ = operations;
+	}
 	/// Counts an operation that was followed in `Mode::Continue`; false if the pass followed enough.
 	bool spend() {
 		return budget_ != 0 && budget_-- != 0;

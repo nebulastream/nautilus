@@ -8,6 +8,8 @@ namespace nautilus::tracing {
 /// keys of #561 plus the split of the re-run time and the copies by kind. Collected by the tracer; the compilation
 /// pipeline reports them as `tracing.*`.
 struct TracingStatistics {
+	/// Paths that `tracing.checkPaths` ran again.
+	uint64_t checkedPaths = 0;
 	/// Passes of the traced bodies over all scopes (a function or a region is one scope).
 	uint64_t iterations = 0;
 	/// Operations a re-run stepped over in follow mode.

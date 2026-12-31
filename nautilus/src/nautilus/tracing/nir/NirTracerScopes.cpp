@@ -176,6 +176,9 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 		countPaused();
 		return;
 	}
+	if (check_ != nullptr) [[unlikely]] {
+		return checkRegion(regionFunction);
+	}
 	auto& trace = state->trace;
 
 	Snapshot key;
@@ -206,6 +209,7 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 	auto exit = trace.createBlock();
 	trace.addPred(entry, trace.currentBlock());
 	trace.addJump(entry, &key);
+	trace.blocks[entry].scope = FlatBlock::Scope::Region;
 	trace.setCurrentBlock(entry);
 
 	auto& recorder = session_->regionState().tagRecorders.emplace_back(*session_->arena_, ++session_->lastRecorder_);
@@ -335,6 +339,9 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
 		countPaused();
 		return;
 	}
+	if (check_ != nullptr) [[unlikely]] {
+		return checkIf(condition, thenArm, elseArm);
+	}
 	auto& trace = state->trace;
 	Snapshot key;
 	if (!isFollowing()) {
@@ -363,6 +370,7 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
 	const auto elseBlock = trace.createBlock();
 	trace.addPred(entry, trace.currentBlock());
 	trace.addJump(entry, &key);
+	trace.blocks[entry].scope = FlatBlock::Scope::If;
 	trace.setCurrentBlock(entry);
 	emitBranch(condition, probability, thenBlock, elseBlock, nullptr);
 
@@ -391,6 +399,9 @@ void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& 
 		countPaused();
 		return;
 	}
+	if (check_ != nullptr) [[unlikely]] {
+		return checkLoop(header, body, step);
+	}
 	auto& trace = state->trace;
 	Snapshot key;
 	if (!isFollowing()) {
@@ -418,6 +429,10 @@ void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& 
 	const auto stepBlock = step != nullptr ? trace.createBlock() : headerBlock;
 	// with the block that the back edges enter; a scope that starts over keeps the blocks that were there before it
 	trace.blocks[headerBlock].loop = attributes.word();
+	trace.blocks[headerBlock].scope = FlatBlock::Scope::Loop;
+	if (step != nullptr) {
+		trace.blocks[stepBlock].scope = FlatBlock::Scope::Step;
+	}
 	trace.addPred(headerBlock, trace.currentBlock());
 	trace.addJump(headerBlock, &key);
 
@@ -449,6 +464,9 @@ void NirTracer::traceLoopCondition(const TypedValueRef& condition, double probab
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return;
+	}
+	if (check_ != nullptr) [[unlikely]] {
+		return checkLoopCondition(condition);
 	}
 	auto& frames = session_->loops_;
 	if (kind_ != ScopeKind::LoopHeader || frames.empty() || !frames.back().inHeader) {
@@ -530,11 +548,17 @@ void NirTracer::recordLoopExit(bool isBreak) {
 }
 
 void NirTracer::traceBreak() {
+	if (check_ != nullptr && !paused_) {
+		checkLoopExit(true);
+	}
 	recordLoopExit(true);
 	throw finishPass();
 }
 
 void NirTracer::traceContinue() {
+	if (check_ != nullptr && !paused_) {
+		checkLoopExit(false);
+	}
 	recordLoopExit(false);
 	throw finishPass();
 }
@@ -552,6 +576,9 @@ void NirTracer::recordReturn(Type resultType, const TypedValueRef& ref) {
 		}
 	}
 	if (isFollowing()) {
+		if (check_ != nullptr) {
+			checkReturn(ref);
+		}
 		return;
 	}
 	auto& trace = state->trace;

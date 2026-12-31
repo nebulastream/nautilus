@@ -242,10 +242,27 @@ uint32_t FlatTrace::recordAhead() {
 			return id;
 		}
 		if ((flags & RecConstant) != 0) {
+			passConstant(id);
 			++cursor_;
 		} else {
 			setCurrentBlock(recs[id].a);
 		}
+	}
+}
+
+void FlatTrace::passExitDestructors() {
+	for (;;) {
+		const auto block = currentBlock_;
+		const auto cursor = cursor_;
+		const auto id = recordAhead();
+		if (id == nir::NONE || (meta[id].flags & RecGroup) != 0 ||
+		    recs[id].op != static_cast<uint16_t>(nir::Op::Call)) {
+			// back in front of the jumps, one of which may be the exit
+			currentBlock_ = block;
+			cursor_ = cursor;
+			return;
+		}
+		++cursor_;
 	}
 }
 
@@ -409,6 +426,13 @@ TypedValueRef FlatTrace::consumeOperation() {
 		}
 		flags = meta[ids[cursor]].flags;
 	} while ((flags & (RecGroup | RecJump)) == 0);
+	if (pathConstants != nullptr) [[unlikely]] {
+		for (auto at = cursor_; at < cursor; ++at) {
+			if ((meta[ids[at]].flags & RecConstant) != 0) {
+				passConstant(ids[at]);
+			}
+		}
+	}
 	cursor_ = cursor;
 	if ((flags & RecJump) != 0) {
 		setCurrentBlock(recs[ids[cursor]].a);

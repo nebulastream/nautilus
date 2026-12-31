@@ -521,6 +521,111 @@ int implicitBranchLine = 0;
 
 } // namespace
 
+namespace {
+
+/// C++ state that an arm changes and the code behind the construct reads. The arms run once each, the last one last.
+[[maybe_unused]] val<int64_t> stateOfArm(val<int64_t> x) {
+	bool large = false;
+	val<int64_t> r = x;
+	If(
+	    x > 5,
+	    [&] {
+		    large = true;
+		    r = r + 1;
+	    },
+	    [&] { r = r - 1; });
+	return large ? r * 7 : r * 3;
+}
+
+[[maybe_unused]] val<int64_t> stateOfRegion(val<int64_t> x) {
+	static_val<int> large = 0; // the region is one operation to the code around it, so tracking does not help
+	val<int64_t> r = x;
+	region([&] {
+		if (x > 5) {
+			large = 1;
+			r = r + 1;
+		}
+	});
+	return large == 1 ? r * 7 : r * 3;
+}
+
+/// The false side of the second branch is recorded for the first time by a path that did not set the state.
+[[maybe_unused]] val<int64_t> stateBehindMerge(val<int64_t> x) {
+	bool large = false;
+	val<int64_t> r = x;
+	if (x > 5) {
+		large = true;
+		r = r + 1;
+	}
+	r = r + 5;
+	if (r % 2 == 0) {
+		r = r + 1;
+	}
+	return large ? r * 7 : r * 3;
+}
+
+/// Only one of the sixteen paths uses the state.
+[[maybe_unused]] val<int64_t> stateOfFourBranches(val<int64_t> x) {
+	int taken = 0;
+	val<int64_t> r = x;
+	for (static_val<int> i = 0; i < 4; ++i) {
+		If((x >> int(i)) % 2 == 0, [&] {
+			++taken;
+			r = r + 1;
+		});
+	}
+	if (taken == 4) {
+		r = r * 2;
+	}
+	return r;
+}
+
+/// The loop turns the state round, so one path has both values.
+[[maybe_unused]] val<int64_t> stateOfLoop(val<int64_t> x) {
+	bool odd = false;
+	val<int64_t> r = 0;
+	for (val<int64_t> i = 0; i < x; i = i + 1) {
+		odd = !odd;
+		r = r + 1;
+	}
+	return odd ? r * 7 : r * 3;
+}
+
+/// Everything a path can go through, without such state: owned values, nested constructs at one place, exits.
+[[maybe_unused]] val<int64_t> checkedConstructs(val<int64_t> x) {
+	val<int64_t> r = 0;
+	For(val<int64_t>(0), val<int64_t>(20), [&](val<int64_t> i) {
+		If(i == x, [&] { Break(); });
+		If(i % 3 == 0, [&] { Continue(); });
+		region([&] { region([&] { r = r + i; }); });
+	});
+	If(r > 100, [&] { Return(r); });
+	val<int64_t> factor = 2;
+	if (x > 3) {
+		factor = 5;
+	}
+	return r * factor;
+}
+
+} // namespace
+
+TEST_CASE("Diagnostics: tracing.checkPaths finds the C++ state that the other checks do not see", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	const auto checked = [](engine::Options& options) {
+		options.setOption("tracing.checkPaths", true);
+	};
+	for (auto* function : {stateOfArm, stateOfRegion, stateBehindMerge, stateOfFourBranches, stateOfLoop}) {
+		const auto message = compileError(function, checked);
+		INFO(message);
+		CHECK(message.find("NAUT-T00") == 0);
+	}
+	CHECK(compileError(checkedConstructs, checked).empty());
+	// the check of the one before failed, and left nothing behind in the tracer of the thread
+	CHECK(compileError(checkedConstructs).empty());
+}
+
 TEST_CASE("Diagnostics: NAUT-T010 an implicit branch where only explicit control flow is allowed", "[diagnostics]") {
 	if (nirBackend().empty()) {
 		SKIP("No compilation backend available");

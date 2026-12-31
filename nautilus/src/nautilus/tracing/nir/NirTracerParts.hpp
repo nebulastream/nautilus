@@ -106,7 +106,12 @@ inline bool NirTracer::continueAfterMerge() {
 
 inline void NirTracer::compareConstant(uint32_t operation, bool isSecond, const FollowedConstant& current) {
 	const auto& record = state->trace.recs[operation];
-	const auto ref = isSecond ? record.b : record.a;
+	auto ref = isSecond ? record.b : record.a;
+	if (const auto* onPath = state->trace.pathConstants; onPath != nullptr) [[unlikely]] {
+		if (const auto it = onPath->find(ref); it != onPath->end()) {
+			ref = it->second;
+		}
+	}
 	const auto& constants = state->trace.module().consts;
 	if (ref != nir::NONE && nir::isConstRef(ref) && nir::constIndexOf(ref) < constants.size()) {
 		const auto& recorded = constants.record(ref);
@@ -173,7 +178,8 @@ inline TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&
 		const auto first = trace.nextId();
 		auto& result = onCreation(tag);
 		// without a snapshot no path gets here again
-		if (session_->checkOperands_ && tag.getTag() != nullptr && first < trace.meta.size()) {
+		if (session_->checkOperands_ && (tag.getTag() != nullptr || session_->checkPaths_) &&
+		    first < trace.meta.size()) {
 			trace.meta[first].operands = operands();
 		}
 		return result;
