@@ -55,6 +55,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"tracing.checkOperands", OptionType::Bool, "true", false, {}},
 	    {"tracing.maxPathSplits", OptionType::Int, "4", false, {}},
 	    {"tracing.shortCircuit", OptionType::Bool, "false", false, {}},
+	    {"tracing.requireExplicitControlFlow", OptionType::Bool, "false", false, {}},
 	    {"tracing.unwindPausedPasses", OptionType::Bool, "false", false, {}},
 	    {"tracing.forceConstructRestarts", OptionType::Bool, "false", false, {}},
 	    {"tracing.sourceLocations", OptionType::Bool, "false", false, {}},

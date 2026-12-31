@@ -305,3 +305,41 @@ iterations get different snapshots (as for any unrolled code).
 branch it starts over with snapshots, after rolling back everything it recorded (`tracing.constructRestarts` counts
 these). As for a `region()` replay, C++ state that the lambda changed is not rolled back, so keep lambdas free of side
 effects on the host. `tracing.forceConstructRestarts=true` starts every scope over once, which the tests use.
+
+### Requiring explicit control flow
+
+The option `tracing.requireExplicitControlFlow=true` makes sure that a module uses nothing but the constructs above. The
+first native branch on a `val` that is traced fails the compilation with a `RuntimeException`, whose message has the code
+`NAUT-T010` and, with debug information, the line of the branch:
+
+<!-- example: given engine::NautilusEngine& engine -->
+```cpp
+auto module = engine.createModule();
+module.setOption("tracing.requireExplicitControlFlow", true);
+module.registerFunction<val<int64_t>(val<int64_t>)>("f", [](val<int64_t> x) {
+    if (x > 0) { // NAUT-T010: use If(x > 0, ...)
+        x = x + 1;
+    }
+    return x;
+});
+auto compiled = module.compile(); // throws
+```
+
+- Every conversion of a `val<bool>` to `bool` counts: `if`, `while`, `for`, `?:` and `static_cast<bool>`. `&&`, `||` and
+  `!` of `val`s do not convert and are allowed, except in a build with `ENABLE_SHORT_CIRCUIT_BOOL`, where `&&` and `||`
+  are branches.
+- A native loop around a construct or a `region()` is rejected too, although it converts nothing: `while (true) { If(done,
+  [&] { Return(x); }); }`, or a plain `int` loop. Use `While` or `For`, or a `static_val` as the loop variable to unroll.
+- Branches on plain C++ values and `static_val`s are decided while tracing and are allowed.
+- The functions that the module calls (`NautilusFunction`) and library code are traced with it and checked too. The value
+  profiles of the specialization plugin and the parallel loops of the GPU plugin branch natively, so they cannot be used
+  with the option.
+- The check is part of tracing. An interpreted function (`engine.compilation=false`) and a module that the cache finds by
+  its `engine.cache.key` are not traced and not checked.
+
+It also makes tracing cheaper. The tracer identifies every operation by its call stack to find out where the paths of
+native branches meet again. Without such branches every body runs once and there is nothing to find, so with the option
+the operations of the function and of `region()` bodies are recorded as those in an arm are: without a snapshot.
+`tracing.snapshots` is then the number of constructs and regions. The recorded code is the same. One check is gone with it: a
+plain C++ loop that repeats operations and contains no construct (`NAUT-T001`) is unrolled, and one that never ends
+does not end while tracing either.

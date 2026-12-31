@@ -13,10 +13,6 @@ std::filesystem::path rootPathOf(const CompilationUnitID& id) {
 
 DumpHandler::DumpHandler(const engine::Options& options, const nautilus::compiler::CompilationUnitID& id)
     : options(options), id(id) {
-	if (options.hasDumpOptions()) {
-		rootPath = rootPathOf(id);
-		hasRootPath = true;
-	}
 }
 
 void DumpHandler::dump(std::string_view dumpName, std::string_view extension,
@@ -35,7 +31,7 @@ void DumpHandler::forceDump(std::string_view dumpName, std::string_view extensio
 	if (dumpToFile()) {
 		// The folder is created by the first dump that is written to a file. Which dumps there are is known to the
 		// stages that write them (backends and plugins have their own), not here.
-		const auto root = hasRootPath ? rootPath : rootPathOf(id);
+		const auto root = rootPathOf(id);
 		if (!folderCreated) {
 			std::error_code ignored; // a folder that cannot be created shows as the file that cannot be written
 			std::filesystem::create_directories(root, ignored);
