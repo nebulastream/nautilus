@@ -58,6 +58,7 @@ option(ENABLE_SIMD_PLUGIN "Enable the SIMD vector plugin" ON)
 option(ENABLE_STD_PLUGIN "Enable the standard library wrapper plugin" ON)
 option(ENABLE_SPECIALIZATION_PLUGIN "Enable the code specialization hint plugin (profile + assume)" ON)
 option(ENABLE_INLINING_PLUGIN "Enable the LLVM function inlining plugin" ON)
+option(ENABLE_CALL_SITES_PLUGIN "Enable the LLVM pass that keeps the calls of traced code apart (clang only)" ON)
 option(ENABLE_GPU_PLUGIN "Enable the GPU plugin (kernels on CUDA and Metal devices)" OFF)
 option(ENABLE_BUILTIN_PLUGIN "Enable the compiler builtins plugin (memory prefetch, 128-bit integers)" ON)
 cmake_dependent_option(ENABLE_CACHE_PLUGIN "Enable the cache plugin (reuse of compiled modules in memory and on disk)" OFF "ENABLE_COMPILER;ENABLE_TRACING" OFF)
@@ -292,6 +293,8 @@ endif ()
 include(${CMAKE_CURRENT_SOURCE_DIR}/plugins/inlining/cmake/NautilusInline.cmake)
 # Likewise nautilus_lint(): it warns and does nothing when the lint plugin is not built.
 include(${CMAKE_CURRENT_SOURCE_DIR}/plugins/lint/cmake/NautilusLint.cmake)
+# And nautilus_keep_call_sites().
+include(${CMAKE_CURRENT_SOURCE_DIR}/plugins/callsites/cmake/NautilusCallSites.cmake)
 
 # Enabled at the top level as well, so `ctest --test-dir build/<preset>` (and
 # `ctest --preset <preset>`) runs the core and every plugin's tests in one call.
@@ -299,6 +302,10 @@ if (ENABLE_TESTS)
     enable_testing()
 endif ()
 add_subdirectory(nautilus)
+if (ENABLE_CALL_SITES_PLUGIN)
+    # before the plugins, which may compile their tests with it
+    add_subdirectory(plugins/callsites)
+endif ()
 if (ENABLE_C_API_PLUGIN)
     # before the plugins that add to it
     add_subdirectory(plugins/c-api)

@@ -310,7 +310,7 @@ names it.
 
 `has_intrinsic` tells whether the library has a function of a plugin, and `unsafe intrinsic` calls one that has no wrapper.
 The types of the C++ standard library that `std` wraps have no counterpart, and the plugins
-`inlining` and `lint` are for C++ code only.
+`inlining`, `callsites` and `lint` are for C++ code only.
 
 ### Vectors
 

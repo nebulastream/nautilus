@@ -11,6 +11,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 | `builtin` | prefetch, overflow-checked arithmetic, 128-bit integers (`docs/builtin.md`) |
 | `specialization` | `assume` hints, profiles and speculative, self-specializing functions (`docs/specialization.md`) |
 | `inlining` | LLVM-level inlining for the MLIR backend (needs MLIR) |
+| `callsites` | an LLVM pass that keeps the calls of traced code apart, no runtime library (`plugins/callsites/README.md`; clang only) |
 | `gpu` | kernels on CUDA and Metal devices, and on the host for tests (`docs/gpu.md`; `ENABLE_GPU_PLUGIN`, off by default) |
 | `profiling` | in-process perf counters and sampling (Linux) |
 | `rust` | not a library but a cargo workspace: the Rust API on `libnautilus-c` (`docs/rust-api.md`; `ENABLE_RUST_PLUGIN`, off by default) |

@@ -42,6 +42,7 @@ PLUGINS = {
     "builtin": ["nautilus-builtin-tests"],
     "specialization": ["nautilus-specialization-tests"],
     "inlining": ["nautilus-inlining-tests"],
+    "callsites": ["nautilus-callsites-tests"],
     "profiling": ["nautilus-profiling-tests"],
     "cache": ["nautilus-cache-tests", "nautilus-cache-gpu-tests"],
     "gpu": ["nautilus-gpu-execution-tests", "nautilus-gpu-source-tests", "nautilus-gpu-tracing-tests",

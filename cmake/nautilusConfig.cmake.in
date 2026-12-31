@@ -36,5 +36,7 @@ unset(_nautilus_use_external_fmt)
 unset(_nautilus_use_external_spdlog)
 
 include("${CMAKE_CURRENT_LIST_DIR}/nautilus-targets.cmake")
+# nautilus_keep_call_sites(), if Nautilus was built with ENABLE_CALL_SITES_PLUGIN
+include("${CMAKE_CURRENT_LIST_DIR}/NautilusCallSites.cmake" OPTIONAL)
 
 check_required_components(nautilus)

@@ -243,6 +243,8 @@ and `tracing.copies.{construct,assign,explicit}`.
 
 **Functions must be deterministic with respect to control flow.** The tracer executes the function exactly once with symbolic arguments. All branches must be reachable through this symbolic execution. If a branch depends on external state (e.g., the current time), the tracer will only see the path taken during the tracing run.
 
+**The compiler must not share calls between paths.** Two calls of one function with other C++ arguments, one on each side of a branch, are told apart by their return address. An optimizing compiler may make one call of them, and the trace then has the arguments of one path. With Clang, compile traced code with [`nautilus_keep_call_sites(<target>)`](../plugins/callsites/README.md), which prevents that.
+
 **Side effects occur during tracing.** Any side effects in the traced function -- printing to the console, writing to files, modifying global state -- will happen during the tracing execution. For external function calls that should happen at runtime (not trace time), use `invoke()` to register them as opaque runtime calls in the trace.
 
 **`val<T>` values should not escape the traced function scope.** The tracing state references are valid only within the tracing context. Storing a `val<T>` in a global variable or returning it outside the traced function leads to undefined behavior.

@@ -62,6 +62,8 @@
   JavaScript library that calls it with typed arrays, strings and numbers ([guide](docs/wasm.md),
   [example](plugins/wasm/example/README.md)).
 - The lint plugin (`ENABLE_LINT_PLUGIN`): clang-tidy checks for code that is traced wrongly or inefficiently (#625).
+- The call-sites plugin: `nautilus_keep_call_sites(<target>)` compiles traced code with a Clang pass that keeps the calls on
+  both sides of a branch apart ([guide](plugins/callsites/README.md)).
 - A Claude Code plugin for users of Nautilus (`tools/claude-plugin/`), and an MCP server that compiles, runs and explains
   kernels in the sandbox of the playground (`tools/playground/`).
 
