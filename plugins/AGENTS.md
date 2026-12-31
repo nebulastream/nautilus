@@ -5,6 +5,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 
 | Plugin | What it adds |
 |---|---|
+| `c-api` | building, compiling and calling functions from C (`docs/c-api.md`), and `libnautilus-c` for bindings |
 | `std` | `val`-aware wrappers of standard-library functions (`docs/std-plugin.md`) |
 | `simd` | vector types and operations on NIR, `val<vec<T>>` (`docs/simd.md`) and the loop vectorizer (`docs/vectorization.md`) that write them |
 | `builtin` | prefetch, overflow-checked arithmetic, 128-bit integers (`docs/builtin.md`) |
@@ -17,6 +18,8 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 | `wasm` | WebAssembly modules from compiled modules (`docs/wasm.md`; `ENABLE_WASM_PLUGIN`, off by default, on in the presets) |
 | `lint` | clang-tidy checks of the C++ code of users, no runtime library (`plugins/lint/README.md`; `ENABLE_LINT_PLUGIN`, off by default, needs `libclang-<version>-dev`) |
 
+- **The C API of a plugin** is `nautilus/c/<plugin>.h`, and its source is added with `nautilus_plugin_c_api()`, which exists
+  if `c-api` is built. The recorder is `nautilus/src/nautilus/tracing/nir/ModuleRecorder.hpp` in the core, a part of the tracer.
 - Plugins register intrinsics and backend lowerings at static-initialization
   time (see `builtin/src/BuiltinPluginInit.cpp`). A lowering must behave
   exactly like the native fallback function.
@@ -37,7 +40,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
   image. Constants and payloads must otherwise hold no addresses (use a runtime binding or a named pointer).
 - D10/D11 apply to plugins: an integer division in a handler or fallback throws `ArithmeticException` (register it
   without `AttrNoUnwind`, so it gets a capture thunk), and shift amounts are masked to the width. Ask the operation for
-  the sign with `ext::isUnsignedOp`; the `plugins-no-signed-types` ctest rejects `Type::ui*`.
+  the sign with `ext::isUnsignedOp`; the `plugins-no-signed-types` ctest rejects `Type::ui*` (except in `c-api`, a front end).
 - The inliner (`plugins/inlining/src/LLVMInliningUtils.cpp`) keeps one library module per process: every function that a
   module called so far, with the marked functions it calls already inlined. A compile links the bodies that it calls
   from there. Spliced functions are internal, so nothing of them is left in the object but their inlined copies.

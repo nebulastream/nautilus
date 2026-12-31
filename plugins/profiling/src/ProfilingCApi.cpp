@@ -1,4 +1,4 @@
-#include "nautilus/api/c/CApiInternal.hpp"
+#include "CApiInternal.hpp"
 #include "nautilus/c/profiling.h"
 #include "nautilus/profiling/counters.hpp"
 #include "nautilus/profiling/sampler.hpp"

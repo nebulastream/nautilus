@@ -1,4 +1,4 @@
-#include "nautilus/api/c/CApiInternal.hpp"
+#include "CApiInternal.hpp"
 #include "nautilus/c/gpu.h"
 #include "nautilus/gpu/memory.hpp"
 #include "nautilus/gpu/runtime.hpp"

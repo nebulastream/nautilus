@@ -8,6 +8,8 @@ endif ()
 
 file(GLOB_RECURSE sources
         "${PLUGINS_DIR}/*.cpp" "${PLUGINS_DIR}/*.hpp" "${PLUGINS_DIR}/*.h" "${PLUGINS_DIR}/*.cu" "${PLUGINS_DIR}/*.mm")
+# The C API is a front end, as val<T> is: it gives the recorder the types of the caller, before there is any NIR.
+list(FILTER sources EXCLUDE REGEX "^${PLUGINS_DIR}/c-api/")
 
 set(violations "")
 foreach (source ${sources})

@@ -1,6 +1,6 @@
+#include "EngineInternal.hpp"
 #include "nautilus/JITCompiler.hpp"
 #include "nautilus/ModuleExplanation.hpp"
-#include "nautilus/api/c/EngineInternal.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/compiler/backends/CompilationBackend.hpp"
 #include "nautilus/compiler/backends/nir/NirRuntime.hpp"

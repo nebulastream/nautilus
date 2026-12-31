@@ -1,5 +1,5 @@
-#include "nautilus/api/c/CApiInternal.hpp"
-#include "nautilus/api/c/CallAdapters.hpp"
+#include "CApiInternal.hpp"
+#include "CallAdapters.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Records.hpp"

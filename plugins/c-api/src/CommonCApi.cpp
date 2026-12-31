@@ -1,4 +1,4 @@
-#include "nautilus/api/c/CApiInternal.hpp"
+#include "CApiInternal.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Verifier.hpp"
 #include <algorithm>

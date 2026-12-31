@@ -1,6 +1,6 @@
+#include "CallAdapters.hpp"
+#include "EngineInternal.hpp"
 #include "nautilus/JITCompiler.hpp"
-#include "nautilus/api/c/CallAdapters.hpp"
-#include "nautilus/api/c/EngineInternal.hpp"
 #include "nautilus/c/ir.h"
 #include "nautilus/common/OptionRegistry.hpp"
 #include "nautilus/conversion/Conversion.hpp"
