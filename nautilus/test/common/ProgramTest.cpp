@@ -5,17 +5,14 @@
 
 #ifdef ENABLE_TRACING
 #include "Golden.hpp"
+#include "LinkAheadOfTime.hpp"
 #include "NirTestUtil.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/aot/Emit.hpp"
 #include "nautilus/conversion/Conversion.hpp"
-#include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Printer.hpp"
-#include "nautilus/rt/runtime.h"
-#include <charconv>
 #include <cstdlib>
-#include <dlfcn.h>
 #include <regex>
 #include <sstream>
 #endif
@@ -123,93 +120,34 @@ engine::CompiledModule reloadSaved(const engine::CompiledModule& compiled, engin
 	return loaded;
 }
 
-namespace {
-
-/// The names of `nameEveryAddress`: this and the address in hexadecimal.
-constexpr std::string_view ADDRESS_NAME = "nautilus_test_at_";
-
-void* addressOfName(std::string_view name) {
-	if (!name.starts_with(ADDRESS_NAME)) {
-		return nullptr;
-	}
-	name.remove_prefix(ADDRESS_NAME.size());
-	uintptr_t address = 0;
-	std::from_chars(name.data(), name.data() + name.size(), address, 16);
-	return reinterpret_cast<void*>(address);
-}
-
-/// Where a symbol of an emitted object is in this process; null for those that the linker finds.
-void* definitionOf(const aot::RequiredSymbol& symbol) {
-	if (symbol.provider == aot::RequiredSymbol::Provider::Application) {
-		return addressOfName(symbol.name);
-	}
-	if (symbol.name == "nautilus_rt_throw_arith") {
-		return reinterpret_cast<void*>(&nautilus_rt_throw_arith);
-	}
-	if (symbol.name == "nautilus_rt_abi_1") {
-		return const_cast<unsigned char*>(&nautilus_rt_abi_1);
-	}
-	const auto& registry = ext::ExtensionRegistry::instance();
-	for (uint32_t id = 0; id < registry.intrinsicCount(); ++id) {
-		if (const auto* intrinsic = registry.intrinsic(id);
-		    intrinsic != nullptr && intrinsic->linkName == symbol.name) {
-			return intrinsic->fallback;
-		}
-	}
-	return nullptr;
-}
-
-} // namespace
-
 void nameEveryAddress(engine::NautilusEngine& engine) {
-	engine.setSymbolNamer([](const void* address) -> std::optional<std::string> {
-		std::ostringstream name;
-		name << ADDRESS_NAME << std::hex << reinterpret_cast<uintptr_t>(address);
-		return name.str();
-	});
-	engine.setSymbolResolver(&addressOfName);
+	testing::nameEveryAddress(engine);
 }
 
-void* linkAheadOfTime(const engine::CompiledModule& compiled, std::shared_ptr<void>& library) {
+void* linkAheadOfTime(const engine::CompiledModule& compiled, bool asSource, std::shared_ptr<void>& library) {
 	aot::Emitted emitted;
 	try {
-		emitted = aot::emit(compiled);
+		aot::EmitOptions options;
+		if (asSource) {
+			options.output = aot::EmitOptions::Output::Source;
+		}
+		emitted = aot::emit(compiled, options);
 	} catch (const aot::EmitError& e) {
 		// A value that depends on this process. Every address has a name here, so that the other codes would be
-		// mistakes. An intrinsic for which the backend has code needs no link name, unless that code is switched off.
+		// mistakes. An intrinsic for which the MLIR backend has code needs no link name, unless that code is switched
+		// off. The `cpp` backend has none.
 		const auto& options = compiled.getState()->compileOptions;
-		const bool calls = options != nullptr && !options->getOptionOrDefault("mlir.enableIntrinsics", true);
+		const bool calls =
+		    asSource || (options != nullptr && !options->getOptionOrDefault("mlir.enableIntrinsics", true));
 		for (const auto& diagnostic : e.diagnostics()) {
 			INFO(e.what());
 			REQUIRE((diagnostic.code == "NAUT-A003" || (calls && diagnostic.code == "NAUT-A005")));
 		}
 		return nullptr;
 	}
-	static int number = 0;
-	const auto stem = std::filesystem::temp_directory_path() / ("aot" + std::to_string(++number));
-	emitted.writeTo(stem);
-	const auto file = stem.string() + ".so";
-	std::ostringstream command;
-	command << NAUTILUS_TEST_C_COMPILER << " -shared -o '" << file << "' '" << stem.string() << ".o'";
-	for (const auto& symbol : emitted.requiredSymbols) {
-		if (void* address = definitionOf(symbol)) {
-			command << " -Wl,--defsym=" << symbol.name << "=" << address;
-		}
-	}
-	command << " -lm";
-	INFO(command.str());
-	REQUIRE(std::system(command.str().c_str()) == 0);
-	library = std::shared_ptr<void>(dlopen(file.c_str(), RTLD_NOW | RTLD_LOCAL), [](void* handle) {
-		if (handle != nullptr) {
-			dlclose(handle);
-		}
-	});
-	if (library == nullptr) {
-		FAIL(dlerror());
-	}
-	void* address = dlsym(library.get(), "execute");
-	REQUIRE(address != nullptr);
-	return address;
+	const LinkedModule linked(emitted);
+	library = linked.library();
+	return linked.function("execute");
 }
 
 struct EvaluatedProgram::State {
@@ -367,10 +305,20 @@ void runSavedStages(const std::function<void(Stage&)>& body, const ProgramOption
 		SECTION("aot") {
 			auto engine = engineFor(backend);
 			details::nameEveryAddress(engine);
-			auto stage = Stage::aheadOfTime(engine);
+			auto stage = Stage::aheadOfTime(engine, false);
 			body(stage);
 		}
 	}
+#ifdef __linux__
+	if (runsOn("cpp") && !availableBackends({"cpp"}).empty()) {
+		SECTION("aot-source") {
+			auto engine = engineFor(backend);
+			details::nameEveryAddress(engine);
+			auto stage = Stage::aheadOfTime(engine, true);
+			body(stage);
+		}
+	}
+#endif
 }
 
 } // namespace

@@ -234,6 +234,11 @@ jobs:
         shell: bash
         run: |
           tools/ci/run-tests.sh build/plugins/specialization/test
+      - name: test nautilus-aot
+        if: ${{ !matrix.targets && !contains(matrix.flags, 'ENABLE_COMPILER=OFF') }}
+        shell: bash
+        run: |
+          tools/ci/run-tests.sh build/tools/aot/test
       # Linux only: the tests name the native functions of their modules by the build id of the ELF object
       # (engine.pointers.buildId). macOS has none, so no module of theirs is stored there, and 9 of the 31 fail.
       # The cache on disk on macOS is out of scope for 0.4 (docs/cache-plugin.md).
@@ -828,6 +833,8 @@ jobs:
           # fewer programs, because every kernel is compiled several times.
           { run save-load $without_cpp NAUTILUS_FUZZ_SAVE_LOAD=1 &&
             run cache $without_cpp NAUTILUS_FUZZ_CACHE=1 NAUTILUS_FUZZ_ITERATIONS=500; } & jobs+=($!)
+          # Every kernel is also compiled ahead of time and linked by the system linker, as an object and from C++ source.
+          run ahead-of-time NAUTILUS_FUZZ_AOT=1 NAUTILUS_FUZZ_ITERATIONS=100 NAUTILUS_FUZZ_BACKENDS=mlir,cpp & jobs+=($!)
           status=0
           for job in "${jobs[@]}"; do wait "$job" || status=1; done
           for log in logs/*; do echo "::group::$log"; tail -n 400 "$log"; echo "::endgroup::"; done

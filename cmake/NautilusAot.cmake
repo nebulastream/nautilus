@@ -1,6 +1,6 @@
 # nautilus_add_aot_library(<name>
 #         GENERATOR <source>... | IMAGE <file>
-#         [OUTPUTS <name>...] [LIBRARIES <target>...] [RUNTIMES <plugin>...] [CPU <cpu>] [PREFIX <prefix>])
+#         [SOURCE] [OUTPUTS <name>...] [LIBRARIES <target>...] [RUNTIMES <plugin>...] [CPU <cpu>] [PREFIX <prefix>])
 #
 # Makes the static library <name> of functions that Nautilus compiles during the build (docs/aot.md). A target that links
 # it needs neither `nautilus` nor LLVM; `nautilus-rt` comes with the library, and the headers are in its include
@@ -10,14 +10,16 @@
 #              `aot::Emitted::writeTo(argv[1])`. It is built for the machine that builds (and runs with
 #              CMAKE_CROSSCOMPILING_EMULATOR if that is another one).
 #   IMAGE      Instead of a program: a module that `saveModule` wrote, or its text form (`.nir`), for `nautilus-aot`.
-#   OUTPUTS    The modules that the generator writes, if there are others than <name>. Each is <output>.o and <output>.h;
+#   SOURCE     The functions are written as C++, which the compiler of this project compiles, also for another target. A
+#              GENERATOR sets `EmitOptions::output` itself.
+#   OUTPUTS    The modules that the generator writes, if there are others than <name>. Each is <output>.o (.cpp) and <output>.h;
 #              the program gets their paths without the extension as its arguments, in this order.
 #   LIBRARIES  What the generator links besides `nautilus`, such as `nautilus::nautilus-std`.
 #   RUNTIMES   The plugins whose runtime libraries the functions need, such as `std`. The header names them.
 #   CPU        With IMAGE: `EmitOptions::targetCpu`.
 #   PREFIX     With IMAGE: `EmitOptions::prefix`.
 function(nautilus_add_aot_library NAME)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "IMAGE;CPU;PREFIX" "GENERATOR;OUTPUTS;LIBRARIES;RUNTIMES")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "SOURCE" "IMAGE;CPU;PREFIX" "GENERATOR;OUTPUTS;LIBRARIES;RUNTIMES")
     if (ARG_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "nautilus_add_aot_library(${NAME}): unknown arguments ${ARG_UNPARSED_ARGUMENTS}")
     endif ()
@@ -32,7 +34,11 @@ function(nautilus_add_aot_library NAME)
     set(stems ${ARG_OUTPUTS})
     list(TRANSFORM stems PREPEND ${directory}/)
     set(objects ${stems})
-    list(TRANSFORM objects APPEND .o)
+    if (ARG_SOURCE)
+        list(TRANSFORM objects APPEND .cpp)
+    else ()
+        list(TRANSFORM objects APPEND .o)
+    endif ()
     set(headers ${stems})
     list(TRANSFORM headers APPEND .h)
 
@@ -66,7 +72,13 @@ function(nautilus_add_aot_library NAME)
                 VERBATIM)
     endif ()
 
-    set_source_files_properties(${objects} PROPERTIES EXTERNAL_OBJECT ON GENERATED ON)
+    if (ARG_SOURCE)
+        # NIR lets a loop without side effects run forever; GCC is told in the source
+        set_source_files_properties(${objects} PROPERTIES GENERATED ON
+                COMPILE_OPTIONS "-w;$<$<CXX_COMPILER_ID:Clang,AppleClang>:-fno-finite-loops>")
+    else ()
+        set_source_files_properties(${objects} PROPERTIES EXTERNAL_OBJECT ON GENERATED ON)
+    endif ()
     add_library(${NAME} STATIC ${objects} ${headers})
     set_target_properties(${NAME} PROPERTIES LINKER_LANGUAGE CXX)
     target_include_directories(${NAME} PUBLIC $<BUILD_INTERFACE:${directory}>)

@@ -51,6 +51,12 @@ function(_nautilus_fuzz_common target)
 			target_link_options(${target} PRIVATE -Wl,--build-id)
 		endif ()
 	endif ()
+	if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		# the ahead-of-time mode (NAUTILUS_FUZZ_AOT=1)
+		target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../common)
+		target_compile_definitions(${target} PRIVATE NAUTILUS_FUZZ_WITH_AOT
+				NAUTILUS_TEST_C_COMPILER="${CMAKE_C_COMPILER}")
+	endif ()
 	# the library functions of the extended grammar (EvalLibrary.hpp); without a plugin they are calls of the oracle
 	if (ENABLE_STD_PLUGIN)
 		target_link_libraries(${target} PRIVATE nautilus-std)
@@ -106,6 +112,13 @@ if (ENABLE_FUZZING OR ENABLE_FUZZER_REPLAY)
 		add_test(NAME fuzz-replay-smoke-cache COMMAND nautilus-fuzz-replay)
 		set_tests_properties(fuzz-replay-smoke-cache PROPERTIES
 				ENVIRONMENT "NAUTILUS_FUZZ_CACHE=1;NAUTILUS_FUZZ_ITERATIONS=500;${_fuzz_mode_backends}"
+				LABELS fuzz TIMEOUT 2400)
+	endif ()
+	# a part of it with the ahead-of-time mode: every kernel of `mlir` and `cpp` is also linked by the system linker and run
+	if (NAUTILUS_AOT_OBJECTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		add_test(NAME fuzz-replay-smoke-aot COMMAND nautilus-fuzz-replay)
+		set_tests_properties(fuzz-replay-smoke-aot PROPERTIES
+				ENVIRONMENT "NAUTILUS_FUZZ_AOT=1;NAUTILUS_FUZZ_ITERATIONS=100;NAUTILUS_FUZZ_BACKENDS=mlir,cpp"
 				LABELS fuzz TIMEOUT 2400)
 	endif ()
 	# the same smoke corpus with the edge-arithmetic mode: unguarded divisors, shift amounts and float to integer casts

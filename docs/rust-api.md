@@ -295,7 +295,7 @@ Data of the program needs a `Binding`. [Engine configuration](engine.md) says wh
 
 `Executable::emit_object` compiles a module into an object for a linker and a C header, for a program without Rust and
 without the library ([compiling ahead of time](aot.md)). A module that calls Rust functions with `invoke` cannot be compiled
-this way, because a linker does not know their names.
+this way, because a linker does not know their names. With `AotOptions::cpp` the result is C++ source instead of an object.
 
 ## Plugins
 

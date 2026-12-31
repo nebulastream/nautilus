@@ -33,7 +33,7 @@ VALUE = "nautilus-value-tests"
 COMMON = "nautilus-common-tests"
 NIR = "nautilus-nir-tests"
 RT = "nautilus-rt-tests"
-AOT = ["nautilus-aot-tests", "nautilus-aot-linked-tests"]
+AOT = ["nautilus-aot-tests", "nautilus-aot-linked-tests", "nautilus-aot-source-linked-tests"]
 EXTENSION = "nautilus-extension-tests"
 C_API = "nautilus-c-api-tests"
 API_COMPAT = "nautilus-api-compat-tests"
@@ -135,7 +135,7 @@ RULES = [
     (r"^plugins/simd/test/(data/|VectorLLVMIR)", ["nautilus-simd-llvm-ir-test"], []),
     (r"^plugins/inlining/test/(data/|LLVMIR)", ["nautilus-inlining-llvm-ir-test"], []),
     # tools and vendored code
-    (r"^(tools/aot/|cmake/NautilusAot|cmake/NautilusPluginRuntime)", [*AOT, "nautilus-aot-tool-tests"], [PACKAGE_TEST]),
+    (r"^(tools/aot/|cmake/NautilusAot|cmake/NautilusPluginRuntime)", [*AOT, "nautilus-aot-tool-tests", "nautilus-aot-tool-source-tests"], [PACKAGE_TEST]),
     (r"^(nautilus/test/package/|cmake/nautilusConfig)", [], [PACKAGE_TEST]),
     (r"^tools/nir-opt/", ["nautilus-nir-opt", NIR], []),
     (r"^tools/nir-run/", ["nautilus-nir-run", NIR], []),
@@ -198,7 +198,7 @@ def target_dirs(root):
     dirs = {}
     for f in (x for x in out.split("\0") if x):
         with open(os.path.join(root, f), errors="replace") as fh:
-            for m in re.finditer(r"(?:add_executable|add_custom_target|nautilus_add_test)\(\s*(nautilus-[A-Za-z0-9_-]+)", fh.read()):
+            for m in re.finditer(r"(?:add_executable|add_custom_target|nautilus_add_test|add_linked_tests)\(\s*(nautilus-[A-Za-z0-9_-]+)", fh.read()):
                 dirs.setdefault(m.group(1), os.path.dirname(f))
     return dirs
 
@@ -257,7 +257,7 @@ def self_test():
         (["docs/getting-started.md"], [], [DOC_EXAMPLES]),
         (["docs/plans/nautilus-0.4/00-overview.md"], [], []),
         (["tools/doc-check/doc-check.py"], [], [DOC_CHECK]),
-        (["tools/aot/main.cpp"], [*AOT, "nautilus-aot-tool-tests"], [FORMAT_CHECK, PACKAGE_TEST]),
+        (["tools/aot/main.cpp"], [*AOT, "nautilus-aot-tool-tests", "nautilus-aot-tool-source-tests"], [FORMAT_CHECK, PACKAGE_TEST]),
         (["tools/nir-opt/main.cpp"], ["nautilus-nir-opt", NIR], [FORMAT_CHECK]),
         (["third_party/xxhash/xxhash.h"], [NIR], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/brand_new_dir/x.cpp"], [EXECUTION, PROGRAM], [FORMAT_CHECK]),

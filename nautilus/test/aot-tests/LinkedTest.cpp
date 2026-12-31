@@ -67,6 +67,7 @@ int main() {
 	};
 	Instance instances[2];
 	std::vector<std::thread> threads;
+	threads.reserve(2);
 	for (int i = 0; i < 2; ++i) {
 		threads.emplace_back([&instance = instances[i], i] {
 			const stateful_bindings bindings = {.calls = &instance.calls, .operator_total = &instance.total};

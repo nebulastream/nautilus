@@ -124,10 +124,11 @@ engine::CompiledModule reloadSaved(const engine::CompiledModule& compiled, engin
 /// ones and lambdas among them, and the library that the stage makes is loaded into it.
 void nameEveryAddress(engine::NautilusEngine& engine);
 
-/// The function "execute" of @p compiled, whose engine names every address, compiled ahead of time and linked. Null if
+/// The function "execute" of @p compiled, whose engine names every address, compiled ahead of time and linked: from an
+/// object, or with @p asSource from C++. Null if
 /// something in the module cannot be compiled ahead of time; which rule that is, is checked. The library stays loaded
 /// as long as @p library exists.
-void* linkAheadOfTime(const engine::CompiledModule& compiled, std::shared_ptr<void>& library);
+void* linkAheadOfTime(const engine::CompiledModule& compiled, bool asSource, std::shared_ptr<void>& library);
 
 /// The function on the reference evaluator.
 class EvaluatedProgram {
@@ -169,7 +170,8 @@ public:
 		return call_(args...);
 	}
 
-	/// "interpreter", "evaluator", the name of a backend, "image", "artifact" or "aot" (which run code of "mlir").
+	/// "interpreter", "evaluator", the name of a backend, "image", "artifact" or "aot" (which run code of "mlir"), or
+	/// "aot-source".
 	const std::string& stage() const {
 		return stage_;
 	}
@@ -218,13 +220,14 @@ public:
 	    : name_(std::move(name)), engine_(&engine), loader_(&loader), artifact_(artifact) {
 	}
 	/// Compiled ahead of time; @p engine traces.
-	static Stage aheadOfTime(engine::NautilusEngine& engine) {
-		Stage stage("aot", engine);
+	static Stage aheadOfTime(engine::NautilusEngine& engine, bool asSource) {
+		Stage stage(asSource ? "aot-source" : "aot", engine);
 		stage.aheadOfTime_ = true;
+		stage.asSource_ = asSource;
 		return stage;
 	}
 
-	/// "interpreter", "evaluator", the name of a backend, "image", "artifact" or "aot".
+	/// "interpreter", "evaluator", the name of a backend, "image", "artifact", "aot" or "aot-source".
 	const std::string& name() const {
 		return name_;
 	}
@@ -262,7 +265,7 @@ private:
 		if (aheadOfTime_) {
 			auto traced = compile(add);
 			std::shared_ptr<void> library;
-			if (void* address = details::linkAheadOfTime(traced, library)) {
+			if (void* address = details::linkAheadOfTime(traced, asSource_, library)) {
 				// as the header declares it, with an enum as its integer: GCC does not extend a narrow scoped enum
 				auto* call = reinterpret_cast<R (*)(compiler::generated_code_argument_t<Args>...)>(address);
 				return {name_,
@@ -291,6 +294,7 @@ private:
 	[[maybe_unused]] engine::NautilusEngine* loader_ = nullptr;
 	[[maybe_unused]] bool artifact_ = false;
 	[[maybe_unused]] bool aheadOfTime_ = false;
+	[[maybe_unused]] bool asSource_ = false;
 };
 
 /// Runs `body(stage)` on the stages of a PROGRAM_TEST that run code. For several functions that share their checks,

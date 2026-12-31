@@ -1,6 +1,6 @@
 //! Compiled modules.
-use crate::context::Shared;
 use crate::aot::{AotOptions, Object};
+use crate::context::Shared;
 use crate::error::{last_error, owned_text, string_ref, text, Error, Result};
 use crate::function::{Function, FunctionRef, Signature};
 use crate::image::Image;

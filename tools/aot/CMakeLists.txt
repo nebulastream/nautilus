@@ -18,6 +18,6 @@ add_executable(${PROJECT_NAME}::nautilus-aot ALIAS nautilus-aot)
 install(TARGETS nautilus-aot
         EXPORT ${PROJECT_NAME}-config
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-if (ENABLE_TESTS AND NAUTILUS_AOT_OBJECTS)
+if (ENABLE_TESTS)
     add_subdirectory(test)
 endif ()

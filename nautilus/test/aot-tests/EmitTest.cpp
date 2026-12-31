@@ -224,6 +224,7 @@ TEST_CASE("aot: the fields of the bindings are names in C") {
 	RuntimeBindings bindings;
 	std::vector<RuntimeBinding<int32_t>> handles;
 	const char* identities[] = {"a/b", "a.b", "7*/", "while", "z"};
+	handles.reserve(5);
 	for (int i = 0; i < 5; ++i) {
 		handles.push_back(bindings.bind<int32_t>(identities[i], &values[i]));
 	}
@@ -279,6 +280,43 @@ TEST_CASE("aot: functions of the C library have the name that a linker knows") {
 	CHECK(named(&aot_test_add) == "aot_test_add");
 	CHECK(named(&localFunction).empty());
 }
+
+#ifdef NAUTILUS_AOT_SOURCE
+TEST_CASE("aot: C++ source") {
+	const aot::EmitOptions options {.output = aot::EmitOptions::Output::Source};
+	SymbolTable table;
+	table.add("host_function", &localFunction);
+	const auto compiled = compile(callsLocal, {table.namer(), table.resolver()}, {}, "module");
+	const auto emitted = aot::emit(compiled, options);
+	CHECK(emitted.object.empty());
+	CHECK_THAT(emitted.source, Catch::Matchers::ContainsSubstring("\"module_f\"") &&
+	                               Catch::Matchers::ContainsSubstring("\"host_function\"") &&
+	                               !Catch::Matchers::ContainsSubstring("0x7"));
+	CHECK_THAT(emitted.header, Catch::Matchers::ContainsSubstring("int32_t module_f(int32_t p0);") &&
+	                               !Catch::Matchers::ContainsSubstring("CPU"));
+	std::vector<std::string> required;
+	required.reserve(emitted.requiredSymbols.size());
+	for (const auto& symbol : emitted.requiredSymbols) {
+		required.push_back(symbol.name);
+	}
+	CHECK(required == std::vector<std::string> {"host_function", "nautilus_rt_abi_1"});
+	CHECK(aot::emit(compiled, options).source == emitted.source);
+
+	auto reserved = options;
+	reserved.prefix = "abort";
+	CHECK_NOTHROW(aot::emit(compiled, reserved)); // abortf
+	CHECK(errorOf(compile(callsLocal), options).code() == "NAUT-A001");
+
+	const auto image = imageOf("nir 1.0\n"
+	                           "callee #c0 = intrinsic aottest.named : (i32 sext) -> i32 sext\n"
+	                           "func export @f : (i32) -> i32 {\n"
+	                           "^b0(%0: i32):\n"
+	                           "  %1 = call #c0(%0)\n"
+	                           "  ret %1\n"
+	                           "}\n");
+	CHECK(errorOf(std::span<const uint8_t>(image), options).code() == "NAUT-A005");
+}
+#endif
 
 TEST_CASE("aot: bytes that are no image") {
 	const std::vector<uint8_t> bytes(64, 1);

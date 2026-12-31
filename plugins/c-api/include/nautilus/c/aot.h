@@ -31,14 +31,25 @@ enum {
 	NAUTILUS_AOT_BINDINGS_SYMBOLS = 1,
 };
 
+typedef int32_t NautilusAotOutput;
+enum {
+	/* A relocatable object, from the backend `mlir`. */
+	NAUTILUS_AOT_OUTPUT_OBJECT = 0,
+	/* The text of a C++ file for Clang (with -fno-finite-loops) or GCC, from the backend `cpp`. `cpu` has no meaning.
+	 */
+	NAUTILUS_AOT_OUTPUT_CPP = 1,
+};
+
 /* Zeros are the defaults. */
 typedef struct {
-	/* Exported function `f` becomes the symbol `<prefix>f`. If `data` is NULL: the name of the module and an underscore,
-	 * or nothing for a module without a name. */
+	/* Exported function `f` becomes the symbol `<prefix>f`. If `data` is NULL: the name of the module and an
+	 * underscore, or nothing for a module without a name. */
 	NautilusStringRef prefix;
 	/* "generic" (the baseline of the architecture, also if empty), "host", or the name of a CPU as LLVM knows it. */
 	NautilusStringRef cpu;
 	NautilusAotBindings bindings;
+	/* What `object` of the functions below is. */
+	NautilusAotOutput output;
 } NautilusAotOptions;
 
 /* Compiles the module of an executable into an object and its C header. `options` and `header` may be NULL. Fails with

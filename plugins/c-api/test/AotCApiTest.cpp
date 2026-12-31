@@ -60,7 +60,8 @@ TEST_CASE("C API: a module compiled ahead of time", "[c-api][aot]") {
 	}
 
 	const auto plain = emitted(executable.get());
-	CHECK(plain.object.starts_with("\x7f" "ELF"));
+	CHECK(plain.object.starts_with("\x7f"
+	                               "ELF"));
 	CHECK(plain.header.find("int64_t add(int64_t p0);") != std::string::npos);
 	CHECK(plain.header.find("$call") == std::string::npos); // no function that the C API added for itself
 	NautilusAotOptions options {};
@@ -93,7 +94,8 @@ TEST_CASE("C API: NIR compiled ahead of time", "[c-api][aot]") {
 	NautilusBytes object {};
 	const auto status = nautilus_ir_emit_object(module, nullptr, &object, nullptr);
 	if (status == NAUTILUS_OK) {
-		CHECK(std::string(reinterpret_cast<const char*>(object.data), 4) == "\x7f" "ELF");
+		CHECK(std::string(reinterpret_cast<const char*>(object.data), 4) == "\x7f"
+		                                                                    "ELF");
 		nautilus_bytes_dispose(object);
 	} else {
 		CHECK(status == NAUTILUS_ERROR_UNAVAILABLE);

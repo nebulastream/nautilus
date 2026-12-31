@@ -177,10 +177,20 @@ fn an_object_for_the_linker() {
     module.function("next", |x: Val<i64>| x + 1).unwrap();
     match engine.compile(&module).unwrap().emit_object(&AotOptions::new()) {
         Ok(emitted) => {
-            assert!(emitted.object.starts_with(b"\x7fELF"));
-            assert!(emitted.header.contains("int64_t kernels_next(int64_t p0);"), "{}", emitted.header);
+            assert!(emitted.object.starts_with(b"\x7fELF") || emitted.object.starts_with(b"\xcf\xfa\xed\xfe"));
+            assert!(
+                emitted.header.contains("int64_t kernels_next(int64_t p0);"),
+                "{}",
+                emitted.header
+            );
         }
         Err(error) => assert!(matches!(error, Error::Unavailable(_)), "{error}"), // no MLIR, or no ELF
+    }
+    let mut options = AotOptions::new();
+    options.cpp = true;
+    match engine.compile(&module).unwrap().emit_object(&options) {
+        Ok(emitted) => assert!(String::from_utf8(emitted.object).unwrap().contains("kernels_next")),
+        Err(error) => assert!(matches!(error, Error::Unavailable(_)), "{error}"),
     }
     let mut module = Module::new();
     module.function("f", |x: Val<i64>| invoke(lookup, (x,))).unwrap();

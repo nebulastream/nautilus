@@ -90,7 +90,7 @@ struct LinkableRequest {
 	std::string runtimeVersion;
 };
 
-/// An object for the linker of another program, or the reason why there is none: `backend`, `target`, `resources`,
+/// An object or a source for another program, or the reason why there is none: `backend`, `target`, `resources`,
 /// `inlining`, `embeddedAddress`, `intrinsics` or `exports`.
 struct LinkableResult {
 	struct Undefined {
@@ -99,6 +99,8 @@ struct LinkableResult {
 		nir::ImportClass cls;
 	};
 	std::vector<uint8_t> object;
+	/// Instead of the object: C++ for the compiler of the application, from the backend `cpp`.
+	std::string source;
 	/// What the linker has to find, sorted by name.
 	std::vector<Undefined> undefined;
 	std::string triple;

@@ -7,8 +7,9 @@ Use it where a program must not generate code (a platform that forbids it, a san
 small, or to write a function once with `val<T>` and generate variants of it during the build. Code that depends on what is
 only known at run time is still the task of an [engine](engine.md).
 
-Objects are made for the platform that Nautilus runs on: ELF on Linux with x86-64 or AArch64. Nautilus needs the MLIR
-backend to make them.
+Objects are made for the platform that Nautilus runs on: ELF on Linux with x86-64 or AArch64, Mach-O on macOS with
+Apple silicon. Nautilus needs the MLIR backend to make them. It can also write [C++ source](#c-source), which needs
+neither that backend nor the platform.
 
 ## With CMake
 
@@ -58,6 +59,7 @@ int64_t total = kernels_sum(values, count);
 |---|---|
 | `GENERATOR <source>...` | the sources of the generator |
 | `IMAGE <file>` | instead of a generator: a [saved module](engine.md), or its text form (`.nir`) |
+| `SOURCE` | the functions are written as [C++ source](#c-source), which the project compiles |
 | `OUTPUTS <name>...` | the modules that the generator writes, if there is more than the one with the name of the library; it gets the path of each as an argument |
 | `LIBRARIES <target>...` | what the generator links besides Nautilus, such as `nautilus::nautilus-std` |
 | `RUNTIMES <plugin>...` | plugins whose runtime libraries the functions need, such as `std`; the header names them |
@@ -74,6 +76,7 @@ If the exported function `f` is in the module `m`, its symbol is `m_f`.
 | `prefix` | what the symbols start with instead of `m_` |
 | `targetCpu` | `generic` (the default) runs on every CPU of the architecture. `host` is the CPU of the build machine. Any other name is one that LLVM knows, such as `x86-64-v3` |
 | `bindings` | where [runtime bindings](engine.md) come from, see below |
+| `output` | `Object`, or `Source` for [C++ source](#c-source) |
 
 To support several CPUs in one program, emit the module once per CPU, each with its own prefix, and choose at run time.
 
@@ -115,6 +118,22 @@ are in a library of the plugin, which depends on `nautilus-rt` only: `nautilus-s
 `nautilus-simd-rt`. Not available are `val<std::string>`, the containers and the streams of `std`, the profiling of the
 specialization plugin, the inlining plugin and GPU code.
 
+## C++ source
+
+With `EmitOptions::Output::Source` the result is a C++ file (C++14 or later) instead of an object, and the compiler of
+the application compiles it. This needs the `cpp` backend instead of `mlir`. Header, symbols, bindings and exceptions
+are the same.
+
+Use it to compile for another target than the machine that generates. The functions are traced with the sizes, alignments
+and member offsets of the generator, so types that differ on the target (`long double`, `wchar_t`) must not be used in
+them. The target needs 64-bit pointers.
+
+- The compiler is GCC or Clang. Clang has to get `-fno-finite-loops`, since a loop of a traced function may run
+  forever; GCC reads this from the source. `nautilus_add_aot_library(... SOURCE)` passes the flag.
+- `-ffast-math` is an error, because it changes results. `targetCpu` has no meaning; use `-march`.
+- Every intrinsic is a call of its function, which must have a link name. Vectors and other operations for which only the
+  backends have code are not available.
+
 ## Without CMake
 
 `nautilus-aot` compiles a module that `saveModule` wrote:
@@ -124,5 +143,5 @@ nautilus-aot kernels.nautilus -o kernels.o --header kernels.h --prefix=kernels_ 
 ```
 
 `--requirements` prints the symbols that a program with the object needs, each with the library that has it.
-`--bindings=symbols` is the other mode for bindings. The [C API](c-api.md) has `nautilus_executable_emit_object` and the
+`--bindings=symbols` is the other mode for bindings, and an output `-o kernels.cpp` is C++ source. The [C API](c-api.md) has `nautilus_executable_emit_object` and the
 [Rust API](rust-api.md) `Executable::emit_object`.

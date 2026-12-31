@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <string>
+#include <string_view>
 #include <unistd.h>
 #include <vector>
 
@@ -51,6 +52,28 @@ std::unique_ptr<Executable> CPPNirBackend::compile(std::shared_ptr<const nir::Mo
 	static std::atomic<uint64_t> counter {0};
 	return compileNamed(std::move(module), context,
 	                    "nir_" + std::to_string(::getpid()) + "_" + std::to_string(counter.fetch_add(1)));
+}
+
+nirbackend::LinkableResult CPPNirBackend::compileLinkable(const std::shared_ptr<const nir::Module>& module,
+                                                          const nirbackend::LinkableRequest& request,
+                                                          const nirbackend::CompileContext& context) const {
+	nirbackend::LinkableResult result;
+	// what the compiler calls on its own, and would then call the function of the module
+	static constexpr std::string_view reserved[] = {"memcpy", "memmove", "memset", "memcmp",
+	                                                "fmod",   "fmodf",   "abort",  "nautilus_rt_throw_arith"};
+	for (const auto& function : module->functions) {
+		auto name = request.prefix + std::string(module->name(function.nameId));
+		if (function.visibility == static_cast<uint8_t>(nir::Visibility::Exported) &&
+		    std::ranges::find(reserved, name) != std::end(reserved)) {
+			result.names.push_back(std::move(name));
+		}
+	}
+	if (!result.names.empty()) {
+		result.reason = "exports";
+		return result;
+	}
+	lowerNirToLinkableCpp(*nirbackend::legalizeExtensions(module, context), context.host, request, result);
+	return result;
 }
 
 std::unique_ptr<Executable> CPPNirBackend::compileNamed(std::shared_ptr<const nir::Module> module,

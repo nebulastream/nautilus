@@ -26,6 +26,9 @@
 #include <variant>
 #include <vector>
 
+#ifdef NAUTILUS_FUZZ_WITH_AOT
+#include "LinkAheadOfTime.hpp"
+#endif
 #ifdef NAUTILUS_FUZZ_WITH_CACHE
 #include <filesystem>
 #include <nautilus/CompilationStatistics.hpp>
@@ -701,6 +704,50 @@ void runReloaded(const Config& config, engine::NautilusEngine& engine, const Ker
 	runAgainstOracle([&] { run(fn); }, check);
 }
 
+#ifdef NAUTILUS_FUZZ_WITH_AOT
+/// The ahead-of-time mode (NAUTILUS_FUZZ_AOT=1, docs/plans/nautilus-0.4/21-aot.md §6.1): the kernel of every config of
+/// `mlir` is also emitted as an object, and that of every config of `cpp` as C++ source; the system compiler links it,
+/// and the result runs against the same oracle.
+inline bool aotMode() {
+	static const bool on = std::getenv("NAUTILUS_FUZZ_AOT") != nullptr;
+	return on;
+}
+#endif
+
+/// The ahead-of-time mode's part of a check, with the parameters of `runReloaded`. Does nothing outside of the mode,
+/// for the other backends, and for a kernel that depends on this process or on an intrinsic without a link name.
+template <typename Signature, typename Kernel, typename Run, typename Check>
+void runLinked([[maybe_unused]] const Config& config, [[maybe_unused]] const Kernel& kernel,
+               [[maybe_unused]] const std::string& configLabel, [[maybe_unused]] std::string& label,
+               [[maybe_unused]] Run&& run, [[maybe_unused]] Check&& check) {
+#ifdef NAUTILUS_FUZZ_WITH_AOT
+	if (!aotMode() || (config.backend != "mlir" && config.backend != "cpp") || config.promotes) {
+		return;
+	}
+	label = configLabel + "+aot";
+	auto engine = makeEngine(config.backend, config.tweak);
+	testing::nameEveryAddress(engine);
+	auto module = engine.createModule();
+	module.registerFunction("execute", kernel);
+	aot::Emitted emitted;
+	try {
+		aot::EmitOptions options;
+		options.output = config.backend == "cpp" ? aot::EmitOptions::Output::Source : aot::EmitOptions::Output::Object;
+		emitted = aot::emit(module.compile(), options);
+	} catch (const aot::EmitError& e) {
+		for (const auto& diagnostic : e.diagnostics()) {
+			if (diagnostic.code != "NAUT-A003" && diagnostic.code != "NAUT-A005") {
+				throw;
+			}
+		}
+		return;
+	}
+	const testing::LinkedModule linked(emitted);
+	auto* fn = reinterpret_cast<Signature*>(linked.function("execute"));
+	runAgainstOracle([&] { run(fn); }, check);
+#endif
+}
+
 /// Cross-domain secondary type for the "mixed" shape: a float T pairs with a
 /// 32-bit int, an integer T pairs with a double -- always the *other*
 /// register class from T, so the mixed parameter genuinely exercises
@@ -789,6 +836,7 @@ std::vector<Finding> checkOneArity(ByteReader& reader, bool extended) {
 			};
 			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
 			runReloaded<typename ArityRaw<T, N>::Signature>(cfg, engine, kernel, label, run, check);
+			runLinked<typename ArityRaw<T, N>::Signature>(cfg, kernel, cfg.label, label, run, check);
 #ifdef NAUTILUS_FUZZ_WITH_CACHE
 			if (cacheMode() && !oracleThrew() && cfg.backend != "interpreter" && !cfg.promotes) {
 				checkCaches(cfg, kernel, [&](engine::CompiledModule& module, const std::string& level) {
@@ -874,6 +922,7 @@ std::vector<Finding> checkOneMixed(ByteReader& reader, bool extended) {
 			};
 			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
 			runReloaded<T(T*, S, T, T)>(cfg, engine, kernel, label, run, check);
+			runLinked<T(T*, S, T, T)>(cfg, kernel, cfg.label, label, run, check);
 		} catch (const std::exception& e) {
 			findings.push_back({cfg.backend, label, typeSuffix<T>(), "mixed", program, argStrs, memoryStrs, "", "",
 			                    true, e.what(), hasParam});
@@ -947,6 +996,7 @@ std::vector<Finding> checkOneNarrowReturn(ByteReader& reader, bool extended) {
 			};
 			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
 			runReloaded<NarrowReturnType(T*, T, T, T)>(cfg, engine, kernel, label, run, check);
+			runLinked<NarrowReturnType(T*, T, T, T)>(cfg, kernel, cfg.label, label, run, check);
 		} catch (const std::exception& e) {
 			findings.push_back({cfg.backend, label, typeSuffix<T>(), "narrowReturn", program, argStrs, memoryStrs, "",
 			                    "", true, e.what(), hasParam});
@@ -1024,6 +1074,7 @@ std::vector<Finding> checkOneVoidReturn(ByteReader& reader, bool extended) {
 			};
 			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
 			runReloaded<void(T*, T, T, T)>(cfg, engine, kernel, label, run, check);
+			runLinked<void(T*, T, T, T)>(cfg, kernel, cfg.label, label, run, check);
 		} catch (const std::exception& e) {
 			findings.push_back({cfg.backend, label, typeSuffix<T>(), "voidReturn", program, argStrs, memoryStrs, "", "",
 			                    true, e.what(), hasParam});
@@ -1155,6 +1206,7 @@ std::vector<Finding> checkOneEnum(ByteReader& reader, bool extended) {
 			};
 			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
 			runReloaded<Underlying(Element*, E, E, E)>(cfg, engine, kernel, label, run, check);
+			runLinked<Underlying(Element*, E, E, E)>(cfg, kernel, cfg.label, label, run, check);
 		} catch (const std::exception& e) {
 			findings.push_back({cfg.backend, label, typeSuffix<E>(), "arity3", program, argStrs, memoryStrs, "", "",
 			                    true, e.what(), hasParam});

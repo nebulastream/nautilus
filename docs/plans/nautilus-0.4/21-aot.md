@@ -401,8 +401,8 @@ Each is one PR against `nautilus-0.4` or its successor, in this order; A1 and A2
 | A4 | **Bindings.** The context pass, and the `symbols` mode. **Done**, §6.5 | two instances of one object with different bindings run concurrently under TSan |
 | A5 | **Intrinsics and plugin runtimes.** `IntrinsicInfo::linkName`; runtime libraries of `std`, `builtin` and `simd`. **Done**, §6.6 | the program tests that use those plugins pass ahead of time (§6.1) |
 | A6 | **Build integration.** `nautilus_add_aot_library`, `nautilus-aot`, installed CMake package with `nautilus::rt`; `docs/aot.md` with a compiled example; C API entry points. **Done**, §6.7 | a project outside the tree builds with the installed package; `nautilus-doc-examples` builds the guide |
-| A7 | **More targets.** ELF AArch64, Mach-O AArch64 | A3's tests on the ARM and macOS legs |
-| A8 | **C++ source output** (§4.9) | the AOT stage of the program tests passes with `cpp` |
+| A7 | **More targets.** ELF AArch64, Mach-O AArch64. **Done**, §6.8 | A3's tests on the ARM and macOS legs |
+| A8 | **C++ source output** (§4.9). **Done**, §6.9 | the AOT stage of the program tests passes with `cpp` |
 
 ### 6.1 Tests
 
@@ -574,6 +574,36 @@ says differently:
   nor symbols of the object.
 - **Rust:** `Executable::emit_object`. Functions that Rust code calls with `invoke` have names of the crate's own, which
   include the signature and are no link symbols; such modules are refused.
+
+### 6.8 A7 as built
+
+- **ELF AArch64** needed nothing: the lowering, the object profile and all tests are those of the payloads, which run on
+  the ARM leg.
+- **Mach-O AArch64.** `platformHasLinkableObjects()` says where the backend makes objects for a linker, which is more
+  than where it makes payloads. The object profile for Mach-O (`inspectMachOObject`) reads the object with LLVM: it comes
+  from this process, so it needs no bounds checks of its own. It gives names without the underscore of the platform, so
+  that everything after it is shared. LLVM calls a few functions of its own there (`__sincos_stret`, `bzero`,
+  `memset_pattern16`).
+- **Tests.** The linked tests of the core, `std`, `builtin` and the tool run on the macOS leg. The stage `aot` of the
+  program tests stays on Linux: it gives the symbols addresses in the test process with `--defsym`, for which the linker
+  of macOS has no equivalent.
+- **Not done:** `EmitOptions::triple` (§4.6). C++ source is the way to another target.
+
+### 6.9 A8 as built
+
+- **`EmitOptions::output`** chooses between an object and `Emitted::source`; the C API (`NautilusAotOutput`), Rust
+  (`AotOptions::cpp`), `nautilus-aot -o FILE.cpp` and `nautilus_add_aot_library(... SOURCE)` have the same choice.
+- **One lowering.** `CPPNirLowering` prints both; with a `LinkableRequest` it declares what is outside by name, with an
+  assembler label, so that a callee can have any signature and no name of the source collides with one of the
+  application. Data becomes `static const` arrays, internal functions are `static`.
+- **Exceptions** pass through a function that has nothing to clean up without a `try`. Where a landing pad exists, the
+  exception is caught into a `std::exception_ptr`, the pad runs, and `resume` rethrows it.
+- **Semantics.** Contraction and infinite loops are not those of C++ (`06-semantics.md`), so the source sets what it can with
+  pragmas and refuses `-ffast-math`. Clang has no pragma for `-fno-finite-loops`.
+- **Intrinsics** are always calls, since the backend has no code for them; one without a link name is `NAUT-A005`.
+- **Tests.** The stage `aot-source` runs the program tests, compiled with the compiler of the test build and with all
+  warnings as errors; `nautilus-aot-source-linked-tests` is the linked test of the core from source, on macOS too.
+  The fuzzer has the mode `NAUTILUS_FUZZ_AOT=1` for objects and source.
 
 ## 7. Later: hybrid AOT and JIT
 
