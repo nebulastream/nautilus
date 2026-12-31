@@ -84,7 +84,7 @@ Callee ModuleFunctionBase::calleeOf(std::shared_ptr<compiler::Executable> execut
 		return callee;
 	}
 	try {
-		operations.bindInterpreted(callee, state_->interpretedFunctions.at(name_));
+		operations.bindInterpreted(callee, state_->interpretedFunctions.at(name_), state_->shortCircuitInterpreted);
 	} catch (const std::bad_any_cast&) {
 		throw std::runtime_error("ModuleFunction type mismatch for '" + name_ + "'");
 	}

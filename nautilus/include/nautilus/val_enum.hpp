@@ -56,6 +56,9 @@ public:
 	val(T val) : state(tracing::holdConstant(static_cast<std::underlying_type_t<T>>(val))), value(val) {
 	}
 	val<T>& operator=(const val<T>& other) {
+		if (tracing::skipsOperand()) [[unlikely]] {
+			return *this;
+		}
 		tracing::traceAssignment(state, other.state, getType());
 		this->value = other.value;
 		return *this;

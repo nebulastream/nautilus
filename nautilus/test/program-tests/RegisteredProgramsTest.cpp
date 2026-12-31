@@ -30,7 +30,7 @@ TEST_CASE("Every reference dump belongs to a program") {
 			}
 			for (const auto& dump : std::filesystem::directory_iterator(category.path() / kind)) {
 				INFO(dump.path());
-				// up to the first dot: `.shortcircuit` and `.no-intrinsics` are variants
+				// up to the first dot: `.no-intrinsics` is a variant
 				const auto file = dump.path().filename().string();
 				CHECK(names.contains(category.path().filename().string() + "/" + file.substr(0, file.find('.'))));
 			}

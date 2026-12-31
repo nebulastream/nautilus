@@ -79,8 +79,8 @@ struct Callee {
 	std::shared_ptr<compiler::Executable> executable;
 	/// The raw entry point, where calling it directly is allowed, else null.
 	void* pointer = nullptr;
-	/// Else what `invoke` calls: an Executable::Invocable, or the std::function of an interpreted function. Destroyed
-	/// before the executable it calls into.
+	/// Else what `invoke` calls: an Executable::Invocable, or what ModuleFunction holds of an interpreted function.
+	/// Destroyed before the executable it calls into.
 	std::shared_ptr<void> target;
 	/// R (*)(void* target, Args...)
 	void (*invoke)() = nullptr;
@@ -115,9 +115,9 @@ struct SignatureOperations {
 	void (*callTarget)();
 	void (*callPointer)();
 	/// Fill in `target` and `invoke` for a function of `callee.executable`, or for an interpreted one, which throws
-	/// std::bad_any_cast if it has another signature.
+	/// std::bad_any_cast if it has another signature and skips operands of `&&` and `||` if @p shortCircuit.
 	void (*bindCompiled)(Callee& callee, const std::string& name);
-	void (*bindInterpreted)(Callee& callee, const std::any& function);
+	void (*bindInterpreted)(Callee& callee, const std::any& function, bool shortCircuit);
 };
 
 /// The implementations that a handle has resolved.
@@ -274,8 +274,15 @@ class ModuleFunction<R(Args...)> : private details::ModuleFunctionBase {
 	static R invokeCompiled(void* target, Args... args) {
 		return (*static_cast<Invocable*>(target))(std::forward<Args>(args)...);
 	}
+	struct Interpreted {
+		ValFuncType function;
+		bool shortCircuit;
+	};
 	static R invokeInterpreted(void* target, Args... args) {
-		const auto& function = *static_cast<const ValFuncType*>(target);
+		const auto& [function, shortCircuit] = *static_cast<const Interpreted*>(target);
+#ifdef ENABLE_TRACING
+		const tracing::InterpretedShortCircuit operands(shortCircuit);
+#endif
 		if constexpr (std::is_void_v<R>) {
 			nautilus::details::callAsFunction([&]() { function(make_value(args)...); });
 		} else {
@@ -289,8 +296,9 @@ class ModuleFunction<R(Args...)> : private details::ModuleFunctionBase {
 		callee.target = std::make_shared<Invocable>(callee.executable->getInvocableMember<R, Args...>(name));
 		callee.invoke = erase(&invokeCompiled);
 	}
-	static void bindInterpreted(details::Callee& callee, const std::any& function) {
-		callee.target = std::make_shared<ValFuncType>(std::any_cast<const ValFuncType&>(function));
+	static void bindInterpreted(details::Callee& callee, const std::any& function, bool shortCircuit) {
+		callee.target =
+		    std::make_shared<Interpreted>(Interpreted {std::any_cast<const ValFuncType&>(function), shortCircuit});
 		callee.invoke = erase(&invokeInterpreted);
 	}
 

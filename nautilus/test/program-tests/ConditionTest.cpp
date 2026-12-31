@@ -1,7 +1,6 @@
 // A val of a number as a condition. `if (x)`, `while (x)` and `x ? a : b` branch on `x != 0`, as in C++; `!x`, `x && y`
-// and `x || y` are data operations that give a val<bool> and record no branch (with ENABLE_SHORT_CIRCUIT_BOOL, `&&` and
-// `||` are the operators of the language and branch). Every kernel is instantiated with vals and with the plain types,
-// which gives the expected values.
+// and `x || y` are data operations that give a val<bool> and record no branch. Every kernel is instantiated with vals
+// and with the plain types, which gives the expected values.
 
 #include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
@@ -33,18 +32,12 @@ namespace {
 
 // ---- types ----------------------------------------------------------------------------------------------------------
 
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
-using Logical = bool;
-#else
-using Logical = val<bool>;
-#endif
-
 template <typename A, typename B>
 constexpr bool logicalTypes() {
-	return std::is_same_v<decltype(std::declval<A>() && std::declval<B>()), Logical> &&
-	       std::is_same_v<decltype(std::declval<A>() || std::declval<B>()), Logical> &&
-	       std::is_same_v<decltype(std::declval<B>() && std::declval<A>()), Logical> &&
-	       std::is_same_v<decltype(std::declval<B>() || std::declval<A>()), Logical>;
+	return std::is_same_v<decltype(std::declval<A>() && std::declval<B>()), val<bool>> &&
+	       std::is_same_v<decltype(std::declval<A>() || std::declval<B>()), val<bool>> &&
+	       std::is_same_v<decltype(std::declval<B>() && std::declval<A>()), val<bool>> &&
+	       std::is_same_v<decltype(std::declval<B>() || std::declval<A>()), val<bool>>;
 }
 template <typename T>
 constexpr bool conditionTypes() {
@@ -267,11 +260,7 @@ TEST_CASE("&& and || of numbers evaluate the right operand like those of val<boo
 	testing::forEachStage([](testing::Stage& stage) {
 		auto conjunction = stage.registerFunction(andWithCall);
 		auto disjunction = stage.registerFunction(orWithCall);
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
-		constexpr int32_t skipped = 0;
-#else
 		constexpr int32_t skipped = 1;
-#endif
 		for (const int32_t y : {0, 256}) {
 			evaluations = 0;
 			CHECK(conjunction(0, y) == 0);
@@ -330,11 +319,9 @@ val<bool> dataOnly(val<int32_t> x, val<double> y) {
 	converted = y;
 	return (converted == cast) | negated | !y;
 }
-#ifndef ENABLE_SHORT_CIRCUIT_BOOL
 val<bool> logicalData(val<int32_t> x, val<double> y, val<bool> b) {
 	return ((x && y) || (y || x)) && (x && b) && (b || y) && (x && true) && (false || y) && (x && 3) && (0.5 || x);
 }
-#endif
 
 } // namespace
 
@@ -348,12 +335,10 @@ TEST_CASE("A number as a condition records the comparison with a zero of its typ
 
 TEST_CASE("Conversions of numbers to val<bool> and their logical operators record no branch", "[condition][trace]") {
 	CHECK(branchesOf(traceOf(dataOnly)) == 0);
-#ifndef ENABLE_SHORT_CIRCUIT_BOOL
 	const std::string trace = traceOf(logicalData);
 	INFO(trace);
 	CHECK(branchesOf(trace) == 0);
 	CHECK(trace.find("var %") == std::string::npos); // no operand is copied
-#endif
 }
 
 #endif

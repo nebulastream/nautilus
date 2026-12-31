@@ -4,7 +4,7 @@
 # Usage: ./s/update-test-references.sh [build directory, default build/dev]
 #
 # A file that matches is not touched, and none is created. Only what the build contains is updated: LLVM IR needs
-# -DENABLE_LLVM_IR_TEST=ON, and a build with ENABLE_SHORT_CIRCUIT_BOOL writes the .shortcircuit files.
+# -DENABLE_LLVM_IR_TEST=ON.
 
 set -euo pipefail
 

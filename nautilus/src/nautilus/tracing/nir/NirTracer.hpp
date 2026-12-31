@@ -352,6 +352,9 @@ private:
 	bool shortCircuit_ = true;
 	/// `tracing.requireExplicitControlFlow` (on the session's tracer).
 	bool requireExplicit_ = false;
+	/// Fails with NAUT-T011: the right operand of the `&&` or `||` with the marker @p marker makes a value that is used
+	/// behind the operator (FlatTrace::operandThatIsUsedLater).
+	[[noreturn]] void failUseAfterOperand(uint32_t marker, const FlatTrace& trace) const;
 	/// Fails with NAUT-T010: `traceBool` was reached although `tracing.requireExplicitControlFlow` is set.
 	[[noreturn]] void failImplicitBranch();
 	/// With the option every scope runs once and is recorded without snapshots, except for the keys of the constructs

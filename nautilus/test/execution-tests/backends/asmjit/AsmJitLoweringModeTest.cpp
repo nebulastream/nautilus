@@ -1171,7 +1171,7 @@ TEST_CASE("AsmJit condition chains: counters and differential correctness") {
 		}
 	}
 	REQUIRE(off.getStatistics()->find("asmjit.lowering.fusedIncrements") == nullptr);
-#if (defined(__aarch64__) || defined(_M_ARM64)) && !defined(ENABLE_SHORT_CIRCUIT_BOOL)
+#if defined(__aarch64__) || defined(_M_ARM64)
 	// one `ccmp` in the range that becomes a bool, one in the other, and one for each of the three bools
 	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.chainedCompares") == 5);
 	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.fusedIncrements") == 1);
@@ -1287,8 +1287,7 @@ TEST_CASE("AsmJit load folding: counters and differential correctness") {
 	}
 }
 
-// Conditions of two compares with constants, a range check each. (Not with `&&` and `||`: with
-// ENABLE_SHORT_CIRCUIT_BOOL those are branches.)
+// Conditions of two compares with constants, a range check each.
 val<int64_t> rangeMix(val<int32_t*> values, val<int32_t> n) {
 	val<int64_t> r = 0;
 	for (val<int32_t> i = 0; i < n; i = i + 1) {

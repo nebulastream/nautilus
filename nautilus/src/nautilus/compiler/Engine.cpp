@@ -56,6 +56,7 @@ CompiledModule NautilusModule::compile() {
 	// A named module, or one with imports, takes part in the module registry of its engine (13 §4.4): the session
 	// reserves the name now, the compilation pipeline links the imports, and the commit registers the exports.
 	const bool linked = registry_ && (!name_.empty() || !imports_.empty());
+	const bool shortCircuit = moduleOptions_.getOptionOrDefault("tracing.shortCircuit", false);
 #ifdef ENABLE_TRACING
 	if (compiled_) {
 		// Compile into a freshly created module state. Each compile() carries
@@ -65,6 +66,7 @@ CompiledModule NautilusModule::compile() {
 		// the version on this state when promotion completes.
 		auto state = std::make_shared<details::ModuleState>();
 		state->interpretedFunctions = std::move(interpretedFunctions_);
+		state->shortCircuitInterpreted = shortCircuit;
 		if (linked) {
 			details::LinkSession session(registry_, name_, std::move(exports_), std::move(imports_));
 			jit_.compileModule(functions_, moduleOptions_, state);
@@ -76,6 +78,7 @@ CompiledModule NautilusModule::compile() {
 	}
 #endif
 	CompiledModule module(std::move(interpretedFunctions_));
+	module.getState()->shortCircuitInterpreted = shortCircuit;
 	if (linked) {
 		// interpreted: the functions are the code importers call
 		details::LinkSession session(registry_, name_, std::move(exports_), std::move(imports_));

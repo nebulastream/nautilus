@@ -282,6 +282,9 @@ public:
 	/// ```
 #ifdef ENABLE_TRACING
 	val<bool>& operator=(const val<bool>& other) {
+		if (tracing::skipsOperand()) [[unlikely]] {
+			return *this;
+		}
 		tracing::traceAssignment(state, other.state, Type::b);
 		this->value = other.value;
 		this->probability = other.probability;
@@ -551,13 +554,12 @@ auto inline operator!=(bool left, const val<bool>& right) {
 // A right operand that is short, cannot fault and has no effect (a comparison, arithmetic without a division) is not
 // worth a branch: the operator is then the `and` or `or` of the two operands. The result is the same.
 //
-// Where no trace is recorded, both operands are evaluated: in a function that is interpreted (`engine.compilation` off)
-// and in a build without ENABLE_TRACING. Code that has to guard its right operand there too uses `if`, or the build
-// option below.
+// In a function that is interpreted (`engine.compilation` off) the option skips the right operand too. C++ still
+// evaluates it, but nothing happens there: if the left one decides, its ShortCircuitOperand installs a tracer that
+// ignores every operation of a val (`tracing::OperandSkip`) until the operator is called.
 //
-// With ENABLE_SHORT_CIRCUIT_BOOL none of the overloads exist. The built-in operators then convert each operand with
-// val<bool>::operator bool(), which is a branch that the tracer explores (a pass more per operator), and their result
-// is a native bool: it must be used as a condition right away, since the tracer does not see where it is kept.
+// What cannot be skipped, in either case: native code in the right operand, which C++ runs. And in a build without
+// ENABLE_TRACING there is no tracer, so both operands are evaluated.
 
 namespace details {
 
@@ -588,6 +590,7 @@ concept traced_condition = truth_of<T>::traced;
 
 /// The left operand of a `&&` or `||` of two values of the trace, see above. It is constructed when the left operand is
 /// evaluated, which is before the right one is.
+template <bool IsAnd>
 class ShortCircuitOperand {
 public:
 	template <traced_condition T>
@@ -602,12 +605,16 @@ public:
 #endif
 	const bool value;
 	const TrueProbability probability;
+#ifdef ENABLE_TRACING
+	/// Of the right operand in a function that is interpreted, if this one decides.
+	tracing::OperandSkip skip;
+#endif
 
 private:
 #ifdef ENABLE_TRACING
 	ShortCircuitOperand(const val<bool>& truth, int)
 	    : marker(tracing::holdShortCircuit(truth.state), Type::b), value(RawValueResolver<bool>::getRawValue(truth)),
-	      probability(truth.getIsTrueProbability()) {
+	      probability(truth.getIsTrueProbability()), skip(value != IsAnd) {
 	}
 #else
 	ShortCircuitOperand(const val<bool>& truth, int)
@@ -616,17 +623,21 @@ private:
 #endif
 };
 
-/// `left && right` (@p isAnd) or `left || right`, after both were evaluated.
-val<bool> inline shortCircuit(bool isAnd, const ShortCircuitOperand& left, const val<bool>& right) {
+/// `left && right` (@p IsAnd) or `left || right`, after both were evaluated.
+template <bool IsAnd>
+val<bool> shortCircuit(ShortCircuitOperand<IsAnd>& left, const val<bool>& right) {
 #ifdef ENABLE_TRACING
+	if (left.skip.end()) [[unlikely]] {
+		return left.value;
+	}
 	if SHOULD_TRACE () {
-		auto tc = tracing::traceShortCircuitEnd(isAnd ? tracing::AND : tracing::OR, left.marker, right.state,
+		auto tc = tracing::traceShortCircuitEnd(IsAnd ? tracing::AND : tracing::OR, left.marker, right.state,
 		                                        left.probability);
 		return val<bool> {tc};
 	}
 #endif
 	const bool rightValue = RawValueResolver<bool>::getRawValue(right);
-	return isAnd ? left.value && rightValue : left.value || rightValue;
+	return IsAnd ? left.value && rightValue : left.value || rightValue;
 }
 
 /// The operands of the overloads below that take one operand that C++ knows: a val of a number and a value that is not
@@ -638,17 +649,15 @@ concept number_logical_operands =
 
 } // namespace details
 
-#ifndef ENABLE_SHORT_CIRCUIT_BOOL
-
 // Two values of the trace: the right operand is skipped where it has to be.
 template <details::traced_condition RHS>
-val<bool> inline operator&&(details::ShortCircuitOperand left, const RHS& right) {
-	return details::shortCircuit(true, left, details::truth_of<RHS>::get(right));
+val<bool> inline operator&&(details::ShortCircuitOperand<true> left, const RHS& right) {
+	return details::shortCircuit(left, details::truth_of<RHS>::get(right));
 }
 
 template <details::traced_condition RHS>
-val<bool> inline operator||(details::ShortCircuitOperand left, const RHS& right) {
-	return details::shortCircuit(false, left, details::truth_of<RHS>::get(right));
+val<bool> inline operator||(details::ShortCircuitOperand<false> left, const RHS& right) {
+	return details::shortCircuit(left, details::truth_of<RHS>::get(right));
 }
 
 // One operand that C++ knows: it is a constant of the trace, and nothing is skipped. If it is the left one, C++ has
@@ -684,8 +693,6 @@ template <typename LHS, typename RHS>
 auto inline operator||(const LHS& left, const RHS& right) {
 	return details::lOr(details::toLogicalOperand(left), details::toLogicalOperand(right));
 }
-
-#endif // !ENABLE_SHORT_CIRCUIT_BOOL
 
 auto inline operator!(const val<bool>& left) {
 	return details::lNot(left);
