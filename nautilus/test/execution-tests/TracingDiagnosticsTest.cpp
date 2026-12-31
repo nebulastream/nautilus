@@ -472,6 +472,20 @@ int implicitBranchLine = 0;
 	return x; // never reached; with the pragma, GCC takes the loop for one that ends
 }
 
+/// The same with neither a branch nor a construct in the loop: nothing but the operations repeats.
+[[maybe_unused]] val<int64_t> endlessOperations(val<int64_t> x) {
+#pragma GCC unroll 1
+	while (true) {
+		x = x + 1;
+	}
+	return x; // never reached; with the pragma, GCC takes the loop for one that ends
+}
+
+[[maybe_unused]] val<int64_t> endlessOperationsInArm(val<int64_t> x) {
+	If(x > 10, [&] { x = endlessOperations(x); });
+	return x;
+}
+
 /// The same construct several times, without a static_val that tells the iterations apart.
 [[maybe_unused]] val<int64_t> implicitHostLoop(val<int64_t> x) {
 	val<int64_t> r = 0;
@@ -530,6 +544,13 @@ TEST_CASE("Diagnostics: NAUT-T010 an implicit branch where only explicit control
 			INFO(message);
 			CHECK(message.find("NAUT-T010 implicit loop at ") == 0);
 			CHECK(message.find("static_val") != std::string::npos);
+		}
+	}
+	SECTION("a native loop around operations only is rejected") {
+		for (auto* function : {endlessOperations, endlessOperationsInArm}) {
+			const auto message = compileError(function, strict);
+			INFO(message);
+			CHECK(message.find("NAUT-T001 constant loop at ") == 0);
 		}
 	}
 	SECTION("the message has the line of the branch") {
