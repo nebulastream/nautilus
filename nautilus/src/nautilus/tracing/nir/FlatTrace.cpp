@@ -380,7 +380,12 @@ bool FlatTrace::findWay(uint32_t block, uint32_t end, Goal goal) {
 }
 
 const nir::Inst& FlatTrace::currentRecord() {
-	return recs[currentRecordId()];
+	// not by currentRecordId(): this runs several times for every branch that a pass follows
+	const auto id = recordAhead();
+	if (id == nir::NONE) [[unlikely]] {
+		outOfBounds(cursor_);
+	}
+	return recs[id];
 }
 
 uint32_t FlatTrace::currentRecordId() {
@@ -420,17 +425,16 @@ TypedValueRef FlatTrace::consumeOperation() {
 	// the operation is the record and those after it that are not the start of another
 	const auto count = static_cast<uint32_t>(block->ops.size());
 	uint8_t flags;
-	do {
+	for (;;) {
 		if (++cursor >= count) [[unlikely]] {
 			outOfBounds(cursor);
 		}
 		flags = meta[ids[cursor]].flags;
-	} while ((flags & (RecGroup | RecJump)) == 0);
-	if (pathConstants != nullptr) [[unlikely]] {
-		for (auto at = cursor_; at < cursor; ++at) {
-			if ((meta[ids[at]].flags & RecConstant) != 0) {
-				passConstant(ids[at]);
-			}
+		if ((flags & (RecGroup | RecJump)) != 0) {
+			break;
+		}
+		if ((flags & RecConstant) != 0) [[unlikely]] {
+			passConstant(ids[cursor]);
 		}
 	}
 	cursor_ = cursor;

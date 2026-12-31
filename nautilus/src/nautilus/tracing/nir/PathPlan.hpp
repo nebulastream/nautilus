@@ -29,6 +29,10 @@ private:
 	static constexpr uint32_t END = nir::NONE, DEAD = nir::NONE - 1;
 	static constexpr uint32_t RANDOM_PATHS = 6;
 	static constexpr size_t MAX_PATHS = 256;
+	/// The work that the paths for pairs of decisions may take, in edges and operations. Their number grows with the
+	/// square of the branches and each needs a search, so a large function gets as many as fit; the paths before
+	/// them, one for every decision, may take `MAX_WORK_ALL`.
+	static constexpr uint64_t MAX_WORK = uint64_t {1} << 22, MAX_WORK_ALL = uint64_t {1} << 25;
 	/// Fills `all_`; false, and it stays empty, if there are more.
 	bool enumerate();
 	using Bits = std::vector<uint64_t>;
@@ -40,7 +44,9 @@ private:
 	static void add(Bits& bits, uint32_t i) {
 		bits[i >> 6] |= uint64_t {1} << (i & 63);
 	}
-	bool gains(uint32_t edge) const;
+	bool seeksPairs() const {
+		return work_ - workBeforePairs_ < MAX_WORK;
+	}
 	/// The shortest way from the branch @p cond to an edge that @p wanted holds for; the edges, the last one first.
 	template <class F>
 	bool route(uint32_t cond, F&& wanted);
@@ -56,6 +62,7 @@ private:
 	bool exhaustive_ = false;
 	std::vector<uint32_t> path_;
 	Bits onPath_;
+	Bits paired_; ///< the edges that followed each edge of this path before, and the start
 	std::vector<uint32_t> route_;
 	std::vector<uint32_t> from_;
 	uint32_t shortest_ = 0; ///< of the shortest paths, the next one: the edge, and whether it is taken twice
@@ -63,6 +70,8 @@ private:
 	bool shortestWith(uint32_t edge, uint32_t times);
 	uint32_t randomPaths_ = 0;
 	uint64_t steps_ = 0;
+	uint64_t work_ = 0, workBeforePairs_ = 0;
+	uint64_t workOfStep_ = 1; ///< the operations that a path takes from one branch to the next, on average
 	uint64_t random_ = 0x9E3779B97F4A7C15ull;
 	bool isRandom_ = false;
 };

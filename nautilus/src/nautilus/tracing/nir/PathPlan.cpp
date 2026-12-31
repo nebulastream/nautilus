@@ -19,6 +19,7 @@ PathPlan::PathPlan(FlatTrace& trace)
 	if (first_ >= DEAD) {
 		return;
 	}
+	workOfStep_ += trace.recs.size() / trace.conds.size();
 	const bool enumerated = enumerate();
 	std::vector<uint32_t> work;
 	for (uint32_t edge = 0; edge < edges_; ++edge) {
@@ -97,18 +98,6 @@ uint32_t PathPlan::next(uint32_t block) const {
 	return DEAD;
 }
 
-bool PathPlan::gains(uint32_t edge) const {
-	if (!has(pairs_[edges_], edge)) {
-		return true;
-	}
-	for (const auto before : path_) {
-		if (!has(pairs_[before], edge)) {
-			return true;
-		}
-	}
-	return false;
-}
-
 template <class F>
 bool PathPlan::route(uint32_t cond, F&& wanted) {
 	route_.clear();
@@ -117,6 +106,7 @@ bool PathPlan::route(uint32_t cond, F&& wanted) {
 	from_[queue[0]] = from_[queue[1]] = END;
 	for (size_t i = 0; i < queue.size(); ++i) {
 		const auto edge = queue[i];
+		++work_;
 		if (wanted(edge)) {
 			for (auto at = edge; at != END; at = from_[at]) {
 				route_.push_back(at);
@@ -164,6 +154,7 @@ bool PathPlan::startPath() {
 	}
 	path_.clear();
 	std::fill(onPath_.begin(), onPath_.end(), 0);
+	paired_ = pairs_[edges_];
 	steps_ = 0;
 	isRandom_ = false;
 	if (!all_.empty()) {
@@ -174,14 +165,17 @@ bool PathPlan::startPath() {
 	if (exhaustive_) {
 		return false;
 	}
-	while (shortest_ < 2 * edges_) {
+	while (shortest_ < 2 * edges_ && work_ < MAX_WORK_ALL) {
 		const auto path = shortest_++;
 		if (shortestWith(path >> 1, 1 + (path & 1))) {
 			return true;
 		}
 	}
+	if (workBeforePairs_ == 0) {
+		workBeforePairs_ = work_;
+	}
 	// to the nearest decision that some other one still has to follow
-	if (route(first_, [&](uint32_t edge) {
+	if (seeksPairs() && route(first_, [&](uint32_t edge) {
 		    if (!has(pairs_[edges_], edge)) {
 			    return true;
 		    }
@@ -204,14 +198,20 @@ void PathPlan::take(uint32_t edge) {
 	for (const auto before : path_) {
 		add(pairs_[before], edge);
 	}
+	add(paired_, edge);
+	work_ += path_.size() / 8;
 	if (!has(onPath_, edge)) {
 		add(onPath_, edge);
 		path_.push_back(edge);
+		for (size_t i = 0; i < paired_.size(); ++i) {
+			paired_[i] &= pairs_[edge][i];
+		}
 	}
 }
 
 PathPlan::Direction PathPlan::decide(uint32_t cond) {
 	++steps_;
+	work_ += workOfStep_;
 	uint32_t edge;
 	if (!route_.empty() && route_.back() >> 1 == cond) {
 		edge = route_.back();
@@ -221,7 +221,7 @@ PathPlan::Direction PathPlan::decide(uint32_t cond) {
 		random_ ^= random_ >> 7;
 		random_ ^= random_ << 17;
 		edge = cond << 1 | static_cast<uint32_t>(random_ >> 20 & 1);
-	} else if (route(cond, [&](uint32_t e) { return gains(e); }) ||
+	} else if ((seeksPairs() && route(cond, [&](uint32_t e) { return !has(paired_, e); })) ||
 	           route(cond, [&](uint32_t e) { return next_[e] == END; })) {
 		edge = route_.back();
 		route_.pop_back();
