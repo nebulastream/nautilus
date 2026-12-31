@@ -1,6 +1,6 @@
-// Native loops in every combination of how they are written, how, where and on what condition they are left, what else is
-// in them and where they are. NativeLoopExitTest.cpp has the shapes that failed once, by name; this test is for those
-// that nobody thought of. The shape does not change while a function is traced, so one function has them all.
+// Native loops in every combination of how they are written, how, where and on what condition they are left, what else
+// is in them and where they are. NativeLoopExitTest.cpp has the shapes that failed once, by name; this test is for
+// those that nobody thought of. The shape does not change while a function is traced, so one function has them all.
 #include "ExecutionTest.hpp"
 #include "nautilus/control_flow.hpp"
 #include "nautilus/nautilus_function.hpp"
@@ -24,10 +24,14 @@ using Names = std::array<const char*, N>;
 
 constexpr Names<6> FORMS {{"while", "do", "for", "whileCond", "doCond", "staticFor"}};
 constexpr Names<4> EXITS {{"break", "return", "goto", "Return"}};
-constexpr Names<10> CONDITIONS {{"if", "ifif", "and", "or", "two", "else", "elseif", "diamondThenExit", "opThenExit", "continue"}};
+constexpr Names<10> CONDITIONS {
+    {"if", "ifif", "and", "or", "two", "else", "elseif", "diamondThenExit", "opThenExit", "continue"}};
 constexpr Names<3> POSITIONS {{"start", "middle", "end"}};
-constexpr Names<10> WORK {{"plain", "if", "ifelse", "twoIfs", "innerBreakLoop", "innerFor", "If", "region", "While", "staticFor"}};
-constexpr Names<17> CONTEXTS {{"top", "IfThen", "IfElse", "IfBoth", "WhileBody", "ForBody", "region", "outerBreakLoop", "outerFor", "afterIf", "beforeIf", "nativeIf", "WhileCond", "nativeIfElse", "twice", "IfRegion", "NautilusFunction"}};
+constexpr Names<10> WORK {
+    {"plain", "if", "ifelse", "twoIfs", "innerBreakLoop", "innerFor", "If", "region", "While", "staticFor"}};
+constexpr Names<17> CONTEXTS {{"top", "IfThen", "IfElse", "IfBoth", "WhileBody", "ForBody", "region", "outerBreakLoop",
+                               "outerFor", "afterIf", "beforeIf", "nativeIf", "WhileCond", "nativeIfElse", "twice",
+                               "IfRegion", "NautilusFunction"}};
 
 /// Indexes of the tables above.
 struct LoopShape {
@@ -155,7 +159,8 @@ V loopInContext(V n) {
 
 constexpr Names<8> WRITTEN {"ifArm", "elseArm", "bothArms", "nestedIf", "loopBody", "forBody", "helper", "earlyBreak"};
 constexpr Names<6> BETWEEN {{"nothing", "op", "ifMerge", "breakLoop", "region", "If"}};
-constexpr Names<13> USES {{"unused", "extraOp", "otherOp", "constant", "assignConstant", "operand", "tripCount", "extraIf", "extraRegion", "extraReturn", "extraLoop", "condition", "opThenIf"}};
+constexpr Names<13> USES {{"unused", "extraOp", "otherOp", "constant", "assignConstant", "operand", "tripCount",
+                           "extraIf", "extraRegion", "extraReturn", "extraLoop", "condition", "opThenIf"}};
 
 struct StateShape {
 	size_t written, between, use;
@@ -257,8 +262,7 @@ TEST_CASE("Native loop shapes: C++ state in a static_val") {
 	for (stateShape.written = 0; stateShape.written < WRITTEN.size(); ++stateShape.written) {
 		for (stateShape.between = 0; stateShape.between < BETWEEN.size(); ++stateShape.between) {
 			for (stateShape.use = 0; stateShape.use < USES.size(); ++stateShape.use) {
-				INFO(WRITTEN[stateShape.written]
-				     << "/" << BETWEEN[stateShape.between] << "/" << USES[stateShape.use]);
+				INFO(WRITTEN[stateShape.written] << "/" << BETWEEN[stateShape.between] << "/" << USES[stateShape.use]);
 				checkAgainst(interpreter, compiler, trackedState);
 			}
 		}
