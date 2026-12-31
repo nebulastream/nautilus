@@ -80,9 +80,11 @@ public:
 
 	ExtensionValue& operator=(const ExtensionValue& other) {
 #ifdef ENABLE_TRACING
+		if (tracing::skipsOperand()) [[unlikely]] {
+			return *this;
+		}
 		if (tracing::inTracer()) {
 			tracing::traceAssignment(state, other.state, state.type);
-			return *this;
 		}
 #endif
 		value = other.value;

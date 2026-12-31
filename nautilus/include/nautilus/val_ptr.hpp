@@ -750,9 +750,11 @@ public:
 	}
 
 	val<ValuePtrType>& operator=(const val<ValuePtrType>& other) {
-		if (!tracing::traceAssignment(this->state, other.state, Type::ptr)) {
-			this->value = other.value;
+		if (tracing::skipsOperand()) [[unlikely]] {
+			return *this;
 		}
+		tracing::traceAssignment(this->state, other.state, Type::ptr);
+		this->value = other.value;
 		return *this;
 	}
 #else
@@ -874,9 +876,11 @@ public:
 	}
 
 	val<ValuePtrType>& operator=(const val<ValuePtrType>& other) {
-		if (!tracing::traceAssignment(this->state, other.state, Type::ptr)) {
-			this->value = other.value;
+		if (tracing::skipsOperand()) [[unlikely]] {
+			return *this;
 		}
+		tracing::traceAssignment(this->state, other.state, Type::ptr);
+		this->value = other.value;
 		return *this;
 	}
 #else

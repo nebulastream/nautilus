@@ -282,9 +282,11 @@ public:
 	/// ```
 #ifdef ENABLE_TRACING
 	val<bool>& operator=(const val<bool>& other) {
-		if (!tracing::traceAssignment(state, other.state, Type::b)) {
-			this->value = other.value;
+		if (tracing::skipsOperand()) [[unlikely]] {
+			return *this;
 		}
+		tracing::traceAssignment(state, other.state, Type::b);
+		this->value = other.value;
 		this->probability = other.probability;
 		return *this;
 	}

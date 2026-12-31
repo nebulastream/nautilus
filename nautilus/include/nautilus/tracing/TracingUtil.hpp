@@ -200,14 +200,15 @@ TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align);
 TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry);
 
 /// An assignment and a copy of a `val<T>`. Both also run outside a trace, where they only test for a tracer.
-/// Returns whether the assignment was traced: the value of the `val` is then left alone, which a skipped operand of
-/// `&&` or `||` relies on (OperandSkip).
-inline bool traceAssignment(TypedValueRef target, TypedValueRef source, Type resultType) {
+///
+/// An assignment operator returns early in a skipped operand of `&&` or `||` (`skipsOperand()`), and otherwise writes
+/// the value of the `val` after this call, traced or not. Do not make that write depend on whether the assignment was
+/// traced: the arms of `if (c) { r = a; } else { r = b; }` are then the same call with another argument, GCC merges
+/// them, and the tracer sees two paths reach one operation with different operands (NAUT-T006).
+inline void traceAssignment(TypedValueRef target, TypedValueRef source, Type resultType) {
 	if (inTracer()) {
 		detail::recordAssignment(target, source, resultType);
-		return true;
 	}
-	return false;
 }
 inline TypedValueRef traceCopy(TypedValueRef ref) {
 	return inTracer() ? detail::recordCopy(ref) : TypedValueRef();
