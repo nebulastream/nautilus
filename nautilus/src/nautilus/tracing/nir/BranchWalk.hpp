@@ -57,7 +57,8 @@ private:
 		std::array<bool, 2> taken = {false, false};
 	};
 
-	/// The side of @p node that is new or on the shortest way to a new one; the false side first, which ends `while (c)`.
+	/// The side of @p node that is new or on the shortest way to a new one. The false side comes first: it ends
+	/// `while (c)`.
 	uint32_t nearestNewSide(uint32_t node) {
 		search_.assign(1, {node, nir::NONE});
 		seen_.assign(nodes_.size(), false);
