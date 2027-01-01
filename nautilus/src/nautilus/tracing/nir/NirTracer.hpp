@@ -11,6 +11,7 @@
 #include "nautilus/tracing/TracingInterface.hpp"
 #include "nautilus/tracing/TracingStatistics.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
+#include "nautilus/tracing/nir/BranchWalk.hpp"
 #include "nautilus/tracing/nir/FlatTrace.hpp"
 #include "nautilus/tracing/nir/PathExplorer.hpp"
 #include "nautilus/tracing/tag/TagRecorder.hpp"
@@ -171,6 +172,9 @@ private:
 	/// optimistic scope (explicit constructs, 01 §5.2) records its operations without one, which is a snapshot with no
 	/// tag; @p force takes it anyway, for the constructs and regions that are memo keys.
 	Snapshot recordSnapshot(bool force = false);
+	/// The rare cases of an optimistic scope: an operation behind `untaggedEnd_`, and a construct.
+	Snapshot operationWithoutSnapshot();
+	Snapshot constructSnapshot();
 	void runScope(std::function<void()>& body);
 	void traceScopeExit();
 	void initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit, TagRecorder& recorder,
@@ -214,6 +218,10 @@ private:
 	uint32_t destructorCallee(void* destructor);
 	/// Called when the scope that was recording optimistically meets an implicit branch.
 	void requestRestart();
+	/// The same, but leaves the body: called when the pass goes round a native loop, which it might never leave.
+	[[noreturn]] void recordAgainWithTags();
+	/// The records after which a scope without tags is taken for an endless loop.
+	static constexpr uint32_t MAX_UNTAGGED = 1u << 20;
 	/// Takes back everything the optimistic pass recorded and records again with snapshots.
 	void restartScope();
 	NirTracer& acquireChildScope();
@@ -292,6 +300,8 @@ private:
 	bool restart_ = false;
 	bool forcedRestartDone_ = false;
 	std::optional<FlatTrace::Checkpoint> checkpoint_;
+	/// The record behind which an operation of an optimistic scope asks `operationWithoutSnapshot`.
+	uint32_t untaggedEnd_ = MAX_UNTAGGED;
 	/// The loops that are being traced, innermost last (on the session's tracer): where `Break` and `Continue` go.
 	struct LoopFrame {
 		uint32_t exitBlock;
@@ -327,6 +337,29 @@ private:
 	}
 	/// Finishes the pass like `pause`, and, with `tracing.unwindPausedPasses`, leaves the body of the scope (R4).
 	void pauseAndUnwind();
+	/// The same where the pass is on the recording: the paused body then takes a way through it that leads to its end
+	/// (`FlatTrace::findWay`). False, and nothing happened, if the recording has none yet.
+	bool pauseOnWayOut();
+	/// `followTo` where the pass is over: out of line, and the last call there.
+	TypedValueRef& followNoFurther(uint32_t operation);
+	/// The pass followed as many operations as there are. True if it is paused now, false if it has to follow on.
+	bool stopFollowing();
+	/// Every path from here is recorded and none ends the body. Only an exception can, such as that of a `Return()` in
+	/// an arm of the endless loop, which its own scope caught when it was recorded. Leaves the body like that.
+	[[noreturn]] void leaveEndlessLoop();
+	/// The block that the recording of this scope ends in; `NONE` for a function, which ends in its returns.
+	[[nodiscard]] uint32_t endBlock() const;
+	/// The direction of a branch for a paused pass: that of the way out if the pass is on one, otherwise false, and
+	/// what a `BranchWalk` says once that did not end the body.
+	bool pausedBranch();
+	/// A paused pass meets a region or construct, or a branch it has no direction for: ends one that goes on for ever.
+	void countPaused();
+	/// Leaves the body of a pass that is thrown away, and fails (NAUT-T007) for any other.
+	[[noreturn]] void endPausedPass();
+	/// The start of what is left of the way out of a paused pass.
+	uint32_t wayOut_ = ::nautilus::nir::NONE;
+	uint32_t pausedSteps_ = 0;
+	BranchWalk walk_;
 	/// Ends the pass at an explicit exit, or after a construct that every path leaves with one. The caller throws the
 	/// result, which unwinds to `runScope` of this scope; it throws it itself because the unwinder pays for every
 	/// frame.
@@ -360,6 +393,8 @@ private:
 	/// With the option every scope runs once and is recorded without snapshots, except for the keys of the constructs
 	/// and regions. Fails with NAUT-T010 if @p key is recorded: only a native loop gets to one twice.
 	void rejectImplicitLoop(const Snapshot& key) const;
+	/// Fails (NAUT-T001) for a native loop whose condition is no `val`: the operation of @p tag repeats.
+	[[noreturn]] void failConstantLoop(const Tag* tag) const;
 	/// Whether the `&&` or `||` of the marker @p marker evaluates its right operand whatever the left one is: what was
 	/// recorded since the marker is short, cannot fault and has no effect.
 	[[nodiscard]] bool speculatesShortCircuit(uint32_t marker) const;

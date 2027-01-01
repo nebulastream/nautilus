@@ -97,12 +97,11 @@ inline bool NirTracer::isFollowing() {
 }
 
 inline bool NirTracer::continueAfterMerge() {
-	if (state->explorer.continueAfterMerge(state->trace.recs.size())) {
-		enterPhase(Phase::Follow);
-		return true;
+	if (!state->explorer.continueAfterMerge(state->trace.recs.size()) && pauseOnWayOut()) {
+		return false;
 	}
-	pauseAndUnwind();
-	return false;
+	enterPhase(Phase::Follow);
+	return true;
 }
 
 template <typename Operands>
@@ -130,11 +129,8 @@ inline TypedValueRef& NirTracer::follow() {
 }
 
 inline TypedValueRef& NirTracer::followTo(uint32_t operation) {
-	if (!state->explorer.spend() || operation == nir::NONE) {
-		// nothing to flip on the way, or the body left the recording: host state that no static_val tracks differs
-		// between the paths that merged. The pass ends here, as it would have at the merge.
-		pauseAndUnwind();
-		return dummyRef_;
+	if (!state->explorer.spend() || operation == nir::NONE) [[unlikely]] {
+		return followNoFurther(operation);
 	}
 	++session_->stats_.replayedOperations;
 	result_ = state->trace.consumeOperation();

@@ -136,6 +136,24 @@ TEST_CASE("Diagnostics: NAUT-T001 constant loop", "[diagnostics]") {
 	}
 }
 
+TEST_CASE("Diagnostics: NAUT-T001 for a loop without an exit in the arm of an If", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	// the arm is recorded without tags, so nothing sees that the loop repeats until the recording is very long
+	const auto message = compileError(+[](val<int32_t> x) {
+		val<int32_t> r = 0;
+		If(x > 3, [&] {
+			while (true) {
+				r = r + 1;
+			}
+		});
+		return r;
+	});
+	INFO(message);
+	CHECK(message.find("NAUT-T001 constant loop at ") == 0);
+}
+
 TEST_CASE("Diagnostics: NAUT-T002 path explosion and NAUT-T003 replay share", "[diagnostics]") {
 	if (nirBackend().empty()) {
 		SKIP("No compilation backend available");
@@ -454,6 +472,20 @@ int implicitBranchLine = 0;
 	return x; // never reached; with the pragma, GCC takes the loop for one that ends
 }
 
+/// The same with neither a branch nor a construct in the loop: nothing but the operations repeats.
+[[maybe_unused]] val<int64_t> endlessOperations(val<int64_t> x) {
+#pragma GCC unroll 1
+	while (true) {
+		x = x + 1;
+	}
+	return x; // never reached; with the pragma, GCC takes the loop for one that ends
+}
+
+[[maybe_unused]] val<int64_t> endlessOperationsInArm(val<int64_t> x) {
+	If(x > 10, [&] { x = endlessOperations(x); });
+	return x;
+}
+
 /// The same construct several times, without a static_val that tells the iterations apart.
 [[maybe_unused]] val<int64_t> implicitHostLoop(val<int64_t> x) {
 	val<int64_t> r = 0;
@@ -519,6 +551,13 @@ TEST_CASE("Diagnostics: NAUT-T010 an implicit branch where only explicit control
 			INFO(message);
 			CHECK(message.find("NAUT-T010 implicit loop at ") == 0);
 			CHECK(message.find("static_val") != std::string::npos);
+		}
+	}
+	SECTION("a native loop around operations only is rejected") {
+		for (auto* function : {endlessOperations, endlessOperationsInArm}) {
+			const auto message = compileError(function, strict);
+			INFO(message);
+			CHECK(message.find("NAUT-T001 constant loop at ") == 0);
 		}
 	}
 	SECTION("the message has the line of the branch") {

@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace nautilus::tracing::nirtrace {
@@ -45,6 +46,7 @@ public:
 		arm_ = 0;
 		pass_ = 0;
 		last_ = nir::NONE;
+		route_.clear();
 	}
 
 	[[nodiscard]] Mode mode() const {
@@ -64,6 +66,7 @@ public:
 			return false;
 		}
 		++pass_;
+		route_.clear();
 		path_.clear();
 		target_ = queue_[next_++];
 		for (auto link = conds[target_].decidedBy; link != nir::NONE; link = conds[link >> 1].decidedBy) {
@@ -116,27 +119,49 @@ public:
 		return false;
 	}
 
-	/// The pass reached a recorded operation. True if it goes on from there: to an open branch, or to compare the
-	/// operands of what follows with the recorded ones.
+	/// The pass reached a recorded operation. True if it has a reason to go on from there: to get to an open branch, or
+	/// to compare the operands of what follows with the recorded ones. If not, it is paused, unless there is no way to
+	/// the end yet.
 	/// @p operations is the size of the recording: no more of it is followed before a branch flips, so that a cycle
 	/// without a branch ends.
 	bool continueAfterMerge(size_t operations) {
-		if (!continueAfterMerge_ || (arms_.front().open == 0 && !checkOperands_)) {
-			return false;
-		}
 		mode_ = Mode::Continue;
 		budget_ = operations;
-		return true;
+		extended_ = false;
+		route_.clear();
+		return continueAfterMerge_ && (arms_.front().open != 0 || checkOperands_);
 	}
 	/// Counts an operation that was followed in `Mode::Continue`; false if the pass followed enough.
 	bool spend() {
 		return budget_ != 0 && budget_-- != 0;
 	}
+	/// Lets a pass that cannot be paused follow @p operations more, once; false if it did that already.
+	bool extend(size_t operations) {
+		budget_ = operations;
+		return !std::exchange(extended_, true);
+	}
+	/// Whether a pass that took both sides of a branch looks for an open one.
+	[[nodiscard]] bool seeksOpenBranch() const {
+		return continueAfterMerge_ && arms_.front().open != 0;
+	}
+	/// The pass takes the decisions @p way (`FlatTrace::findWay`) next.
+	void setRoute(const std::vector<uint32_t>& way) {
+		route_ = way;
+	}
 	/// A pass that goes on reached the branch @p cond, both sides of which are recorded: a direction that this pass did
 	/// not take yet. False if it took both. A loop runs its body once, then ends; any other branch goes to its false
-	/// side if a branch is open in there, as the pass does not come back.
+	/// side if a branch is open in there, as the pass does not come back. A pass on a route (`setRoute`) keeps to it.
 	bool pass(std::vector<CondInfo>& conds, uint32_t cond, bool& direction) {
 		auto& info = conds[cond];
+		if (!route_.empty()) {
+			if (route_.back() >> 1 == cond) {
+				direction = (route_.back() & 1) != 0;
+				route_.pop_back();
+				take(info, direction);
+				return true;
+			}
+			route_.clear();
+		}
 		const auto taken = info.pass == pass_ ? info.taken : 0;
 		if (taken == (TOOK_TRUE | TOOK_FALSE)) {
 			return false;
@@ -181,6 +206,9 @@ private:
 	std::vector<uint32_t> path_;
 	uint32_t target_ = nir::NONE;
 	size_t budget_ = 0;
+	bool extended_ = false;
+	/// The decisions of the way that the pass is on, the next one last.
+	std::vector<uint32_t> route_;
 };
 
 } // namespace nautilus::tracing::nirtrace
