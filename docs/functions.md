@@ -319,6 +319,19 @@ auto nautilusSub = NautilusFunction{
 };
 ```
 
+### Local NautilusFunctions
+
+A `NautilusFunction` can be a local variable of the traced code. Two of them are different functions if their names, the
+places where they are made or the values that they capture differ. Captured values are compared if the callable is plain
+bytes (numbers and pointers, no padding, no `std::string`); otherwise give the functions different names:
+
+```cpp
+val<int64_t> addConstant(val<int64_t> x, std::string label, int64_t n) {
+    NautilusFunction add {"add" + std::to_string(n), [label, n](val<int64_t> a) -> val<int64_t> { return a + n; }};
+    return add(x);
+}
+```
+
 ### Nesting NautilusFunction Calls
 
 `NautilusFunction` objects can call each other:

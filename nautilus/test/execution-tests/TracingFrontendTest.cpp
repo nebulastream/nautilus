@@ -6,6 +6,7 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/control_flow.hpp"
+#include "nautilus/nautilus_function.hpp"
 #include "nautilus/region.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
@@ -399,6 +400,74 @@ TEST_CASE("Paused passes: a region in a re-run is found without a snapshot of it
 			CHECK(function(3, 9) == 1003);
 			CHECK(function(100, 0) == 6);
 			CHECK(function(-1, 9) == 1000);
+		}
+	}
+}
+
+namespace {
+
+/// Not inlined, so that the definitions of both functions are at the same address of the stack.
+[[gnu::noinline]] val<int64_t> callLocalAdd(val<int64_t> x) {
+	NautilusFunction add {"localAdd", +[](val<int64_t> a) -> val<int64_t> { return a + 1; }};
+	return add(x);
+}
+[[gnu::noinline]] val<int64_t> callLocalScale(val<int64_t> x) {
+	NautilusFunction scale {"localScale", +[](val<int64_t> a) -> val<int64_t> { return a * 10; }};
+	return scale(x);
+}
+/// Made by the same code at the same address: only what the function captured differs.
+[[gnu::noinline]] val<int64_t> callLocalPlus(val<int64_t> x, int64_t n) {
+	NautilusFunction plus {"localPlus", [n](val<int64_t> a) -> val<int64_t> { return a + n; }};
+	return plus(x);
+}
+template <int64_t N>
+[[gnu::noinline]] val<int64_t> callLocalTimes(val<int64_t> x) {
+	NautilusFunction times {"localTimes", +[](val<int64_t> a) -> val<int64_t> { return a * N; }};
+	return times(x);
+}
+
+val<int64_t> localFunctions(val<int64_t> x) {
+	return callLocalScale(callLocalAdd(x));
+}
+val<int64_t> localFunctionsWithCaptures(val<int64_t> x) {
+	return callLocalPlus(callLocalPlus(x, 1) * 10, 2);
+}
+val<int64_t> localFunctionsOfTemplate(val<int64_t> x) {
+	return callLocalTimes<3>(callLocalTimes<2>(x) + 1);
+}
+/// Called at other depths of the stack, and by several passes.
+val<int64_t> localFunctionsInScopes(val<int64_t> x) {
+	val<int64_t> r = callLocalAdd(x);
+	if (x > 3) {
+		r = callLocalScale(r);
+	}
+	region([&] { r = callLocalPlus(r, 5); });
+	If(x > 5, [&] { r = callLocalAdd(r); }, [&] { r = callLocalPlus(r, 7); });
+	if (x > 7) {
+		r = callLocalPlus(r, 9);
+	}
+	return r;
+}
+
+} // namespace
+
+TEST_CASE("A NautilusFunction that is a local variable is not taken for the one before it", "[tracing]") {
+	const std::pair<const char*, val<int64_t> (*)(val<int64_t>)> functions[] = {
+	    {"two functions", localFunctions},
+	    {"other captures", localFunctionsWithCaptures},
+	    {"two instantiations", localFunctionsOfTemplate},
+	    {"in scopes", localFunctionsInScopes},
+	};
+	auto interpreter = testing::makeEngine("interpreter");
+	for (const auto& name : testing::availableBackends()) {
+		auto engine = testing::makeEngine(name);
+		for (const auto& [what, program] : functions) {
+			CAPTURE(name, what);
+			auto function = engine.registerFunction(program);
+			auto expected = interpreter.registerFunction(program);
+			for (const int64_t x : {1, 4, 6, 8}) {
+				CHECK(function(x) == expected(x));
+			}
 		}
 	}
 }

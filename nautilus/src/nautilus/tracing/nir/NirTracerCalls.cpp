@@ -310,6 +310,11 @@ TypedValueRef& NirTracer::recordIndirectCall(const Snapshot& tag, bool exception
 
 namespace {
 
+/// Whether both are the same expression of the code. Its strings are the same objects then.
+bool isSamePlace(const SourceLocation& a, const SourceLocation& b) {
+	return a.line == b.line && a.column == b.column && a.file == b.file && a.function == b.function;
+}
+
 /// What `checkOperands` compares of the function that is called: its name and where it is made. Not its address or its
 /// index: one that is a local variable is somewhere else on the stack when `checkPaths` runs the code again.
 uint64_t identityOf(const NautilusFunctionDefinition& definition) {
@@ -325,8 +330,13 @@ uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* defi
                                           bool takesAddress) {
 	auto& session = *session_->sessionState_;
 	uint32_t index;
-	if (const auto it = session.registeredFunctions.find(definition); it != session.registeredFunctions.end()) {
-		index = it->second;
+	auto& atAddress = session.registeredFunctions[definition];
+	const auto known = std::find_if(atAddress.begin(), atAddress.end(), [&](const auto& registered) {
+		return registered.captures == definition->captures() && registered.name == definition->name() &&
+		       isSamePlace(registered.location, definition->location());
+	});
+	if (known != atAddress.end()) {
+		index = known->index;
 	} else {
 		// registered for tracing on first sight, by its name (two functions of one name get distinct ones)
 		std::string name = definition->name();
@@ -343,7 +353,7 @@ uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* defi
 		}
 		session.usedFunctionNames.insert(name);
 		index = session.indexOf(name);
-		session.registeredFunctions.emplace(definition, index);
+		atAddress.push_back({definition->name(), definition->location(), definition->captures(), index});
 		session.functionsToTrace.push_back(
 		    compiler::CompilableFunction(name, fwrapper, definition->attributes(), definition, definition->location()));
 	}
