@@ -1,0 +1,25 @@
+name: Cache cleanup
+# No other branch can restore the caches of a pull request, so they are of no use once it is closed. pr.yml deletes the
+# older ones of a branch after each run.
+on:
+  pull_request:
+    types: [closed]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cleanup:
+    # the token of a pull request from a fork cannot delete; GitHub evicts those caches after a week
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    name: Delete the caches of the closed pull request
+    steps:
+      # the base, because the merge commit of a closed pull request can be gone
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.base_ref }}
+      - name: delete the caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: refs/pull/${{ github.event.pull_request.number }}/merge
+        run: python3 tools/ci/prune-caches.py "$REF" --all

@@ -1,7 +1,7 @@
 # CI image of the 0.4 measurement jobs
 
 `ci-0.4/Dockerfile` is the image the instruction-count gate (`callgrind-gate` in `.github/workflows/pr.yml`,
-`tools/latency/`, plan `10-observability.md` §2.1) runs in, and the one `baselines-0.3` and `latency-corpus` are meant to
+`tools/latency/`, plan `10-observability.md` §2.1) runs in, and the one `baselines-0.3` is meant to
 run in (decision D9). Callgrind counts are reproducible only when the toolchain, libc and valgrind are fixed; the image
 fixes them:
 
@@ -38,7 +38,7 @@ Dockerfile and `callgrind-gates.json` together.
 
 1. Merge the `ci-image` workflow to `nautilus-0.4` (it publishes `ghcr.io/<repo>/ci-0.4` only from there) and run it once;
    the job summary prints the image digest.
-2. Name that digest as the `container:` image of the `callgrind-gate`, `latency-corpus` and `baselines-0.3` jobs
+2. Name that digest as the `container:` image of the `callgrind-gate` and `baselines-0.3` jobs
    (`image: ghcr.io/nebulastream/nautilus/ci-0.4@sha256:...`) in place of the build step, and delete the build step.
    Then bump `UBUNTU_SNAPSHOT` only together with a re-record (above).
 3. Name the owner and procure the reference machine for the wall-clock targets (plan `16`, risks table; `10-observability.md` §2).

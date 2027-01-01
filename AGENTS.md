@@ -72,8 +72,8 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 
 - **A new test is usually a `PROGRAM_TEST`**: one function and what it computes, run on every stage.
   `nautilus/test/README.md` shows it and says which other kind to write when.
-- Run the tests of what you changed before pushing; CI runs all of them on
-  15 configurations (`.github/workflows/pr.yml`). `tools/agent/affected-tests`
+- Run the tests of what you changed before pushing; CI runs them on ten
+  configurations, and on 14 after the merge (§7). `tools/agent/affected-tests`
   names them: it maps changed files (arguments, or `git diff --name-only <base>`
   with `--base`) to the targets of this table and the checks to run.
 - `NAUTILUS_IR_VERIFY=1` runs the IR verifier after every pass in the tests.
@@ -128,7 +128,7 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 | `plugins/` | `c-api`, `std`, `simd`, `builtin`, `specialization`, `inlining`, `gpu`, `profiling`, `cache` and `wasm` (off by default, on in the presets), `lint` (clang-tidy checks, off by default), each with its own tests; `wasm/engine` is the build of Nautilus itself for WebAssembly |
 | `nautilus/test/` | tests (§3, `nautilus/test/README.md`), `common/` the harness, `data/` reference dumps, `benchmark/`, `fuzz/` |
 | `docs/` | user documentation; `docs/options.md` lists every option, `docs/diagnostics.md` every diagnostic code, `docs/vectorization.md` explains `simd.vectorize`. The target `nautilus-doc-examples` compiles every C++ and C example (`tools/doc-check/doc-examples.py` describes the annotations) |
-| `tools/` | playground (web UI, and an MCP server with the tools `compile`, `stages`, `run`, `benchmark`, `explain`: `tools/playground/README.md`), `tools/agent/` (`affected-tests`: the test targets for changed files), `tools/ci/` (`run-tests.sh <directory>`: the tests of a build directory in parallel, each part with its own `TMPDIR`; `clang-tidy-changed.sh <build directory>`: clang-tidy on the changed lines; `check-option-defaults.py`: the defaults that the code reads options with against the registry), stencil generator for `tbc`, perf helpers, `nir-opt` (`nautilus-nir-opt`: read, verify, print, hash NIR), `nir-run` (`nautilus-nir-run`: compile `.nir` with a NIR backend and run its `; run` directives), `gpu-validate` (validation of the GPU plugin on hardware) |
+| `tools/` | playground (web UI, and an MCP server with the tools `compile`, `stages`, `run`, `benchmark`, `explain`: `tools/playground/README.md`), `tools/agent/` (`affected-tests`: the test targets for changed files), `tools/ci/` (`run-tests.sh <directory>...`: the tests of build directories in parallel, each part with its own `TMPDIR`; `clang-tidy-changed.sh <build directory>`: clang-tidy on the changed lines; `select-jobs.py`: the CI jobs and legs for a change; `check-option-defaults.py`: the defaults that the code reads options with against the registry), stencil generator for `tbc`, perf helpers, `nir-opt` (`nautilus-nir-opt`: read, verify, print, hash NIR), `nir-run` (`nautilus-nir-run`: compile `.nir` with a NIR backend and run its `; run` directives), `gpu-validate` (validation of the GPU plugin on hardware) |
 
 ## 6. Debugging and measuring
 
@@ -153,9 +153,15 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 - One logical change per commit; imperative commit subjects ("Fix …",
   "Add …"), with the why in the body.
 - Format before committing; run the affected tests.
-- CI (`pr.yml`) builds GCC 14, Clang 19/21, Debug, macOS, ARM, ASan, TSan,
-  `ENABLE_COMPILER=OFF`, FFI closures, GPU variants,
-  plus the format check and the fuzzer smoke corpus. The benchmark bot
+- CI (`pr.yml`) starts with the format and document checks; nothing else runs
+  when they fail. `tools/ci/select-jobs.py` then picks the jobs: a pull request
+  runs Clang 21, GCC 14, macOS, ARM, ASan, UBSan, TSan, `ENABLE_COMPILER=OFF`,
+  the C API with Rust and GPU, and the fuzzer smoke corpus, without what its
+  files cannot affect (a change of `nautilus/test/program-tests` builds only
+  those). A push to `nautilus-0.4` also runs GCC 14 with Debug, with ASan and
+  with `ENABLE_TRACING=OFF`, Clang 19 with FFI closures, and libFuzzer. The
+  label `full-ci` runs everything on a pull request; use it for a change that
+  those could break. `CI` is the result of the whole run. The benchmark bot
   comments with ratios against `main`: shared runners vary by ±30%, and only
   the 200% alert is a signal. Compare suspicious ratios with code your
   change cannot affect before acting on them.

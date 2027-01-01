@@ -805,7 +805,8 @@ never inserted, so buffer lengths are unaffected).
     build with the `Finding` report in the log (see "Known findings" below for
     the exceptions every driver tolerates). The iteration count is
     configurable via `NAUTILUS_FUZZ_ITERATIONS`.
-  - job `fuzz-libfuzzer-smoke` builds the coverage-guided `nautilus-fuzz`
+  - job `fuzz-libfuzzer-smoke` (after a merge, and on a pull request that changes
+    the fuzzer or has the label `full-ci`) builds the coverage-guided `nautilus-fuzz`
     (so the binary the weekly sweep depends on cannot bit-rot unnoticed),
     runs the crash-pipeline canary (`run-fuzz.sh --selftest`), and executes
     the seed corpus through libFuzzer with the dictionary (`-runs=0`: seeds

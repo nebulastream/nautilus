@@ -18,6 +18,7 @@ The plan is `docs/plans/nautilus-0.4/16-implementation-plan.md`; AGENTS.md §7 h
   a document, a path or an option. A new option needs a row in `docs/options.md` and an entry in
   `nautilus/src/nautilus/common/OptionRegistry.cpp`; the NIR tests check that they agree.
 - **Spec first.** A change to NIR's format or rules changes `13-nir-spec.md` in the same PR, before the code.
-- **CI.** `pr.yml` runs on `nautilus-0.4`. Red CI is the PR's to fix unless it is red on the base too; never skip or
+- **CI.** `pr.yml` runs on `nautilus-0.4`, and on a PR only what its files can affect, without the legs that run after
+  the merge (AGENTS.md §7); the label `full-ci` runs all. Red CI is the PR's to fix unless it is red on the base too; never skip or
   quarantine a test to get green. The benchmark bot's ratios vary by ±30% on shared runners; only the 200% alert is a signal.
 - **Do not merge or approve** your own PR; say when it waits on reviewers.

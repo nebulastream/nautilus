@@ -1,0 +1,67 @@
+name: Set up a build
+description: >-
+  What every job that compiles Nautilus needs: cmake, the compiler, the MLIR binaries and the ccache of the job. Run
+  tools/ci/ccache-evict.sh after a complete build, so that the cache that is saved has only what that build used.
+
+inputs:
+  ccache-key:
+    description: >-
+      The cache of this configuration. One of its own for each, because the flags change nearly every compile: legs
+      that shared one restored what another had saved, with 3% hits. It has no hash of the build files, as ccache
+      compares the command of every compile itself and a hash would empty all caches whenever a CMakeLists.txt changes.
+    required: true
+  ccache-size:
+    description: >-
+      The limit of the cache. It has to be larger than what one complete build writes, or the build evicts its own
+      entries and the next one misses them.
+    required: false
+    default: 500MB
+  save-ccache:
+    description: >-
+      'false' for a build of only a part of what the cache is for: it would save a copy of the cache that it restored.
+    required: false
+    default: 'true'
+  llvm-version:
+    description: Version of clang to install from apt.llvm.org; empty for a compiler that the runner has.
+    required: false
+    default: ''
+  extra-packages:
+    description: Additional packages from apt.llvm.org, e.g. libclang-22-dev.
+    required: false
+    default: ''
+  mlir:
+    description: Whether to cache the MLIR binaries in build/; 'false' for a build without the MLIR backend.
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Force apt to use IPv4
+      if: runner.os == 'Linux'
+      shell: bash
+      run: echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
+    - name: get cmake
+      uses: lukka/get-cmake@latest
+    - name: Cache MLIR binaries
+      if: inputs.mlir == 'true'
+      uses: actions/cache@v4
+      with:
+        path: build/mlir-*
+        key: mlir-22.1.8-${{ runner.os }}-${{ runner.arch }}
+    - name: get ccache
+      uses: hendrikmuhs/ccache-action@v1.2.20
+      with:
+        key: ${{ inputs.ccache-key }}
+        max-size: ${{ inputs.ccache-size }}
+        save: ${{ inputs.save-ccache }}
+    # read by tools/ci/ccache-evict.sh
+    - name: Note when the build starts
+      shell: bash
+      run: echo "NAUTILUS_CCACHE_SINCE=$(date +%s)" >> "$GITHUB_ENV"
+    - name: Install clang + LLVM
+      if: inputs.llvm-version != ''
+      uses: ./.github/actions/install-llvm
+      with:
+        llvm-version: ${{ inputs.llvm-version }}
+        extra-packages: ${{ inputs.extra-packages }}
