@@ -2,10 +2,12 @@
 
 #include "nautilus/common/ExplicitExit.hpp"
 #include "nautilus/common/LoopAttributes.hpp"
+#include "nautilus/static.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
 #include "nautilus/val.hpp"
 #include <concepts>
 #include <functional>
+#include <iterator>
 #include <source_location>
 #include <type_traits>
 
@@ -20,9 +22,10 @@
  * @code
  *   If(x == 42, [&] { r = r + 1; }, [&] { r = r + 2; });
  *   val<int32_t> m = If(a > b, [&] { return a; }, [&] { return b; });          // value form
- *   For(val<int32_t>(0), n, [&](val<int32_t> i) { sum = sum + i; });
+ *   For(0, n, [&](val<int32_t> i) { sum = sum + i; });
  *   While([&] { return a != b; }, [&] { If(a > b, [&] { Break(); }); ... });
- *   For(val<int64_t>(0), n, [&](val<int64_t> i) { out[i] = in[i] * 2; }, LoopAttributes {.noOverlap = true});
+ *   For(0, n, [&](val<int64_t> i) { out[i] = in[i] * 2; }, LoopAttributes {.noOverlap = true});
+ *   ForEach(list, [&](val<int64_t> element) { sum = sum + element; });
  * @endcode
  *
  * Each construct emits its blocks directly. The arms, the loop header, the body and the step are scopes of their own,
@@ -259,6 +262,7 @@ void While(CondFn&& condFn, BodyFn&& bodyFn, const LoopAttributes& attributes = 
  * or custom conditions, use the three-clause `For` overload.
  */
 template <typename T, typename BodyFn>
+    requires(!std::is_reference_v<T>)
 void For(val<T> begin, val<T> end, val<T> step, BodyFn&& bodyFn, const LoopAttributes& attributes = {}) {
 	cf_detail::requireNoResult<std::invoke_result_t<BodyFn&, val<T>&>>();
 	val<T> i = begin;
@@ -276,8 +280,65 @@ void For(val<T> begin, val<T> end, val<T> step, BodyFn&& bodyFn, const LoopAttri
 
 /// Explicit counted for loop with unit stride: iterates @p i over [begin, end).
 template <typename T, typename BodyFn>
+    requires(!std::is_reference_v<T>)
 void For(val<T> begin, val<T> end, BodyFn&& bodyFn, const LoopAttributes& attributes = {}) {
 	For(begin, end, val<T>(1), std::forward<BodyFn>(bodyFn), attributes);
+}
+
+namespace cf_detail {
+/// The C++ type of a bound of a counted loop: that of the value for a `val`, an element `p[i]` or a `static_val`.
+template <typename Bound>
+struct bound_type {
+	using type = std::decay_t<Bound>;
+};
+template <typename T>
+struct bound_type<val<T>> {
+	using type = std::remove_cvref_t<T>;
+};
+template <typename T>
+struct bound_type<static_val<T>> {
+	using type = T;
+};
+template <typename Bound>
+using bound_type_t = typename bound_type<Bound>::type;
+
+template <typename Bound>
+concept loop_bound = is_arithmetic<bound_type_t<Bound>> && !std::is_same_v<bound_type_t<Bound>, bool>;
+
+/// Bounds that are `val`s of one type have overloads of their own.
+template <typename Bound, typename... Others>
+concept same_vals = std::is_same_v<Bound, val<bound_type_t<Bound>>> && (std::is_same_v<Bound, Others> && ...);
+
+/// What C++ compares the bounds in.
+template <typename... Bounds>
+using index_type_t = std::common_type_t<bound_type_t<Bounds>...>;
+
+template <typename Index, typename Bound>
+val<Index> toIndex(const Bound& bound) {
+	return static_cast<val<Index>>(static_cast<val<bound_type_t<Bound>>>(bound));
+}
+} // namespace cf_detail
+
+/**
+ * @brief Explicit counted for loop whose bounds are not `val`s of one type: `For(0, n, ...)`, `For(0, 2 * size, ...)`.
+ *
+ * A bound is a number of C++, a `val`, an element `p[i]` or a `static_val`. The index has the common type of the bounds
+ * and the step, in which C++ would compare them: a `val<uint64_t>` for `0` and a `uint64_t`.
+ */
+template <cf_detail::loop_bound Begin, cf_detail::loop_bound End, cf_detail::loop_bound Step, typename BodyFn>
+    requires(!cf_detail::same_vals<Begin, End, Step>)
+void For(const Begin& begin, const End& end, const Step& step, BodyFn&& bodyFn, const LoopAttributes& attributes = {}) {
+	using Index = cf_detail::index_type_t<Begin, End, Step>;
+	For(cf_detail::toIndex<Index>(begin), cf_detail::toIndex<Index>(end), cf_detail::toIndex<Index>(step),
+	    std::forward<BodyFn>(bodyFn), attributes);
+}
+
+/// The same with unit stride.
+template <cf_detail::loop_bound Begin, cf_detail::loop_bound End, typename BodyFn>
+    requires(!cf_detail::same_vals<Begin, End>)
+void For(const Begin& begin, const End& end, BodyFn&& bodyFn, const LoopAttributes& attributes = {}) {
+	using Index = cf_detail::index_type_t<Begin, End>;
+	For(cf_detail::toIndex<Index>(begin), cf_detail::toIndex<Index>(end), std::forward<BodyFn>(bodyFn), attributes);
 }
 
 /**
@@ -294,6 +355,82 @@ void For(InitFn&& init, CondFn&& cond, StepFn&& step, BodyFn&& body, const LoopA
 	cf_detail::requireNoResult<std::invoke_result_t<BodyFn&>>();
 	init();
 	cf_detail::loop(cond, &step, body, attributes);
+}
+
+namespace cf_detail {
+/// An iterator and its end that a traced loop can use: whether they differ is only known when the compiled code runs.
+template <typename Iterator, typename Sentinel>
+concept traced_iteration = requires(Iterator& iterator, const Sentinel& last) {
+	{ iterator != last } -> std::same_as<val<bool>>;
+	++iterator;
+	*iterator;
+};
+
+/// `begin(range)` and `end(range)`, as the range-based `for` finds them. An argument without them drops the overload.
+namespace range_access {
+using std::begin;
+using std::end;
+
+template <typename Range>
+auto first(Range& range) -> decltype(begin(range)) {
+	return begin(range);
+}
+template <typename Range>
+auto last(Range& range) -> decltype(end(range)) {
+	return end(range);
+}
+} // namespace range_access
+} // namespace cf_detail
+
+/**
+ * @brief Explicit loop over the iterators in [@p first, @p last): `for (; first != last; ++first) body(first)`.
+ *
+ * For a loop that needs the iterator itself, such as one that starts at a saved position or keeps the position of an
+ * element. @p last can have another type than @p first.
+ *
+ * @param first The first iterator. The loop advances a copy of it.
+ * @param last The end. It is not evaluated again: the body must not move it.
+ * @param bodyFn Callable emitting the loop body, called with a reference to the iterator.
+ * @param attributes What the author says about the loop.
+ */
+template <typename Iterator, typename Sentinel, typename BodyFn>
+    requires std::invocable<BodyFn&, Iterator&>
+void ForEach(Iterator first, Sentinel last, BodyFn&& bodyFn, const LoopAttributes& attributes = {}) {
+	cf_detail::requireNoResult<std::invoke_result_t<BodyFn&, Iterator&>>();
+	static_assert(cf_detail::traced_iteration<Iterator, Sentinel>,
+	              "ForEach needs an iterator with `*`, `++` and a `!=` that returns a val<bool>. Where `!=` returns a "
+	              "bool, as for a std::vector, the length is known while tracing: use a C++ loop over a static_val or "
+	              "static_iterable, which is unrolled");
+	auto condFn = [&]() {
+		return first != last;
+	};
+	auto stepFn = [&]() {
+		++first;
+	};
+	auto body = [&]() {
+		bodyFn(first);
+	};
+	cf_detail::loop(condFn, &stepFn, body, attributes);
+}
+
+/**
+ * @brief Explicit loop over the elements of a range: `for (auto&& element : range) body(element)`.
+ *
+ * A native range-based `for` over such a range is a traced branch per iteration, which the tracer explores by running
+ * the function again.
+ *
+ * @param range An object with `begin()` and `end()`, as members or found by their argument. Their iterators have `*`,
+ * `++` and a `!=` that returns a `val<bool>`; the end can have a type of its own.
+ * @param bodyFn Callable emitting the loop body, called with `*iterator`.
+ * @param attributes What the author says about the loop.
+ */
+template <typename Range, typename BodyFn>
+    requires requires(Range& range, BodyFn& body) { body(*cf_detail::range_access::first(range)); }
+void ForEach(Range&& range, BodyFn&& bodyFn, const LoopAttributes& attributes = {}) {
+	cf_detail::requireNoResult<decltype(bodyFn(*cf_detail::range_access::first(range)))>();
+	ForEach(
+	    cf_detail::range_access::first(range), cf_detail::range_access::last(range),
+	    [&](auto& iterator) { bodyFn(*iterator); }, attributes);
 }
 
 /**

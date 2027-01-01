@@ -188,7 +188,7 @@ same control flow explicitly, and the tracer records it in one pass:
 
 val<int64_t> clampedSum(val<int64_t*> data, val<int64_t> n, val<int64_t> limit) {
     val<int64_t> sum = 0;
-    For(val<int64_t>(0), n, [&](val<int64_t> i) {
+    For(0, n, [&](val<int64_t> i) {
         If(data[i] < 0, [&] { Continue(); });
         sum = sum + data[i];
         If(sum > limit, [&] { Break(); });
@@ -202,14 +202,59 @@ val<int64_t> clampedSum(val<int64_t*> data, val<int64_t> n, val<int64_t> limit) 
 | `If(c, then)`, `If(c, then, else)` | a branch; the arms are lambdas |
 | `val<T> v = If(c, [&] { return a; }, [&] { return b; })` | the value form: only the taken arm is evaluated |
 | `While(cond, body)` | `cond` returns a fresh `val<bool>` |
-| `While(…, attributes)`, `For(…, attributes)` | the same loop with `LoopAttributes`, see below |
+| `While(…, attributes)`, `For(…, attributes)`, `ForEach(…, attributes)` | the same loop with `LoopAttributes`, see below |
 | `annotateLoop(attributes)` | the `LoopAttributes` of the native loop whose body it is called in, see below |
-| `For(begin, end, body)`, `For(begin, end, step, body)` | a counted loop over `[begin, end)`; `body` gets the index |
+| `For(begin, end, body)`, `For(begin, end, step, body)` | a counted loop over `[begin, end)`; `body` gets the index, see below |
 | `For(init, cond, step, body)` | the three-clause loop |
-| `Break()`, `Continue()` | leave the innermost explicit loop, or start its next iteration (`For` runs the step first) |
+| `ForEach(range, body)` | a loop over the elements of a range; `body` gets the element, see below |
+| `ForEach(first, last, body)` | the same over iterators; `body` gets the iterator |
+| `Break()`, `Continue()` | leave the innermost explicit loop, or start its next iteration (`For` and `ForEach` run the step first) |
 | `Return(v)` | return `v` from the traced function; the function still needs its own `return` for C++ |
 
-**Loop attributes.** `While` and every `For` take a `LoopAttributes` as their last argument: what you know about the
+**The type of the index.** The bounds and the step of a counted loop are numbers of C++, `val`s, elements `p[i]` or
+`static_val`s. The index is a `val` of their common type, in which C++ would compare them:
+
+<!-- example: given uint64_t size, val<int64_t> n, val<uint64_t> sum, val<int64_t> total -->
+```cpp
+For(0, 2 * size, [&](val<uint64_t> i) { sum = sum + i; });  // int and uint64_t: a val<uint64_t>
+For(0, n, 2, [&](val<int64_t> i) { total = total + i; });   // int and val<int64_t>: a val<int64_t>
+```
+
+As in C++, a small type becomes an `int` next to a literal (`For(0, val<uint8_t>(9), ...)` counts in a `val<int>`), and a
+negative bound next to an unsigned one is a large number.
+
+**Ranges.** `ForEach` is the range-based `for` without the traced branch per iteration. The range has `begin()` and
+`end()`, as members or as functions found by their argument, and its iterators have `*`, `++` and a `!=` that returns a
+`val<bool>`. The end can have a type of its own. The vector of the [std plugin](std-plugin.md) is such a range:
+
+<!-- example: given val<std::vector<int64_t>>& values -->
+```cpp
+#include <nautilus/std/vector.h>
+
+val<int64_t> sum = 0;
+ForEach(values, [&](val<int64_t> value) {
+    If(value < 0, [&] { Continue(); });
+    sum = sum + value;
+});
+```
+
+With two iterators the body gets the iterator instead of the element, for a loop that starts at a saved position or keeps
+the position of an element. The loop advances a copy of the first iterator, and takes the end once:
+
+<!-- example: given val<std::vector<int64_t>>& values -->
+```cpp
+val<int64_t> duplicates = 0;
+ForEach(values.begin(), values.end(), [&](auto& first) {
+    auto next = first;
+    ++next;
+    ForEach(next, values.end(), [&](auto& second) { If(*first == *second, [&] { duplicates = duplicates + 1; }); });
+});
+```
+
+A range whose `!=` returns a `bool`, such as a `std::vector<val<T>>`, has a length that is known while tracing. `ForEach`
+does not compile for it: a C++ loop over a [`static_val` or `static_iterable`](static-val.md) unrolls it.
+
+**Loop attributes.** `While`, `ForEach` and every `For` take a `LoopAttributes` as their last argument: what you know about the
 loop, or want for it, that the compiler cannot find in the loop itself. Without it only the options of the engine say
 such things, for every loop of a module at once.
 
@@ -252,6 +297,19 @@ compiled function that the call is in, so where the call stands matters:
 - In the body of a `For` or `While` the call adds to the attributes of that loop. Where two speak about one loop, the
   later one decides `vectorize` and `unroll` if it gives them, and a promise stays once it is made.
 - Outside every loop the call says nothing, as it does in a function that runs without being compiled.
+
+**Constant conditions.** What C++ knows while the function is traced, such as whether a column can have nulls, is a
+`bool`. It can stand in the condition, without an `if` around the construct:
+
+<!-- example: given bool nullable, val<bool> null, val<int64_t> value, val<int64_t> sum, val<int64_t> nulls -->
+```cpp
+If(nullable && null, [&] { nulls = nulls + 1; }, [&] { sum = sum + value; });
+```
+
+If `nullable` is false, the condition is constant and the compiled code has only the second arm, without a branch. If it
+is true, the `If` is one on `null`. This holds for every condition that is constant in the trace, also one that is kept
+in a `val<bool>`. Both arms are traced first, so an arm that cannot be traced, or a large one that is rarely needed, is
+still worth an `if` on the `bool`.
 
 **Mixing with native control flow.** Every arm, loop header, body and step is a scope of its own, as a `region()` body
 is. A native `if` inside an arm replays only that arm, and a native `if` outside a construct skips the construct when

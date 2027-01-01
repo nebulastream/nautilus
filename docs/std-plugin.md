@@ -290,8 +290,9 @@ Exposed surface:
 - Comparison: `equals(other)`
 - `release()` to access the raw pointer
 
-Iteration is performed by walking `data()` between `load_data_ptr()` and
-`load_finish_ptr()` like a standard pointer-based loop.
+`begin()` and `end()` return random-access iterators over the storage. `ForEach(vector, body)` from
+`nautilus/control_flow.hpp` loops over the elements and traces the body once
+([control-flow.md](control-flow.md#explicit-control-flow)); a native `for` works as well.
 
 ---
 

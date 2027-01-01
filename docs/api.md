@@ -31,7 +31,7 @@ int64_t result = f(data, size);
 | `core.hpp` | the headers most traced functions need | |
 | `val.hpp`, `val_ptr.hpp`, `val_enum.hpp`, `val_std.hpp` | `val<T>` for arithmetic types, `bool`, pointers, enums; objects with a destructor | [val-type](val-type.md), [pointers](pointers.md) |
 | `static.hpp` | `static_val<T>`: values known while tracing | [static-val](static-val.md) |
-| `control_flow.hpp` | `If`, `While`, `For`: control flow that is traced once | [control-flow](control-flow.md#explicit-control-flow) |
+| `control_flow.hpp` | `If`, `While`, `For`, `ForEach`: control flow that is traced once | [control-flow](control-flow.md#explicit-control-flow) |
 | `select.hpp` | `select(condition, a, b)` without a branch | [control-flow](control-flow.md) |
 | `region.hpp` | `region(...)`: parts of a function that are traced on their own | [region](region.md) |
 | `function.hpp`, `effects.hpp` | `invoke(fn, args...)`, `invoke<no_throw, pure>(...)` | [functions](functions.md) |

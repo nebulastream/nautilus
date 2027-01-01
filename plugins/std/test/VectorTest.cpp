@@ -1,5 +1,6 @@
 
 #include "ProgramTest.hpp"
+#include "nautilus/control_flow.hpp"
 #include "nautilus/std/vector.h"
 #include "nautilus/val_std.hpp"
 
@@ -623,6 +624,27 @@ val<int32_t> vectorIteratorWrite(val<int32_t> x) {
 	return vec[val<size_t>(0)] + vec[val<size_t>(1)] + vec[val<size_t>(2)];
 }
 
+val<int32_t> vectorForEach(val<int32_t> x) {
+	val<std::vector<int32_t>> vec;
+	For(val<int32_t>(0), x, [&](val<int32_t> i) { vec.push_back(i); });
+	ForEach(vec, [&](auto element) { element = element * 2; }); // a reference to the element
+	val<int32_t> sum = 0;
+	ForEach(vec.begin(), vec.end(), [&](auto& iterator) { sum = sum + *iterator; });
+	return sum;
+}
+
+val<int32_t> vectorForEachStruct(val<int32_t> x) {
+	val<std::vector<Point>> vec;
+	val<Point> p;
+	p.set(&Point::x, x);
+	p.set(&Point::y, val<int32_t>(1));
+	vec.push_back(&p);
+	vec.push_back(&p);
+	val<int32_t> sum = 0;
+	ForEach(vec, [&](val<Point*> point) { sum = sum + point.get(&Point::x) + point.get(&Point::y); });
+	return sum;
+}
+
 val<size_t> vectorIteratorDistance(val<int32_t> x) {
 	val<std::vector<int32_t>> vec;
 	vec.push_back(x);
@@ -831,6 +853,15 @@ PROGRAM_TEST("vector/vectorIteratorSum", vectorIteratorSum) {
 
 PROGRAM_TEST("vector/vectorIteratorWrite", vectorIteratorWrite) {
 	REQUIRE(f(7) == 21);
+}
+
+PROGRAM_TEST("vector/vectorForEach", vectorForEach) {
+	CHECK(f(5) == 20);
+	CHECK(f(0) == 0);
+}
+
+PROGRAM_TEST("vector/vectorForEachStruct", vectorForEachStruct) {
+	CHECK(f(4) == 10);
 }
 
 PROGRAM_TEST("vector/vectorIteratorDistance", vectorIteratorDistance) {
