@@ -92,6 +92,10 @@ inline uint32_t operandsOf(std::span<const TypedValueRef> refs, const void* call
 	return hash;
 }
 
+inline uint64_t hashOf(std::string_view bytes) {
+	return std::hash<std::string_view> {}(bytes);
+}
+
 inline bool NirTracer::isFollowing() {
 	return state->explorer.mode() != PathExplorer::Mode::Record;
 }

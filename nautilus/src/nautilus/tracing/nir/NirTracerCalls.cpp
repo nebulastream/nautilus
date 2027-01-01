@@ -137,7 +137,7 @@ TypedValueRef& NirTracer::traceImportedCall(std::string_view moduleName, std::st
 		return dummyRef_;
 	}
 	return traceOperation(
-	    [&] { return operandsOf(arguments); },
+	    [&] { return mixOperand(mixOperand(operandsOf(arguments), hashOf(moduleName)), hashOf(functionName)); },
 	    [&](Snapshot& tag) -> TypedValueRef& {
 		    const auto first = state->trace.nextId();
 		    const auto callee = importedCallee(moduleName, functionName, resultType, arguments, fnAttrs);
@@ -308,13 +308,35 @@ TypedValueRef& NirTracer::recordIndirectCall(const Snapshot& tag, bool exception
 	return finish(first, tag, id, resultType);
 }
 
+namespace {
+
+/// Whether both are the same expression of the code. Its strings are the same objects then.
+bool isSamePlace(const SourceLocation& a, const SourceLocation& b) {
+	return a.line == b.line && a.column == b.column && a.file == b.file && a.function == b.function;
+}
+
+/// What `checkOperands` compares of the function that is called: its name and where it is made. Not its address or its
+/// index: one that is a local variable is somewhere else on the stack when `checkPaths` runs the code again.
+uint64_t identityOf(const NautilusFunctionDefinition& definition) {
+	const auto& place = definition.location();
+	return hashOf(definition.name()) ^ (static_cast<uint64_t>(place.line) << 32 | place.column) ^
+	       reinterpret_cast<uintptr_t>(place.function);
+}
+
+} // namespace
+
 uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* definition,
                                           const std::function<void()>& fwrapper, FunctionAttributes fnAttrs,
                                           bool takesAddress) {
 	auto& session = *session_->sessionState_;
 	uint32_t index;
-	if (const auto it = session.registeredFunctions.find(definition); it != session.registeredFunctions.end()) {
-		index = it->second;
+	auto& atAddress = session.registeredFunctions[definition];
+	const auto known = std::find_if(atAddress.begin(), atAddress.end(), [&](const auto& registered) {
+		return registered.captures == definition->captures() && registered.name == definition->name() &&
+		       isSamePlace(registered.location, definition->location());
+	});
+	if (known != atAddress.end()) {
+		index = known->index;
 	} else {
 		// registered for tracing on first sight, by its name (two functions of one name get distinct ones)
 		std::string name = definition->name();
@@ -331,7 +353,7 @@ uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* defi
 		}
 		session.usedFunctionNames.insert(name);
 		index = session.indexOf(name);
-		session.registeredFunctions.emplace(definition, index);
+		atAddress.push_back({definition->name(), definition->location(), definition->captures(), index});
 		session.functionsToTrace.push_back(
 		    compiler::CompilableFunction(name, fwrapper, definition->attributes(), definition, definition->location()));
 	}
@@ -348,9 +370,9 @@ TypedValueRef& NirTracer::traceNautilusCall(const NautilusFunctionDefinition* de
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	const auto function = nautilusFunctionIndex(definition, fwrapper, fnAttrs, false);
-	return traceOperation([&] { return operandsOf(arguments); },
+	return traceOperation([&] { return mixOperand(operandsOf(arguments), identityOf(*definition)); },
 	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      const auto function = nautilusFunctionIndex(definition, fwrapper, fnAttrs, false);
 		                      const auto first = state->trace.nextId();
 		                      return recordCallRecord(first, tag, internalCallee(function), false, resultType,
 		                                              arguments, fnAttrs, false, nullptr);
@@ -365,9 +387,9 @@ TypedValueRef& NirTracer::traceNautilusCallWithExceptionHandling(const NautilusF
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	const auto function = nautilusFunctionIndex(definition, fwrapper, fnAttrs, false);
-	return traceOperation([&] { return operandsOf(arguments); },
+	return traceOperation([&] { return mixOperand(operandsOf(arguments), identityOf(*definition)); },
 	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      const auto function = nautilusFunctionIndex(definition, fwrapper, fnAttrs, false);
 		                      const auto first = state->trace.nextId();
 		                      return recordCallRecord(first, tag, internalCallee(function), true, resultType, arguments,
 		                                              fnAttrs, false, nullptr);
@@ -380,9 +402,9 @@ TypedValueRef& NirTracer::traceNautilusFunctionPtr(const NautilusFunctionDefinit
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	const auto function = nautilusFunctionIndex(definition, fwrapper, {}, true);
-	return traceOperation([] { return 0u; },
+	return traceOperation([&] { return mixOperand(static_cast<uint32_t>(NOp::FuncAddr), identityOf(*definition)); },
 	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      const auto function = nautilusFunctionIndex(definition, fwrapper, {}, true);
 		                      const auto first = state->trace.nextId();
 		                      const auto id = emit(NOp::FuncAddr, TypeId::Ptr, 0, internalCallee(function));
 		                      return finish(first, tag, id, Type::ptr);
