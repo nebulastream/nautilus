@@ -7,11 +7,13 @@ on:
   # Pull requests against main or nautilus-0.4, and any pull request with the `0.4` label (a stacked 0.4 PR).
   pull_request:
     types: [opened, synchronize, reopened, labeled]
+    paths-ignore: ['docs/**', '**.md', '.claude/**']
 
-# cancel previous runs of same PR / branch.
+# A new commit cancels the run of a pull request; the run of a push finishes, because it records the history. A label
+# other than `0.4` has a group of its own, as its run (which skips the job) would cancel the real one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != '0.4' && '-other-label' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: write

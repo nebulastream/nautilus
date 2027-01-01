@@ -115,7 +115,9 @@ unchanged from the cut-over on, on every enabled backend.
    keeps the C enum in step with the wire values ([09 §3](09-c-api.md)).
 4. **Reference dumps change only in isolated commits,** never together with
    a behavior change (`regenerate-dumps` skill).
-5. **CI legs added by this plan:**
+5. **CI legs added by this plan** (`nir-components`, `stencil-check`, `asm-diff` and `latency-corpus` are now one job,
+   `components`, `doc-check` is part of `checks`, `ubsan` is one leg with ASan, and `llvm-ir-test` is part of the
+   Clang 21 leg; `tools/ci/select-jobs.py` says which legs a change runs):
 
    | Leg | From | What it runs | Gates |
    |---|---|---|---|

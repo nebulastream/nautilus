@@ -1,324 +1,87 @@
 name: PR
 run-name: Nautilus PR for ${{ github.actor }}
+# The jobs come in stages:
+#   checks       format, documents, and which of the jobs below the change needs (tools/ci/select-jobs.py). Takes well
+#                under a minute, and nothing else starts when it fails.
+#   the rest     what was selected: the matrix (build-test) and the jobs for single components
+#   ci           one result for all of them, the check to require for a merge
+# A pull request runs the legs that find errors which the others do not, and only what its files can affect. A push to
+# main or nautilus-0.4, a pull request against main and one with the label `full-ci` run everything.
 on:
   push:
     branches:
       - main
       - nautilus-0.4
-  # Every pull request, whatever its base: a stack of 0.4 pull requests targets the branch below it. The jobs decide
-  # (see `if:`): the light lanes (nir-components, doc-check, format-check) always run; the full matrix runs for pull
-  # requests against main or nautilus-0.4 and for pull requests that carry the `0.4` label. Adding that label runs it.
+  # Every pull request, whatever its base: a stack of 0.4 pull requests targets the branch below it. Those run the
+  # matrix only with the label `0.4`. Adding that label or `full-ci` starts a run.
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-# cancel previous runs of same PR / branch.
+# A new commit cancels the run of a pull request. The run of a push finishes, because it fills the caches that every pull
+# request starts from and is the only one with all legs; of the pushes that wait meanwhile, GitHub keeps the last. A label
+# without meaning here has a group of its own, as its run (which skips everything) would cancel the real one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && !contains(fromJSON('["0.4", "full-ci"]'), github.event.label.name) && '-other-label' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  build-test:
-    runs-on: ${{matrix.os}}
-    if: ${{ github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == '0.4') && (github.base_ref == 'main' || github.base_ref == 'nautilus-0.4' || contains(github.event.pull_request.labels.*.name, '0.4'))) }}
-    name: ${{ matrix.os }} ${{ matrix.cc }} ${{ matrix.flags }}
-    # A leg marked `experimental` reports but does not fail the PR.
-    continue-on-error: ${{ matrix.experimental == true }}
-    # Backstop against a hung test: a single ctest case hanging on macos-26
-    # once ran for ~6h before hitting GitHub's default 360m job timeout. The
-    # per-test `ctest --timeout` below should catch this first; this is the
-    # second line of defense.
+  checks:
+    runs-on: ubuntu-24.04
+    if: ${{ github.event.action != 'labeled' || contains(fromJSON('["0.4", "full-ci"]'), github.event.label.name) }}
+    name: Format, documents, selection of the jobs
+    timeout-minutes: 10
+    outputs:
+      jobs: ${{ steps.select.outputs.jobs }}
+      legs: ${{ steps.select.outputs.legs }}
+    steps:
+      # the merge commit of a pull request and its parents, whose difference is the change
+      - name: Check out repository code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Select the jobs
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          python3 tools/ci/select-jobs.py --self-test
+          python3 tools/ci/prune-caches.py --self-test
+          python3 tools/ci/select-jobs.py --event "$EVENT" --base "$BASE" --labels "$LABELS" >> "$GITHUB_OUTPUT"
+      # each of the checks runs also when another fails
+      - name: Check formatting (clang-format 22)
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/format"
+          "$RUNNER_TEMP/format/bin/pip" install --quiet --disable-pip-version-check clang-format==22.1.8
+          # format.sh takes the highest version that it finds under such a name
+          ln -s clang-format "$RUNNER_TEMP/format/bin/clang-format-22"
+          PATH="$RUNNER_TEMP/format/bin:$PATH" ./format.sh
+      # agent documents name real paths, targets, options and skills
+      - name: the check fails on a planted stale path
+        if: ${{ !cancelled() }}
+        run: python3 tools/doc-check/doc-check.py --self-test
+      - name: doc-check
+        if: ${{ !cancelled() }}
+        run: python3 tools/doc-check/doc-check.py
+      - name: The user plugin has the current project skills
+        if: ${{ !cancelled() }}
+        run: tools/claude-plugin/sync.sh --check
+      - name: every diagnostic code has a catalog entry and a test
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tools/doc-check/diagnostics-check.py --self-test
+          python3 tools/doc-check/diagnostics-check.py
+      - name: affected-tests maps a sample of changed files to the expected targets
+        if: ${{ !cancelled() }}
+        run: python3 tools/agent/affected-tests --self-test
+  # Everything that needs clang 21 and no MLIR, in one build: NIR, the examples of the documentation, the stencils of tbc,
+  # clang-tidy, and the code and operation counts of the latency corpus. Then the demos, a project of their own.
+  components:
+    needs: checks
+    runs-on: ubuntu-24.04
+    if: ${{ contains(needs.checks.outputs.jobs, '"components"') }}
+    name: Components (Clang 21, no MLIR) and demos
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      # `flags` names the leg and its ccache. `wasm: true` adds the WebAssembly plugin without changing either: a leg
-      # with a new name starts with an empty cache, and GCC with ASan does not build within the time limit then.
-      matrix:
-        include:
-          - os: 'ubuntu-24.04'
-            cc: 'gcc-14'
-            cxx: 'g++-14'
-            flags: ''
-          - os: 'ubuntu-24.04'
-            cc: 'gcc-14'
-            cxx: 'g++-14'
-            flags: '-DENABLE_TRACING=OFF -DENABLE_LOGGING=OFF'
-          # Interpreted-only build: every compiler component is replaced by its
-          # stub. Built nowhere else, so a stub drifting from its declaration
-          # went unnoticed until this leg was added.
-          - os: 'ubuntu-24.04'
-            cc: 'gcc-14'
-            cxx: 'g++-14'
-            flags: '-DENABLE_COMPILER=OFF'
-          # Tag identity is derived from a frame-pointer walk, so -O0 vs -O3 is an axis
-          # tracing can legitimately behave differently on; every other leg above builds
-          # Release, which left a whole class of Debug-only tracing bugs uncaught (#450).
-          - os: 'ubuntu-24.04'
-            cc: 'gcc-14'
-            cxx: 'g++-14'
-            flags: '-DCMAKE_BUILD_TYPE=Debug'
-          - os: 'ubuntu-24.04'
-            cc: 'clang-19'
-            cxx: 'clang++-19'
-            flags: ''
-          - os: 'ubuntu-24.04'
-            cc: 'clang-21'
-            cxx: 'clang++-21'
-            flags: ''
-          # libnautilus-c with every plugin: everything position independent, the test that it exports the C API and
-          # nothing else, and the Rust API on it. Also the only leg with the GPU plugin on x86-64 Linux. It builds and
-          # runs only that: the other tests are those of the leg above, with the same compiler and optimization level.
-          - os: 'ubuntu-24.04'
-            cc: 'clang-21'
-            cxx: 'clang++-21'
-            flags: '-DENABLE_C_API_SHARED_LIBRARY=ON -DENABLE_C_API_RUST_TEST=ON -DNAUTILUS_C_API_PLUGINS=all -DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON -DENABLE_RUST_PLUGIN=ON'
-            targets: 'nautilus-c plugins/c-api/all plugins/gpu/all dynload_s'
-          # The iOS-safe closure path: tbc hands out native function
-          # pointers via libffi static trampolines instead of dyncall callbacks,
-          # so no runtime-executable memory is allocated. Built nowhere else, so
-          # without this leg the configuration silently rots.
-          - os: 'ubuntu-24.04'
-            cc: 'clang-21'
-            cxx: 'clang++-21'
-            flags: '-DENABLE_FFI_CLOSURES=ON'
-          - os: 'macos-26'
-            cc: 'clang'
-            cxx: 'clang++'
-            flags: '-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON'
-            wasm: true
-          - os: 'ubuntu-24.04'
-            cc: 'gcc-14'
-            cxx: 'g++-14'
-            flags: '-DENABLE_ADDRESS_SANITIZER=ON'
-            wasm: true
-          - os: 'ubuntu-24.04'
-            cc: 'clang-21'
-            cxx: 'clang++-21'
-            flags: '-DENABLE_ADDRESS_SANITIZER=ON -DENABLE_CACHE_PLUGIN=ON'
-          # UBSan is a leg of its own: it is mutually exclusive with ASan and TSan in CMakeLists.txt.
-          - os: 'ubuntu-24.04'
-            cc: 'clang-21'
-            cxx: 'clang++-21'
-            flags: '-DENABLE_UB_SANITIZER=ON -DENABLE_CACHE_PLUGIN=ON'
-            wasm: true
-          # Concurrent compilation/execution, tiered promotion threads and the
-          # profiling sampler all share state across threads; only TSan catches
-          # the data races there.
-          - os: 'ubuntu-24.04'
-            cc: 'clang-21'
-            cxx: 'clang++-21'
-            flags: '-DENABLE_THREAD_SANITIZER=ON -DENABLE_CACHE_PLUGIN=ON'
-          - os: 'ubuntu-24.04-arm'
-            cc: 'clang-21'
-            cxx: 'clang++-21'
-            flags: '-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON'
-            wasm: true
-          # The lint plugin (clang-tidy checks) needs the clang-tidy development files of the compiler. It does not use the
-          # MLIR backend, so the leg skips it.
-          - os: 'ubuntu-24.04'
-            cc: 'clang-22'
-            cxx: 'clang++-22'
-            flags: '-DENABLE_LINT_PLUGIN=ON -DENABLE_MLIR_BACKEND=OFF'
-            llvm-packages: 'libclang-22-dev'
-    env:
-      CC: ${{ matrix.cc }}
-      CXX: ${{ matrix.cxx }}
-    steps:
-      - name: Check out repository code
-        uses: actions/checkout@v4
-      - name: Force apt to use IPv4
-        if: startsWith(matrix.os, 'ubuntu')
-        run: echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
-      # Ubuntu 24.04 runners ship vm.mmap_rnd_bits=32, which places mappings where
-      # the TSan runtime does not expect them ("unexpected memory mapping").
-      - name: Lower ASLR entropy for ThreadSanitizer
-        if: startsWith(matrix.os, 'ubuntu') && contains(matrix.flags, 'ENABLE_THREAD_SANITIZER=ON')
-        run: sudo sysctl vm.mmap_rnd_bits=28
-      - name: Install libffi
-        if: startsWith(matrix.os, 'ubuntu') && contains(matrix.flags, 'ENABLE_FFI_CLOSURES=ON')
-        run: sudo apt-get update && sudo apt-get install -y libffi-dev
-      - name: get cmake
-        uses: lukka/get-cmake@latest
-      - name: Cache MLIR binaries
-        uses: actions/cache@v4
-        with:
-          path: build/mlir-*
-          key: mlir-22.1.8-${{ runner.os }}-${{ runner.arch }}
-      # Every leg needs its own cache: the flags change nearly every compile, and legs that shared one restored what
-      # another had saved, with 3% hits. The action restores by prefix, so the flags, which can be empty, are not last.
-      # The key has no hash of the build files: ccache compares the command of every compile itself, and a hash would
-      # empty the caches of all legs whenever one CMakeLists.txt changes.
-      - name: get ccache
-        uses: hendrikmuhs/ccache-action@v1.2.20
-        with:
-          key: ${{ github.job }}-${{ matrix.os }}-${{ matrix.cc }}-${{ matrix.flags }}-end
-      - name: Derive clang version
-        if: startsWith(matrix.cc, 'clang-') && startsWith(matrix.os, 'ubuntu')
-        run: echo "CC_VERSION=$(echo '${{ matrix.cc }}' | sed 's/clang-//')" >> "$GITHUB_ENV"
-      - name: Install clang + LLVM
-        if: startsWith(matrix.cc, 'clang-') && startsWith(matrix.os, 'ubuntu')
-        uses: ./.github/actions/install-llvm
-        with:
-          llvm-version: ${{ env.CC_VERSION }}
-          extra-packages: ${{ matrix.llvm-packages }}
-      # bindgen reads the headers of the C API with libclang
-      - name: Install libclang
-        if: contains(matrix.flags, 'ENABLE_C_API_RUST_TEST=ON')
-        run: sudo apt-get install -y --no-install-recommends "libclang1-${CC_VERSION}"
-      # one version, because the messages of the compiler are compared (plugins/rust/nautilus-jit/tests/ui); 1.85 is the
-      # oldest that the crate supports
-      - name: Install Rust
-        if: contains(matrix.flags, 'ENABLE_RUST_PLUGIN=ON')
-        run: |
-          rustup toolchain install 1.85.0 --profile minimal
-          rustup toolchain install 1.97.0 --profile minimal --component clippy,rustfmt,rust-src
-          rustup default 1.97.0
-      # runs the modules of the WebAssembly plugin; before cmake, which looks for it
-      - name: Install Node.js
-        if: matrix.wasm
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: cmake
-        shell: bash
-        run: |
-          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ${{ matrix.flags }} ${{ matrix.wasm && '-DENABLE_WASM_PLUGIN=ON' || '' }} -G Ninja -S . -B build
-      - name: build
-        shell: bash
-        run: |
-          cmake --build build --target ${{ matrix.targets || 'all' }}
-      - name: test
-        if: ${{ !matrix.targets }}
-        shell: bash
-        run: |
-          tools/ci/run-tests.sh build/nautilus
-      - name: test C API
-        if: ${{ (!matrix.targets || contains(matrix.flags, 'ENABLE_C_API_SHARED_LIBRARY=ON')) && !contains(matrix.flags, 'ENABLE_COMPILER=OFF') && !contains(matrix.flags, 'ENABLE_TRACING=OFF') }}
-        shell: bash
-        run: |
-          tools/ci/run-tests.sh build/plugins/c-api/test
-      # installs the build, here with libnautilus-c; the build needs dynload_s for that alone
-      - name: test the installed libnautilus-c
-        if: contains(matrix.flags, 'ENABLE_C_API_SHARED_LIBRARY=ON')
-        shell: bash
-        run: |
-          ctest --test-dir build/nautilus/test -R '^package-consumer$' --no-tests=error --output-on-failure
-      - name: test std plugin
-        if: ${{ !matrix.targets }}
-        shell: bash
-        run: |
-          tools/ci/run-tests.sh build/plugins/std/test
-      - name: test simd plugin
-        if: ${{ !matrix.targets }}
-        shell: bash
-        run: |
-          tools/ci/run-tests.sh build/plugins/simd/test
-      # reporting only: the numbers for NEON in docs/vectorization.md come from here
-      - name: speed of vectorized loops
-        if: endsWith(matrix.os, '-arm')
-        continue-on-error: true
-        timeout-minutes: 2
-        shell: bash
-        run: |
-          build/plugins/simd/test/nautilus-simd-speed
-      - name: test builtin plugin
-        if: ${{ !matrix.targets }}
-        shell: bash
-        run: |
-          tools/ci/run-tests.sh build/plugins/builtin/test
-      - name: test profiling plugin
-        if: ${{ !matrix.targets }}
-        shell: bash
-        run: |
-          tools/ci/run-tests.sh build/plugins/profiling/test
-      - name: test specialization plugin
-        if: ${{ !matrix.targets }}
-        shell: bash
-        run: |
-          tools/ci/run-tests.sh build/plugins/specialization/test
-      # Linux only: the tests name the native functions of their modules by the build id of the ELF object
-      # (engine.pointers.buildId). macOS has none, so no module of theirs is stored there, and 9 of the 31 fail.
-      # The cache on disk on macOS is out of scope for 0.4 (docs/cache-plugin.md).
-      - name: test cache plugin
-        if: ${{ !matrix.targets && runner.os == 'Linux' && contains(matrix.flags, 'ENABLE_CACHE_PLUGIN=ON') }}
-        shell: bash
-        run: |
-          tools/ci/run-tests.sh build/plugins/cache/test
-      - name: check plugin sources and option defaults
-        if: ${{ !matrix.targets }}
-        shell: bash
-        run: |
-          ctest --test-dir build -R '^(plugins-no-signed-types|option-defaults)$' --no-tests=error --output-on-failure
-      - name: test inlining plugin
-        if: ${{ !matrix.targets && (startsWith(matrix.cc, 'clang-19') || startsWith(matrix.cc, 'clang-20') || startsWith(matrix.cc, 'clang-21')) }}
-        shell: bash
-        run: |
-          tools/ci/run-tests.sh build/plugins/inlining/test
-      - name: test cache plugin
-        if: ${{ !matrix.targets && contains(matrix.flags, 'ENABLE_CACHE_PLUGIN=ON') }}
-        shell: bash
-        run: |
-          tools/ci/run-tests.sh build/plugins/cache/test
-      - name: test wasm plugin
-        if: ${{ !matrix.targets && matrix.wasm }}
-        shell: bash
-        env:
-          NAUTILUS_WASM_REQUIRE_NODE: 1
-        run: |
-          tools/ci/run-tests.sh build/plugins/wasm
-      - name: test gpu plugin
-        if: contains(matrix.flags, 'ENABLE_GPU_PLUGIN=ON')
-        shell: bash
-        run: |
-          # NVRTC compiles the generated CUDA code without a GPU or a driver
-          if [ "$RUNNER_OS" = Linux ]; then
-            python3 -m venv "$RUNNER_TEMP/cuda"
-            "$RUNNER_TEMP/cuda/bin/pip" install --quiet nvidia-cuda-nvrtc-cu12==12.9.86
-            export LD_LIBRARY_PATH="$(dirname "$(find "$RUNNER_TEMP/cuda" -name 'libnvrtc.so.12')")"
-            export NAUTILUS_GPU_REQUIRE_NVRTC=1
-          else
-            export NAUTILUS_GPU_REQUIRE_DEVICE=metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1
-          fi
-          ctest --test-dir build/plugins/gpu/test --output-on-failure --timeout 300
-      - name: test lint plugin
-        if: contains(matrix.flags, 'ENABLE_LINT_PLUGIN=ON')
-        shell: bash
-        run: |
-          ctest --test-dir build/plugins/lint/test --output-on-failure --timeout 300
-      - name: test Rust plugin
-        if: contains(matrix.flags, 'ENABLE_RUST_PLUGIN=ON')
-        shell: bash
-        env:
-          NAUTILUS_UI_TESTS: 1
-        run: |
-          ctest --test-dir build/plugins/rust --output-on-failure --timeout 600
-          export NAUTILUS_C_LIBRARY_DIR="$PWD/build/plugins/c-api/shared" CARGO_TARGET_DIR="$PWD/build/plugins/rust/target"
-          cd plugins/rust
-          cargo fmt --check
-          for features in "" macros std builtin simd specialization gpu profiling cache macros,plugins; do
-            cargo clippy --locked --workspace --all-targets --features "$features" -- -D warnings
-          done
-          RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --features macros,plugins
-          cargo +1.85.0 check --locked --workspace --features macros,plugins --target-dir "$CARGO_TARGET_DIR/oldest"
-          CARGO_TARGET_DIR="$CARGO_TARGET_DIR/bindgen" bindgen/generate.sh --check
-  format-check:
-    runs-on: ubuntu-24.04
-    if: ${{ github.event.action != 'labeled' || github.event.label.name == '0.4' }}
-    name: Format Check (clang-format-22)
-    steps:
-      - name: Check out repository code
-        uses: actions/checkout@v4
-      - name: Force apt to use IPv4
-        run: echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
-      - name: Install clang-format-22
-        uses: ./.github/actions/install-clang-format
-        with:
-          llvm-version: "22"
-      - name: Check formatting
-        shell: bash
-        run: ./format.sh
-  # .clang-tidy on the lines the pull request changes; what is there does not have to be clean first
-  clang-tidy:
-    runs-on: ubuntu-24.04
-    if: ${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == '0.4') }}
-    name: clang-tidy on changed lines (clang-21)
     env:
       CC: clang-21
       CXX: clang++-21
@@ -326,69 +89,99 @@ jobs:
       - name: Check out repository code
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-      - name: Force apt to use IPv4
-        run: echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
-      - name: get cmake
-        uses: lukka/get-cmake@latest
-      - name: Install clang + LLVM
-        uses: ./.github/actions/install-llvm
+          fetch-depth: 2
+      - name: Set up the build
+        uses: ./.github/actions/setup-build
         with:
+          ccache-key: nir-components-nir-components
           llvm-version: 21
           extra-packages: clang-tidy-21
-      # only the compile commands are needed; without the MLIR backend there is nothing to download
+          mlir: 'false'
       - name: cmake
-        shell: bash
+        id: cmake
         run: |
-          cmake -DCMAKE_BUILD_TYPE=Release -DENABLE_MLIR_BACKEND=OFF -DENABLE_CACHE_PLUGIN=ON -G Ninja -S . -B build
-      - name: clang-tidy
-        shell: bash
+          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DENABLE_MLIR_BACKEND=OFF -DENABLE_FUZZER_REPLAY=ON -DENABLE_BENCHMARKS=ON -DENABLE_CACHE_PLUGIN=ON -G Ninja -S . -B build
+      - name: build
+        id: build
+        run: |
+          cmake --build build --target nautilus-nir-tests nautilus-nir-opt nautilus-nir-fuzz-replay nautilus-nir-run nautilus-latency-corpus nautilus-asm-kernels
+      # From here on each step runs also when one before it fails.
+      - name: every code example of docs/ compiles
+        id: examples
+        if: ${{ !cancelled() && steps.cmake.outcome == 'success' }}
+        run: |
+          cmake --build build --target nautilus-doc-examples
+      # Nautilus as a subdirectory of another project, with every backend and the oldest clang that the runner has
+      - name: build the demos
+        id: demos
+        if: ${{ !cancelled() }}
+        working-directory: example
+        env:
+          CC: clang-18
+          CXX: clang++-18
+        run: |
+          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -G Ninja -S . -B build
+          cmake --build build --target demo demo_modules demo_backends demo_runtime_calls demo_regions demo_std_plugin demo_simd_plugin demo_specialization_plugin demo_speculation demo_profiling
+      - name: drop what these builds did not use from the ccache
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.examples.outcome == 'success' && steps.demos.outcome == 'success' }}
+        run: tools/ci/ccache-evict.sh
+      - name: unit tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          ./build/nautilus/test/nir-tests/nautilus-nir-tests
+      - name: .nir text tests and golden images (ctest)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          ctest --test-dir build -R '^nir-' --output-on-failure
+      - name: replay the NIR fuzz seeds
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          ./build/nautilus/test/fuzz/nautilus-nir-fuzz-replay nautilus/test/fuzz/corpus-nir
+      # 05 §9 and 16 §3: the checked-in tables of the copy-and-patch JIT (all three targets) must be what
+      # tools/stencils/build_stencils.py generates from the current stencil source. The tool cross-compiles, so one
+      # Linux runner checks x86-64, AArch64 ELF and AArch64 Mach-O. Only the `// compiler:` line is ignored.
+      - name: tbc stencil tables are current
+        if: ${{ !cancelled() && steps.cmake.outcome == 'success' }}
+        run: python3 tools/stencils/build_stencils.py --check --clang clang++-21
+      # .clang-tidy on the lines the pull request changes; what is there does not have to be clean first
+      - name: clang-tidy on changed lines
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.cmake.outcome == 'success' }}
         env:
           CLANG_TIDY: clang-tidy-21
         run: |
-          tools/ci/clang-tidy-changed.sh build "origin/${{ github.base_ref }}"
-  example-demos:
-    runs-on: ubuntu-24.04
-    if: ${{ github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == '0.4') && (github.base_ref == 'main' || github.base_ref == 'nautilus-0.4' || contains(github.event.pull_request.labels.*.name, '0.4'))) }}
-    name: Example demos (clang-18)
-    env:
-      CC: clang-18
-      CXX: clang++-18
-    steps:
-      - name: Check out repository code
-        uses: actions/checkout@v4
-      - name: Force apt to use IPv4
-        run: echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
-      - name: get cmake
-        uses: lukka/get-cmake@latest
-      - name: Cache MLIR binaries
-        uses: actions/cache@v4
-        with:
-          path: example/build/mlir-*
-          key: mlir-22.1.8-${{ runner.os }}-${{ runner.arch }}-example
-      - name: get ccache
-        uses: hendrikmuhs/ccache-action@v1.2.20
-        with:
-          key: ${{ github.job }}-example-demos
-      - name: cmake
-        shell: bash
-        working-directory: example
+          tools/ci/clang-tidy-changed.sh build HEAD^1
+      - name: run the latency corpus
+        id: corpus
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -G Ninja -S . -B build
-      - name: build demos
-        shell: bash
-        working-directory: example
+          ./build/nautilus/test/benchmark/nautilus-latency-corpus 3 > corpus.jsonl
+          wc -l corpus.jsonl
+      - name: asm-diff (code size of asmjit against the 0.3 baseline)
+        if: ${{ !cancelled() && steps.corpus.outcome == 'success' }}
         run: |
-          cmake --build build --target demo demo_modules demo_backends demo_runtime_calls demo_regions demo_std_plugin demo_simd_plugin demo_specialization_plugin demo_speculation demo_profiling
+          python3 tools/asm-diff/asm-diff.py corpus.jsonl
+          python3 tools/asm-diff/loop-diff.py build/nautilus/test/benchmark/nautilus-asm-kernels
+      # Reports until the cut-over (plan §3 rule 5): the numbers are a record, not a gate.
+      - name: op counts against the recorded 0.3 baseline (reporting only)
+        if: ${{ !cancelled() && steps.corpus.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          python3 tools/latency/opcount-report.py corpus.jsonl --baseline nautilus/test/baselines/0.3/corpus.jsonl --markdown "$GITHUB_STEP_SUMMARY"
+      - name: upload the results
+        if: ${{ !cancelled() && steps.corpus.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: latency-corpus-${{ github.sha }}
+          path: corpus.jsonl
       - name: run demo (baseline conditionalSum)
-        shell: bash
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
         working-directory: example/build
         run: |
           out=$(./demo)
           echo "$out"
           echo "$out" | grep -q "Result: 7"
       - name: run demo_modules
-        shell: bash
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
         working-directory: example/build
         run: |
           out=$(./demo_modules)
@@ -398,7 +191,7 @@ jobs:
           echo "$out" | grep -q "factorial(5)   = 120"
           echo "$out" | grep -q "factorial(10)  = 3628800"
       - name: run demo_speculation
-        shell: bash
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
         working-directory: example/build
         run: |
           out=$(./demo_speculation asmjit)
@@ -407,7 +200,7 @@ jobs:
           echo "$out" | grep -q "relies on: value is 8 at .*DemoSpeculation.cpp:"
           echo "$out" | grep -q "last failed guard: condition is false at .*DemoSpeculation.cpp:"
       - name: run demo_regions
-        shell: bash
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
         working-directory: example/build
         run: |
           out=$(./demo_regions)
@@ -427,14 +220,14 @@ jobs:
           echo "$out" | grep -q '; region #2 = "accumulate" at .*DemoRegions.cpp:.*, nested in #1'
 
       - name: run demo_backends
-        shell: bash
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
         working-directory: example/build
         run: |
           out=$(./demo_backends)
           echo "$out"
           echo "$out" | grep -q "result=333283335000"
       - name: run demo_runtime_calls
-        shell: bash
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
         working-directory: example/build
         run: |
           out=$(./demo_runtime_calls)
@@ -444,7 +237,7 @@ jobs:
           echo "$out" | grep -q "factorial(10)               = 3628800"
           echo "$out" | grep -q "applyDoubleFromRuntime(3)   = 12"
       - name: run demo_std_plugin
-        shell: bash
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
         working-directory: example/build
         run: |
           out=$(./demo_std_plugin)
@@ -452,7 +245,7 @@ jobs:
           echo "$out" | grep -qF "conditionalSumVec([1,2,3,4], [1,1,0,1]) = 7"
           echo "$out" | grep -qF "rmsError(...)                            = 0.5"
       - name: run demo_simd_plugin
-        shell: bash
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
         working-directory: example/build
         run: |
           out=$(./demo_simd_plugin)
@@ -460,100 +253,163 @@ jobs:
           echo "$out" | grep -qF "mask=[1,1,0,1]) = 7"
           echo "$out" | grep -qF "evens in [0,32)) = 240"
       - name: run demo_specialization_plugin
-        shell: bash
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
         working-directory: example/build
         run: |
           out=$(./demo_specialization_plugin)
           echo "$out"
           echo "$out" | grep -q "conditionalSumPlain  = 7"
           echo "$out" | grep -q "conditionalSumHinted = 7"
-  doc-check:
-    runs-on: ubuntu-24.04
-    if: ${{ github.event.action != 'labeled' || github.event.label.name == '0.4' }}
-    name: Agent documents name real paths, targets, options and skills
-    steps:
-      - name: Check out repository code
-        uses: actions/checkout@v4
-      - name: the check fails on a planted stale path
-        run: python3 tools/doc-check/doc-check.py --self-test
-      - name: doc-check
-        run: python3 tools/doc-check/doc-check.py
-      - name: The user plugin has the current project skills
-        run: tools/claude-plugin/sync.sh --check
-      - name: every diagnostic code has a catalog entry and a test
-        run: |
-          python3 tools/doc-check/diagnostics-check.py --self-test
-          python3 tools/doc-check/diagnostics-check.py
-      - name: affected-tests maps a sample of changed files to the expected targets
-        run: python3 tools/agent/affected-tests --self-test
-  stencil-check:
-    runs-on: ubuntu-24.04
-    if: ${{ github.event.action != 'labeled' || github.event.label.name == '0.4' }}
-    name: tbc stencil tables are current (clang-21)
-    # 05 §9 and 16 §3: the checked-in tables of the copy-and-patch JIT (all three targets) must be what
-    # tools/stencils/build_stencils.py generates from the current stencil source. The tool cross-compiles, so one
-    # Linux runner checks x86-64, AArch64 ELF and AArch64 Mach-O. Only the `// compiler:` line is ignored.
-    steps:
-      - name: Check out repository code
-        uses: actions/checkout@v4
-      - name: Force apt to use IPv4
-        run: echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
-      - name: Install clang + LLVM 21
-        uses: ./.github/actions/install-llvm
-        with:
-          llvm-version: "21"
-      - name: regenerate the tables and compare
-        run: python3 tools/stencils/build_stencils.py --check --clang clang++-21
-  nir-components:
-    runs-on: ubuntu-24.04
-    if: ${{ github.event.action != 'labeled' || github.event.label.name == '0.4' }}
-    name: NIR components (clang-21)
+  # the legs, with what each builds and tests, are in tools/ci/select-jobs.py
+  build-test:
+    needs: checks
+    if: ${{ needs.checks.outputs.legs != '[]' }}
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.name }}
+    # Backstop against a hung test: a single ctest case hanging on macos-26 once ran for ~6h before hitting GitHub's
+    # default 360m job timeout. The `ctest --timeout` of run-tests.sh should catch this first. A build without a cache
+    # takes up to 20 minutes.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.checks.outputs.legs) }}
     env:
-      CC: clang-21
-      CXX: clang++-21
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
     steps:
       - name: Check out repository code
         uses: actions/checkout@v4
-      - name: Force apt to use IPv4
-        run: echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
-      - name: get cmake
-        uses: lukka/get-cmake@latest
-      - name: get ccache
-        uses: hendrikmuhs/ccache-action@v1.2.20
+      # (the flags can be empty, and the cache is restored by prefix, so they are not last)
+      - name: Set up the build
+        uses: ./.github/actions/setup-build
         with:
-          key: ${{ github.job }}-nir-components
-      - name: Install clang + LLVM 21
-        uses: ./.github/actions/install-llvm
+          ccache-key: build-test-${{ matrix.os }}-${{ matrix.cc }}-${{ matrix.flags }}-end
+          ccache-size: ${{ matrix.ccache-size }}
+          save-ccache: ${{ matrix.complete }}
+          llvm-version: ${{ matrix.llvm }}
+          extra-packages: ${{ matrix.packages }}
+          mlir: ${{ matrix.mlir }}
+      # Ubuntu 24.04 runners ship vm.mmap_rnd_bits=32, which places mappings where
+      # the TSan runtime does not expect them ("unexpected memory mapping").
+      - name: Lower ASLR entropy for ThreadSanitizer
+        if: startsWith(matrix.os, 'ubuntu') && contains(matrix.flags, 'ENABLE_THREAD_SANITIZER=ON')
+        run: sudo sysctl vm.mmap_rnd_bits=28
+      - name: Install libffi
+        if: startsWith(matrix.os, 'ubuntu') && contains(matrix.flags, 'ENABLE_FFI_CLOSURES=ON')
+        run: sudo apt-get update && sudo apt-get install -y libffi-dev
+      # The MLIR binaries are of LLVM 22, whose IR the llvm-diff of an older one does not read.
+      - name: Install llvm-diff
+        if: contains(matrix.flags, 'ENABLE_LLVM_IR_TEST=ON')
+        run: |
+          sed 's/-${{ matrix.llvm }} main/-22 main/' /etc/apt/sources.list.d/llvm-${{ matrix.llvm }}.list | sudo tee /etc/apt/sources.list.d/llvm-22.list
+          sudo apt-get update -o Dir::Etc::sourcelist=sources.list.d/llvm-22.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -o Acquire::Retries=5
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 llvm-22
+          llvm-diff-22 --version
+      # bindgen reads the headers of the C API with libclang
+      - name: Install libclang
+        if: matrix.rust
+        run: sudo apt-get install -y --no-install-recommends "libclang1-${{ matrix.llvm }}"
+      # one version, because the messages of the compiler are compared (plugins/rust/nautilus-jit/tests/ui); 1.85 is the
+      # oldest that the crate supports
+      - name: Install Rust
+        if: matrix.rust
+        run: |
+          rustup toolchain install 1.85.0 --profile minimal
+          rustup toolchain install 1.97.0 --profile minimal --component clippy,rustfmt,rust-src
+          rustup default 1.97.0
+      # runs the modules of the WebAssembly plugin; before cmake, which looks for it
+      - name: Install Node.js
+        if: matrix.wasm
+        uses: actions/setup-node@v4
         with:
-          llvm-version: "21"
+          node-version: 24
       - name: cmake
         shell: bash
         run: |
-          # NIR does not need a backend, so no MLIR.
-          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DENABLE_MLIR_BACKEND=OFF -DENABLE_FUZZER_REPLAY=ON -G Ninja -S . -B build
+          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ${{ matrix.flags }} ${{ matrix.wasm && '-DENABLE_WASM_PLUGIN=ON' || '' }} -G Ninja -S . -B build
       - name: build
+        id: build
         shell: bash
         run: |
-          cmake --build build --target nautilus-nir-tests nautilus-nir-opt nautilus-nir-fuzz-replay nautilus-nir-run
-      - name: unit tests
+          cmake --build build --target ${{ matrix.targets }}
+      - name: drop what this build did not use from the ccache
+        if: ${{ matrix.complete }}
+        run: tools/ci/ccache-evict.sh
+      # From here on each step runs also when one before it fails.
+      - name: test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.tests != '' }}
+        shell: bash
+        env:
+          NAUTILUS_WASM_REQUIRE_NODE: 1
+        run: |
+          tools/ci/run-tests.sh ${{ matrix.tests }}
+      - name: check plugin sources and option defaults
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.targets == 'all' }}
         shell: bash
         run: |
-          ./build/nautilus/test/nir-tests/nautilus-nir-tests
-      - name: .nir text tests and golden images (ctest)
+          ctest --test-dir build -R '^(plugins-no-signed-types|option-defaults)$' --no-tests=error --output-on-failure
+      - name: upload mismatched LLVM IR
+        if: ${{ failure() && contains(matrix.flags, 'ENABLE_LLVM_IR_TEST=ON') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: llvm-ir-mismatches
+          path: /tmp/nautilus-llvm-ir-mismatches
+          if-no-files-found: ignore
+      # installs the build, here with libnautilus-c; the build needs dynload_s for that alone. (A leg that builds
+      # everything has it among the tests of nautilus/.)
+      - name: test the installed libnautilus-c
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.rust && matrix.targets != 'all' }}
         shell: bash
         run: |
-          ctest --test-dir build -R '^nir-' --output-on-failure
-      - name: every code example of docs/ compiles
+          ctest --test-dir build/nautilus/test -R '^package-consumer$' --no-tests=error --output-on-failure
+      # reporting only: the numbers for NEON in docs/vectorization.md come from here
+      - name: speed of vectorized loops
+        if: ${{ endsWith(matrix.os, '-arm') && matrix.targets == 'all' }}
+        continue-on-error: true
+        timeout-minutes: 2
         shell: bash
         run: |
-          cmake --build build --target nautilus-doc-examples
-      - name: replay the NIR fuzz seeds
+          build/plugins/simd/test/nautilus-simd-speed
+      - name: test gpu plugin
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && contains(matrix.flags, 'ENABLE_GPU_PLUGIN=ON') && matrix.targets == 'all' }}
         shell: bash
         run: |
-          ./build/nautilus/test/fuzz/nautilus-nir-fuzz-replay nautilus/test/fuzz/corpus-nir
+          # NVRTC compiles the generated CUDA code without a GPU or a driver
+          if [ "$RUNNER_OS" = Linux ]; then
+            python3 -m venv "$RUNNER_TEMP/cuda"
+            "$RUNNER_TEMP/cuda/bin/pip" install --quiet nvidia-cuda-nvrtc-cu12==12.9.86
+            export LD_LIBRARY_PATH="$(dirname "$(find "$RUNNER_TEMP/cuda" -name 'libnvrtc.so.12')")"
+            export NAUTILUS_GPU_REQUIRE_NVRTC=1
+          else
+            export NAUTILUS_GPU_REQUIRE_DEVICE=metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1
+          fi
+          ctest --test-dir build/plugins/gpu/test --output-on-failure --timeout 300
+      - name: test lint plugin
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.lint }}
+        shell: bash
+        run: |
+          ctest --test-dir build/plugins/lint/test --no-tests=error --output-on-failure --timeout 300
+      - name: test Rust plugin
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.rust }}
+        shell: bash
+        env:
+          NAUTILUS_UI_TESTS: 1
+        run: |
+          ctest --test-dir build/plugins/rust --output-on-failure --timeout 600
+          export NAUTILUS_C_LIBRARY_DIR="$PWD/build/plugins/c-api/shared" CARGO_TARGET_DIR="$PWD/build/plugins/rust/target"
+          cd plugins/rust
+          cargo fmt --check
+          for features in "" macros std builtin simd specialization gpu profiling cache macros,plugins; do
+            cargo clippy --locked --workspace --all-targets --features "$features" -- -D warnings
+          done
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --features macros,plugins
+          cargo +1.85.0 check --locked --workspace --features macros,plugins --target-dir "$CARGO_TARGET_DIR/oldest"
+          CARGO_TARGET_DIR="$CARGO_TARGET_DIR/bindgen" bindgen/generate.sh --check
   wasm:
+    needs: checks
     runs-on: ubuntu-24.04
-    if: ${{ github.event.action != 'labeled' || github.event.label.name == '0.4' }}
+    if: ${{ contains(needs.checks.outputs.jobs, '"wasm"') }}
     name: WebAssembly (C API)
     env:
       EMSDK_VERSION: "7.0.5"
@@ -586,56 +442,10 @@ jobs:
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           ctest --preset wasm -j4
-
-  latency-corpus:
-    runs-on: ubuntu-24.04
-    if: ${{ github.event.action != 'labeled' || github.event.label.name == '0.4' }}
-    name: Latency corpus (clang-21, reporting only)
-    # Reports until the cut-over (plan §3 rule 5): the numbers are a record, not a gate.
-    continue-on-error: true
-    env:
-      CC: clang-21
-      CXX: clang++-21
-    steps:
-      - name: Check out repository code
-        uses: actions/checkout@v4
-      - name: Force apt to use IPv4
-        run: echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
-      - name: get cmake
-        uses: lukka/get-cmake@latest
-      - name: get ccache
-        uses: hendrikmuhs/ccache-action@v1.2.20
-        with:
-          key: ${{ github.job }}-latency-corpus
-      - name: Install clang + LLVM 21
-        uses: ./.github/actions/install-llvm
-        with:
-          llvm-version: "21"
-      - name: cmake
-        shell: bash
-        run: |
-          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DENABLE_MLIR_BACKEND=OFF -DENABLE_BENCHMARKS=ON -G Ninja -S . -B build
-      - name: build
-        shell: bash
-        run: |
-          cmake --build build --target nautilus-latency-corpus
-      - name: run the corpus
-        shell: bash
-        run: |
-          ./build/nautilus/test/benchmark/nautilus-latency-corpus 3 > corpus.jsonl
-          wc -l corpus.jsonl
-      - name: op counts against the recorded 0.3 baseline (M3 gate)
-        shell: bash
-        run: |
-          python3 tools/latency/opcount-report.py corpus.jsonl --baseline nautilus/test/baselines/0.3/corpus.jsonl --markdown "$GITHUB_STEP_SUMMARY"
-      - name: upload the results
-        uses: actions/upload-artifact@v4
-        with:
-          name: latency-corpus-${{ github.sha }}
-          path: corpus.jsonl
   callgrind-gate:
+    needs: checks
     runs-on: ubuntu-24.04
-    if: ${{ github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == '0.4') && (github.base_ref == 'main' || github.base_ref == 'nautilus-0.4' || contains(github.event.pull_request.labels.*.name, '0.4'))) }}
+    if: ${{ contains(needs.checks.outputs.jobs, '"callgrind-gate"') }}
     name: Callgrind gate (pinned image, NIR against 0.3 instruction counts)
     # D9 (docs/plans/nautilus-0.4/10-observability.md §2): the compile cost of every latency-corpus case as callgrind
     # instruction counts, as a ratio against the same driver built from `main`, both in the pinned image
@@ -704,51 +514,10 @@ jobs:
             out/*.tsv
             out/*.tsv.meta
             out/report.txt
-  asm-diff:
-    runs-on: ubuntu-24.04
-    if: ${{ github.event.action != 'labeled' || github.event.label.name == '0.4' }}
-    name: asm-diff (clang-21, asmjit code size against the 0.3 corpus)
-    env:
-      CC: clang-21
-      CXX: clang++-21
-    steps:
-      - name: Check out repository code
-        uses: actions/checkout@v4
-      - name: Force apt to use IPv4
-        run: echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
-      - name: get cmake
-        uses: lukka/get-cmake@latest
-      - name: get ccache
-        uses: hendrikmuhs/ccache-action@v1.2.20
-        with:
-          key: ${{ github.job }}-asm-diff
-      - name: Install clang + LLVM 21
-        uses: ./.github/actions/install-llvm
-        with:
-          llvm-version: "21"
-      - name: cmake
-        shell: bash
-        run: |
-          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DENABLE_MLIR_BACKEND=OFF -DENABLE_BENCHMARKS=ON -G Ninja -S . -B build
-      - name: build
-        shell: bash
-        run: |
-          cmake --build build --target nautilus-latency-corpus nautilus-asm-kernels
-      - name: compare the generated code with the 0.3 baseline
-        shell: bash
-        run: |
-          ./build/nautilus/test/benchmark/nautilus-latency-corpus 1 > corpus.jsonl
-          python3 tools/asm-diff/asm-diff.py corpus.jsonl
-          python3 tools/asm-diff/loop-diff.py build/nautilus/test/benchmark/nautilus-asm-kernels
-      - name: upload the results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: asm-diff-${{ github.sha }}
-          path: corpus.jsonl
   fuzz-replay-smoke:
+    needs: checks
     runs-on: ubuntu-24.04
-    if: ${{ github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == '0.4') && (github.base_ref == 'main' || github.base_ref == 'nautilus-0.4' || contains(github.event.pull_request.labels.*.name, '0.4'))) }}
+    if: ${{ contains(needs.checks.outputs.jobs, '"fuzz-replay-smoke"') }}
     name: Fuzzer replay smoke corpus (clang-21)
     env:
       CC: clang-21
@@ -756,23 +525,11 @@ jobs:
     steps:
       - name: Check out repository code
         uses: actions/checkout@v4
-      - name: Force apt to use IPv4
-        run: echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
-      - name: get cmake
-        uses: lukka/get-cmake@latest
-      - name: Cache MLIR binaries
-        uses: actions/cache@v4
+      - name: Set up the build
+        uses: ./.github/actions/setup-build
         with:
-          path: build/mlir-*
-          key: mlir-22.1.8-${{ runner.os }}-${{ runner.arch }}
-      - name: get ccache
-        uses: hendrikmuhs/ccache-action@v1.2.20
-        with:
-          key: ${{ github.job }}-fuzz-replay-smoke
-      - name: Install clang + LLVM 21
-        uses: ./.github/actions/install-llvm
-        with:
-          llvm-version: "21"
+          ccache-key: fuzz-replay-smoke-fuzz-replay-smoke
+          llvm-version: 21
       - name: cmake
         shell: bash
         run: |
@@ -781,6 +538,8 @@ jobs:
         shell: bash
         run: |
           cmake --build build --target nautilus-fuzz-replay nautilus-fuzz-seedgen
+      - name: drop what this build did not use from the ccache
+        run: tools/ci/ccache-evict.sh
       - name: check the committed seed corpus is up to date
         shell: bash
         run: |
@@ -832,8 +591,9 @@ jobs:
           for log in logs/*; do echo "::group::$log"; tail -n 400 "$log"; echo "::endgroup::"; done
           exit $status
   fuzz-libfuzzer-smoke:
+    needs: checks
     runs-on: ubuntu-24.04
-    if: ${{ github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == '0.4') && (github.base_ref == 'main' || github.base_ref == 'nautilus-0.4' || contains(github.event.pull_request.labels.*.name, '0.4'))) }}
+    if: ${{ contains(needs.checks.outputs.jobs, '"fuzz-libfuzzer-smoke"') }}
     name: libFuzzer build + crash-pipeline canary (clang-21)
     env:
       CC: clang-21
@@ -841,23 +601,11 @@ jobs:
     steps:
       - name: Check out repository code
         uses: actions/checkout@v4
-      - name: Force apt to use IPv4
-        run: echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
-      - name: get cmake
-        uses: lukka/get-cmake@latest
-      - name: Cache MLIR binaries
-        uses: actions/cache@v4
+      - name: Set up the build
+        uses: ./.github/actions/setup-build
         with:
-          path: build/mlir-*
-          key: mlir-22.1.8-${{ runner.os }}-${{ runner.arch }}
-      - name: get ccache
-        uses: hendrikmuhs/ccache-action@v1.2.20
-        with:
-          key: ${{ github.job }}-fuzz-libfuzzer-smoke
-      - name: Install clang + LLVM 21
-        uses: ./.github/actions/install-llvm
-        with:
-          llvm-version: "21"
+          ccache-key: fuzz-libfuzzer-smoke-fuzz-libfuzzer-smoke
+          llvm-version: 21
       - name: cmake
         shell: bash
         run: |
@@ -866,6 +614,8 @@ jobs:
         shell: bash
         run: |
           cmake --build build --target nautilus-fuzz nautilus-nir-fuzz
+      - name: drop what this build did not use from the ccache
+        run: tools/ci/ccache-evict.sh
       - name: crash-pipeline canary
         shell: bash
         run: |
@@ -888,64 +638,34 @@ jobs:
           # Same idea for the NIR image loader, verifier and parser: only the seeds run.
           cp -r nautilus/test/fuzz/corpus-nir fuzz-work/nir-seeds
           ./build/nautilus/test/fuzz/nautilus-nir-fuzz -runs=0 -print_funcs=0 fuzz-work/nir-seeds
-  llvm-ir-test:
+  # The result of the whole run, under a name that does not depend on which jobs and legs a change needs.
+  ci:
+    needs: [checks, components, build-test, wasm, callgrind-gate, fuzz-replay-smoke, fuzz-libfuzzer-smoke]
+    if: ${{ always() && needs.checks.result != 'skipped' }}
     runs-on: ubuntu-24.04
-    if: ${{ github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == '0.4') && (github.base_ref == 'main' || github.base_ref == 'nautilus-0.4' || contains(github.event.pull_request.labels.*.name, '0.4'))) }}
-    name: LLVM IR Test (clang-22)
-    env:
-      CC: clang-22
-      CXX: clang++-22
+    name: CI
+    steps:
+      - name: every selected job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.value.result)\t\(.key)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null
+  prune-caches:
+    needs: [checks, components, build-test, wasm, callgrind-gate, fuzz-replay-smoke, fuzz-libfuzzer-smoke]
+    # the token of a pull request from a fork cannot delete
+    if: ${{ !cancelled() && needs.checks.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-24.04
+    name: Delete superseded caches
+    # housekeeping: it does not say anything about the change
+    continue-on-error: true
+    permissions:
+      actions: write
+      contents: read
     steps:
       - name: Check out repository code
         uses: actions/checkout@v4
-      - name: Force apt to use IPv4
-        run: echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
-      - name: get cmake
-        uses: lukka/get-cmake@latest
-      - name: get ccache
-        uses: hendrikmuhs/ccache-action@v1.2.20
-        with:
-          key: ${{ github.job }}-llvm-ir-test
-      - name: Install clang + LLVM 22
-        uses: ./.github/actions/install-llvm
-        with:
-          llvm-version: "22"
-      - name: Expose llvm-diff-22 under the fallback name
-        run: |
-          # llvm-diff-22 matches the LLVM 22 IR the bundled MLIR (22.1.8) emits,
-          # which llvm-diff-21 cannot parse. Also expose it under the older name
-          # the test utility probes as a fallback.
-          sudo ln -sf /usr/bin/llvm-diff-22 /usr/local/bin/llvm-diff-19
-      - name: Cache MLIR binaries
-        uses: actions/cache@v4
-        with:
-          path: build/mlir-*
-          key: mlir-22.1.8-${{ runner.os }}-${{ runner.arch }}
-      - name: cmake
-        shell: bash
-        run: |
-          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DENABLE_LLVM_IR_TEST=ON -G Ninja -S . -B build
-      - name: build
-        shell: bash
-        run: |
-          cmake --build build --target nautilus-program-tests nautilus-std-tests nautilus-builtin-tests nautilus-specialization-tests nautilus-simd-llvm-ir-test nautilus-inlining-llvm-ir-test
-      - name: test LLVM IR suites
-        shell: bash
-        run: |
-          # The program tests compare the LLVM IR in their section "llvm-ir"; the other sections run in the other jobs.
-          status=0
-          ./build/nautilus/test/program-tests/nautilus-program-tests -c llvm-ir || status=1
-          for plugin in std builtin specialization; do
-            ./build/plugins/$plugin/test/nautilus-$plugin-tests "[program]" -c llvm-ir || status=1
-          done
-          ./build/plugins/simd/test/nautilus-simd-llvm-ir-test || status=1
-          # (by ctest, which accepts that the tests skip themselves where the inlining pass does not support this Clang)
-          ctest --test-dir build/plugins/inlining/test --output-on-failure -R "Inlining LLVM IR" --no-tests=error || status=1
-          exit $status
-      - name: upload mismatched LLVM IR
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: llvm-ir-mismatches
-          path: /tmp/nautilus-llvm-ir-mismatches
-          if-no-files-found: ignore
+      - name: delete the caches that this run replaced
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/prune-caches.py "$GITHUB_REF"

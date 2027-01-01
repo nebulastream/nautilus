@@ -68,6 +68,7 @@ RUST_BINDINGS = "plugins/rust/bindgen/generate.sh --check"
 PLAYGROUND_TEST = "npm --prefix tools/playground/server test"
 DOC_EXAMPLES = "cmake --build build/dev --target nautilus-doc-examples"
 DIAGNOSTICS_CHECK = "python3 tools/doc-check/diagnostics-check.py"
+SELECT_JOBS_SELF_TEST = "python3 tools/ci/select-jobs.py --self-test"
 AGENT_SELF_TEST = "python3 tools/agent/affected-tests --self-test"
 
 # (regex over the repository-relative path, targets, checks), most specific first; all matches count.
@@ -79,6 +80,7 @@ RULES = [
     (r"^docs/[^/]+\.md$|^tools/doc-check/(doc-examples\.py|CMakeLists\.txt)$", [], [DOC_EXAMPLES]),
     (r"^docs/diagnostics\.md$|/Diagnostics\.def$|^tools/doc-check/diagnostics-check\.py$", [], [DIAGNOSTICS_CHECK]),
     (r"^docs/|\.md$|^LICENSE", [], []),
+    (r"^tools/ci/select-jobs\.py$|^\.github/workflows/pr\.yml$", [], [SELECT_JOBS_SELF_TEST]),
     (r"^\.claude/|^\.github/|^\.gitignore$|^\.clang", [], []),
     (r"^tools/doc-check/", [], [DOC_CHECK]),
     (r"^tools/agent/", [], [AGENT_SELF_TEST]),

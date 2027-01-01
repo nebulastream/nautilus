@@ -6,7 +6,14 @@
 # compiler that loads them, as the inlining pass is (libstdc++, no sanitizers).
 
 find_package(LLVM ${CMAKE_CXX_COMPILER_VERSION} CONFIG QUIET)
-set(NAUTILUS_CLANG_DEV_PREFIX "${LLVM_INSTALL_PREFIX}" CACHE PATH
+# The installation of the compiler first: with the MLIR backend, the LLVM that is found is the one of the MLIR binaries,
+# which can have the same version but not the development files of clang.
+get_filename_component(clang_dev_prefix "${CMAKE_CXX_COMPILER}" REALPATH)
+get_filename_component(clang_dev_prefix "${clang_dev_prefix}/../.." ABSOLUTE)
+if (NOT EXISTS "${clang_dev_prefix}/lib/libclangTidy.a")
+	set(clang_dev_prefix "${LLVM_INSTALL_PREFIX}")
+endif ()
+set(NAUTILUS_CLANG_DEV_PREFIX "${clang_dev_prefix}" CACHE PATH
 		"Prefix of the clang and clang-tidy development files (include/clang-tidy, lib/libclangTidy.a) for the lint plugin")
 set(NAUTILUS_CLANG_DEV_INCLUDE_DIRS "${NAUTILUS_CLANG_DEV_PREFIX}/include;${LLVM_INCLUDE_DIRS}" CACHE STRING
 		"Include directories of the LLVM, clang and clang-tidy headers for the lint plugin")
