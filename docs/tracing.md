@@ -274,8 +274,14 @@ The operations of both calls then have the same call stack, and the trace that o
 | GCC | `-fno-crossjumping` |
 | Clang | `-mllvm -enable-tail-merge=false -mllvm -simplifycfg-sink-common=false` |
 
-With link-time optimization, the linker generates the code and does not see the flags of the compiler: do not use it for
-traced code. A C++ argument that is kept in a `static_val` in the called function (`static_val<int> bound = n;`) is safe
+With link-time optimization (`-flto`), the linker generates the code and does not see the flags of the compiler. With
+Clang and LLD, give it the two options, too, next to the flags above:
+
+```text
+-Wl,-mllvm,-enable-tail-merge=false -Wl,-mllvm,-simplifycfg-sink-common=false
+```
+
+With another linker or GCC, do not use it for traced code. A C++ argument that is kept in a `static_val` in the called function (`static_val<int> bound = n;`) is safe
 with any flags.
 
 ## Limitations and Considerations
