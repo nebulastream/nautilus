@@ -22,6 +22,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         ModuleRegistryTest.cpp
         BackendLimitsTest.cpp
         ModuleTest.cpp
+        NativeLoopShapesTest.cpp
         MLIRCodeQualityTest.cpp
         PassPipelineTest.cpp
         TieredCompilationTest.cpp
@@ -32,6 +33,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         ArenaMemoryTest.cpp
         RegionTest.cpp
         RemovedOptionsTest.cpp
+        ShortCircuitInterpretedTest.cpp
         ShortCircuitTracingTest.cpp
         SourceLocationsTest.cpp
 )

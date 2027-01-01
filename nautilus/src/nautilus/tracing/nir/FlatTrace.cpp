@@ -1,5 +1,7 @@
 #include "nautilus/tracing/nir/FlatTrace.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
+#include "nautilus/nir/ControlFlow.hpp"
+#include "nautilus/nir/Operands.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -36,6 +38,15 @@ TagMap::TagMap(size_t expected) {
 
 TagMap::~TagMap() {
 	std::free(table_);
+}
+
+Snapshot TagMap::keyOf(uint32_t op) const {
+	for (size_t i = 0; i < capacity_; ++i) {
+		if (table_[i].epoch == epoch_ && table_[i].op == op) {
+			return table_[i].key;
+		}
+	}
+	return {};
 }
 
 void TagMap::erase(const Snapshot& key) {
@@ -242,10 +253,27 @@ uint32_t FlatTrace::recordAhead() {
 			return id;
 		}
 		if ((flags & RecConstant) != 0) {
+			passConstant(id);
 			++cursor_;
 		} else {
 			setCurrentBlock(recs[id].a);
 		}
+	}
+}
+
+void FlatTrace::passExitDestructors() {
+	for (;;) {
+		const auto block = currentBlock_;
+		const auto cursor = cursor_;
+		const auto id = recordAhead();
+		if (id == nir::NONE || (meta[id].flags & RecGroup) != 0 ||
+		    recs[id].op != static_cast<uint16_t>(nir::Op::Call)) {
+			// back in front of the jumps, one of which may be the exit
+			currentBlock_ = block;
+			cursor_ = cursor;
+			return;
+		}
+		++cursor_;
 	}
 }
 
@@ -264,8 +292,111 @@ bool FlatTrace::atBranch() {
 	       conds[recs[id].c].shortCircuit == 0;
 }
 
+FlatTrace::Stop FlatTrace::walk(uint32_t& block, uint32_t end) const {
+	// a cycle without a branch does not stop
+	for (auto steps = blocks.size(); steps != 0; --steps) {
+		const auto& at = blocks[block];
+		if (block == end || at.ops.size() == 0) {
+			// a block that is not recorded yet is where `Break()` or `Continue()` goes
+			return Stop::End;
+		}
+		if (at.scopeExit != nir::NONE) {
+			block = at.scopeExit; // the branches in between are those of another scope
+			continue;
+		}
+		const auto& last = recs[at.ops.back()];
+		if (last.op == static_cast<uint16_t>(nir::Op::Br)) {
+			block = last.a;
+			continue;
+		}
+		if (last.op == static_cast<uint16_t>(nir::Op::Ret)) {
+			return Stop::End;
+		}
+		if (last.op != static_cast<uint16_t>(nir::Op::CondBr)) {
+			return Stop::None; // the block that is being recorded
+		}
+		const auto& cond = conds[last.c];
+		if (cond.shortCircuit != 0) {
+			// C++ evaluates both operands
+			block = cond.shortCircuit == SHORT_CIRCUIT_AND ? last.b : cond.falseBlock;
+			continue;
+		}
+		if (cond.pass != 0) {
+			return Stop::Branch;
+		}
+		// no pass decided it: the end of a loop header, or a construct that every path left
+		return last.b == end ? Stop::End : Stop::LeftConstruct;
+	}
+	return Stop::None;
+}
+
+uint32_t FlatTrace::branchAhead(uint32_t& block, uint32_t end) const {
+	return walk(block, end) == Stop::Branch ? recs[blocks[block].ops.back()].c : nir::NONE;
+}
+
+bool FlatTrace::findWay(uint32_t block, uint32_t end, Goal goal) {
+	way.clear();
+	search_.clear();
+	searched_.resize(std::max(searched_.size(), conds.size()), 0);
+	if (++searchId_ == 0) {
+		std::fill(searched_.begin(), searched_.end(), 0);
+		searchId_ = 1;
+	}
+	// true if the goal is where the decision `link` leads; otherwise the search goes on from there
+	const auto reach = [&](uint32_t at, uint32_t parent, uint32_t link) {
+		const auto stop = walk(at, end);
+		if (stop != Stop::Branch) {
+			return stop == Stop::End ? goal != Goal::OpenBranch : stop == Stop::LeftConstruct && goal == Goal::Any;
+		}
+		const auto cond = recs[blocks[at].ops.back()].c;
+		if (goal == Goal::End ? conds[cond].leadsOut : !conds[cond].falseExplored) {
+			return true;
+		}
+		if (searched_[cond] != searchId_) {
+			searched_[cond] = searchId_;
+			search_.push_back({at, parent, link});
+		}
+		return false;
+	};
+	if (reach(block, nir::NONE, nir::NONE)) {
+		return true;
+	}
+	for (uint32_t i = 0; i < search_.size(); ++i) {
+		const auto branch = recs[blocks[search_[i].block].ops.back()];
+		const auto cond = branch.c;
+		// the false side first: it is the exit of a loop, and skips the body of an `if`
+		for (const bool side : {false, true}) {
+			if (!side && !conds[cond].falseExplored) {
+				continue;
+			}
+			const auto target = side ? branch.b : conds[cond].falseBlock;
+			auto link = cond << 1 | static_cast<uint32_t>(side);
+			if (!reach(target, i, link)) {
+				continue;
+			}
+			for (auto node = i;; node = search_[node].parent) {
+				way.push_back(link);
+				if (goal == Goal::End) {
+					conds[link >> 1].leadsOut = true;
+					conds[link >> 1].wayOut = (link & 1) != 0;
+				}
+				link = search_[node].link;
+				if (link == nir::NONE) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
 const nir::Inst& FlatTrace::currentRecord() {
-	return recs[currentRecordId()];
+	// not by currentRecordId(): this runs several times for every branch that a pass follows
+	const auto id = recordAhead();
+	if (id == nir::NONE) [[unlikely]] {
+		outOfBounds(cursor_);
+	}
+	return recs[id];
 }
 
 uint32_t FlatTrace::currentRecordId() {
@@ -305,12 +436,18 @@ TypedValueRef FlatTrace::consumeOperation() {
 	// the operation is the record and those after it that are not the start of another
 	const auto count = static_cast<uint32_t>(block->ops.size());
 	uint8_t flags;
-	do {
+	for (;;) {
 		if (++cursor >= count) [[unlikely]] {
 			outOfBounds(cursor);
 		}
 		flags = meta[ids[cursor]].flags;
-	} while ((flags & (RecGroup | RecJump)) == 0);
+		if ((flags & (RecGroup | RecJump)) != 0) {
+			break;
+		}
+		if ((flags & RecConstant) != 0) [[unlikely]] {
+			passConstant(ids[cursor]);
+		}
+	}
 	cursor_ = cursor;
 	if ((flags & RecJump) != 0) {
 		setCurrentBlock(recs[ids[cursor]].a);
@@ -469,6 +606,70 @@ void FlatTrace::enterShortCircuit() {
 	if (cond.shortCircuit != 0) {
 		setCurrentBlock(cond.shortCircuit == SHORT_CIRCUIT_AND ? record.b : cond.falseBlock);
 	}
+}
+
+uint32_t FlatTrace::operandThatIsUsedLater() {
+	struct Operand {
+		uint32_t entry, marker;
+	};
+	std::vector<Operand> operands;
+	const auto count = static_cast<uint32_t>(blocks.size());
+	nir::BlockLists successors, predecessors;
+	successors.clear();
+	if (std::any_of(conds.begin(), conds.end(), [](const auto& cond) { return cond.shortCircuit != 0; })) {
+		for (const auto& block : blocks) {
+			if (!block.ops.empty()) {
+				auto& last = recs[block.ops.back()];
+				forEachTarget(last, [&](uint32_t& target) { successors.items.push_back(target); });
+				if (last.op == static_cast<uint16_t>(nir::Op::CondBr) && conds[last.c].shortCircuit != 0) {
+					const auto& cond = conds[last.c];
+					operands.push_back({cond.shortCircuit == SHORT_CIRCUIT_AND ? last.b : cond.falseBlock, last.a});
+				}
+			}
+			successors.endList();
+		}
+	}
+	if (operands.empty()) {
+		return 0;
+	}
+	predecessors.invert(count, successors);
+	nir::ReversePostorder order;
+	order.compute(count, successors);
+	nir::DominatorTree dominators;
+	dominators.compute(order, predecessors);
+
+	uint32_t marker = 0;
+	for (const auto block : order.blocks) {
+		for (const auto id : blocks[block].ops) {
+			const auto& record = recs[id];
+			const auto visit = [&](const uint32_t& ref) {
+				if (marker != 0 || !nir::isValueRef(ref) || ref == 0 || meta[ref].block == block) {
+					return;
+				}
+				const auto definition = meta[ref].block;
+				if (dominators.dominates(definition, block)) {
+					return; // nearly always
+				}
+				for (const auto& operand : operands) {
+					if (dominators.dominates(operand.entry, definition) &&
+					    !dominators.dominates(operand.entry, block)) {
+						marker = operand.marker;
+						return;
+					}
+				}
+			};
+			// a branch has no lists before the function is written out
+			if (record.op == static_cast<uint16_t>(nir::Op::CondBr)) {
+				visit(record.a);
+			} else if (record.op != static_cast<uint16_t>(nir::Op::Br)) {
+				nir::forEachRef(record, module_->extra.data(), nir::Level::PreSSA, visit);
+			}
+			if (marker != 0) {
+				return marker;
+			}
+		}
+	}
+	return 0;
 }
 
 FlatTrace::Checkpoint FlatTrace::checkpoint(uint32_t entryBlock) {

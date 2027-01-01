@@ -245,49 +245,6 @@ PROGRAM_TEST("bool-tests/invokeU32ThenCastToU64", invokeU32ThenCastToU64) {
 	REQUIRE(f(uint32_t {0xFFFFFFFFu}) == 0xFFFFFFFFu);
 }
 
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
-// `false && rhs` must not invoke the rhs proxy call at runtime.
-PROGRAM_TEST("bool-tests/shortCircuitAndSkipsRhs", shortCircuitAndRhsCounter) {
-	shortCircuitSideEffectCounter = 0;
-	REQUIRE(f(false) == false);
-	REQUIRE(shortCircuitSideEffectCounter == 0);
-	REQUIRE(f(true) == true);
-	REQUIRE(shortCircuitSideEffectCounter == 1);
-}
-#endif
-
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
-// `true || rhs` must not invoke the rhs proxy call at runtime.
-PROGRAM_TEST("bool-tests/shortCircuitOrSkipsRhs", shortCircuitOrRhsCounter) {
-	shortCircuitSideEffectCounter = 0;
-	REQUIRE(f(true) == true);
-	REQUIRE(shortCircuitSideEffectCounter == 0);
-	REQUIRE(f(false) == false);
-	REQUIRE(shortCircuitSideEffectCounter == 1);
-}
-#endif
-
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
-// The classic divide-by-zero guard: would SIGFPE without short-circuit.
-PROGRAM_TEST("bool-tests/shortCircuitGuardDivByZero", shortCircuitGuardDivByZero) {
-	REQUIRE(f(0) == 0);  // would crash without short-circuit
-	REQUIRE(f(1) == 10); // 10 / 1 == 10, > 1
-	REQUIRE(f(5) == 2);  // 10 / 5 == 2,  > 1
-	REQUIRE(f(20) == 0); // 10 / 20 == 0, not > 1
-}
-#endif
-
-#ifdef ENABLE_SHORT_CIRCUIT_BOOL
-// Null-pointer guard: would segfault without short-circuit.
-PROGRAM_TEST("bool-tests/shortCircuitGuardNullDeref", shortCircuitGuardNullDeref) {
-	int32_t target = 42;
-	int32_t other = 7;
-	REQUIRE(f(nullptr) == 0); // would crash without short-circuit
-	REQUIRE(f(&target) == 1);
-	REQUIRE(f(&other) == 0);
-}
-#endif
-
 // `!(a < b)` is not `a >= b` for floats: with a NaN operand both comparisons are false, so the negation is true.
 TEMPLATE_TEST_CASE("Negated comparisons of floats", "[program]", float, double) {
 	using T = TestType;

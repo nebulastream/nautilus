@@ -218,16 +218,22 @@ branch that no pass has to decide
 
 A pass is finished at a merge with no missing side left, or when it leaves the function: a chain of
 `if (x == i) return ...` still takes a pass per branch, because each one ends in its `return`. After a last merge the C++
-body still runs to its end on a *paused* path. `engine.logStatistics=true` shows what that costs: `tracing.iterations`,
-`tracing.replayedOperations` (operations a re-run stepped over), `tracing.pausedOperations` (operations the paused tails
-ran), `tracing.rerun.{follow,record,paused}.ms`, `tracing.rerun.share` (the part of the pass time that went into re-runs)
+body still runs to its end on a *paused* path. The branches of a paused path go the way that the recording takes to the
+end, which leads the C++ code out of its loops: `while (true) { if (c) break; }` ends only if the tracer answers `true`.
+A loop that no traced branch ends is left by a private exception. `engine.logStatistics=true` shows what that costs:
+`tracing.iterations`, `tracing.replayedOperations` (operations a re-run stepped over), `tracing.pausedOperations`
+(operations the paused tails ran), `tracing.rerun.{follow,record,paused}.ms`, `tracing.rerun.share` (the part of the pass time that went into re-runs)
 and `tracing.copies.{construct,assign,explicit}`.
 
 * What the arms of a branch do to host state has to be tracked (`static_val`) or not matter behind the branch. A pass
-  that goes on after a merge brings the state of another arm along. Before it records
-  a missing side, the tracer compares the state with the one the branch was recorded in, and if they differ it ends the
-  pass and replays the branch from the start. If it reaches a recorded operation with other operands, the compilation fails
-  (`NAUT-T006`); other differences of host state go unnoticed. `tracing.continueAfterMerge=false` ends every pass at its first merge.
+  that goes on after a merge brings the state of another arm along. If it then leaves the recording, the compilation
+  fails: at an operation with other operands with `NAUT-T006`, and at another operation, another constant, a branch, a
+  `region()` or the end of the function with `NAUT-T007`. This does not find everything: state that decides what a branch
+  records for the first time after a merge, or that an explicit construct or a `region()` changes, goes unnoticed.
+  `tracing.checkPaths=true` finds that too: it runs the function again on whole paths through the finished trace and
+  compares every step. Switch it on in the tests of traced code. It takes a few times as long as tracing for a small
+  function and up to several hundred times for one with hundreds of branches, about a second at most.
+  `tracing.continueAfterMerge=false` ends every pass at its first merge.
 * While a pass is paused, a `val<T>` operation does one flag check and no bookkeeping.
 * `tracing.unwindPausedPasses=true` ends a finished pass at once with a private exception that its scope catches, so
   `tracing.pausedOperations` is about 0. User code that swallows it with `catch (...)` is detected
@@ -238,6 +244,39 @@ and `tracing.copies.{construct,assign,explicit}`.
 * A `region()` in a re-run is found by the block the recorded path enters, without a snapshot of its call site.
 * Many re-runs of one scope are the cost to attack: wrap the independent branches in `region()` or write them with the
   explicit constructs of [control-flow.md](control-flow.md#explicit-control-flow).
+
+## Compiler Flags
+
+The tracer identifies an operation by its call stack and the `static_val`s. Without flags, an optimizing compiler turns
+the same call on both sides of a branch into one, whose arguments differ:
+
+```cpp
+void addUpTo(val<int>& x, int n) {
+    for (val<int> i = 0; i < n; i = i + 1) {
+        x = x + i;
+    }
+}
+void f(val<int>& c, val<int>& x) {
+    if (c > 0) {
+        addUpTo(x, 2);
+    } else {
+        addUpTo(x, 5);   // one call for both: the trace had `n = 2` on both paths
+    }
+}
+```
+
+The operations of both calls then have the same call stack, and the trace that of the first path only. The CMake target
+`nautilus::nautilus` therefore gives these flags to what links it. Code that is built in another way needs them too:
+
+| Compiler | Flags |
+|---|---|
+| all | `-fno-omit-frame-pointer -fno-optimize-sibling-calls` |
+| GCC | `-fno-crossjumping` |
+| Clang | `-mllvm -enable-tail-merge=false -mllvm -simplifycfg-sink-common=false` |
+
+With link-time optimization, the linker generates the code and does not see the flags of the compiler: do not use it for
+traced code. A C++ argument that is kept in a `static_val` in the called function (`static_val<int> bound = n;`) is safe
+with any flags.
 
 ## Limitations and Considerations
 

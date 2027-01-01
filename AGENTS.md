@@ -77,6 +77,7 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
   names them: it maps changed files (arguments, or `git diff --name-only <base>`
   with `--base`) to the targets of this table and the checks to run.
 - `NAUTILUS_IR_VERIFY=1` runs the IR verifier after every pass in the tests.
+- Every test process checks the traces on whole paths (`tracing.checkPaths`); `NAUTILUS_CHECK_PATHS=0` runs without it.
 - **Reference dumps:** see the `regenerate-dumps` skill. Never regenerate
   dumps in the same commit as a behavior change.
 - The differential fuzzer (`nautilus/test/fuzz/README.md`) checks every
@@ -153,7 +154,7 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
   "Add …"), with the why in the body.
 - Format before committing; run the affected tests.
 - CI (`pr.yml`) builds GCC 14, Clang 19/21, Debug, macOS, ARM, ASan, TSan,
-  `ENABLE_COMPILER=OFF`, FFI closures, GPU and short-circuit-bool variants,
+  `ENABLE_COMPILER=OFF`, FFI closures, GPU variants,
   plus the format check and the fuzzer smoke corpus. The benchmark bot
   comments with ratios against `main`: shared runners vary by ±30%, and only
   the 200% alert is a signal. Compare suspicious ratios with code your

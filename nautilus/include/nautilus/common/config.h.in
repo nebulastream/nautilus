@@ -10,7 +10,6 @@
 #cmakedefine ENABLE_C_BACKEND
 #cmakedefine ENABLE_MLIR_BACKEND
 #cmakedefine ENABLE_ASMJIT_BACKEND
-#cmakedefine ENABLE_SHORT_CIRCUIT_BOOL
 #cmakedefine ENABLE_COMPILER
 #cmakedefine ENABLE_STACKTRACE
 #cmakedefine ENABLE_SIGNAL_HANDLERS

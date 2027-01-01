@@ -122,7 +122,7 @@ of this type selection; the enum domain keeps its own fixed shape (see
   `val<bool>` `&&`/`||`/`!` operator under test, and the result is selected
   back to 0/1 as `T` (the comparisons' convention). Operands are evaluated
   *before* the bool op on both sides, so even a short-circuiting `&&`
-  lowering (`ENABLE_SHORT_CIRCUIT_BOOL`) cannot skip a `Store` side effect.
+  lowering (`tracing.shortCircuit`) cannot skip a `Store` side effect.
 * **Runtime calls** (`Call`, both domains): a real `nautilus::invoke()` of a
   pure native helper, selected by the node's imm from a small typed registry
   of nine callees (`Callees.hpp`). The native oracle calls the *identical
@@ -713,6 +713,7 @@ titles, and `nautilus-fuzz-replay --survey` buckets all use it.
 | `NAUTILUS_FUZZ_SELFTEST=1` | `nautilus-fuzz` only: turn every input into a synthetic finding (the crash-pipeline canary). |
 | `NAUTILUS_FUZZ_ITERATIONS=N` | `nautilus-fuzz-replay` only: size of the built-in smoke corpus (default 2000). |
 | `NAUTILUS_IR_VERIFY=1` | Run the IR verifier after every pass, and the NIR verifier on the recorded and the converted module, and fail on errors. ctest runs the smoke corpus with it as `fuzz-replay-smoke-verify`, without `cpp`. |
+| `NAUTILUS_CHECK_PATHS=1` | Compare every trace with whole paths through the kernel (`tracing.checkPaths`). `fuzz-replay-smoke-verify` sets it too. |
 
 ## Seed corpus and dictionary
 

@@ -24,6 +24,9 @@ endif ()
 # the suppressions (the sanitizers have weak ones), so the linker would not take them from the library of the harness.
 add_library(nautilus-test-temporary-directory OBJECT common/ProcessTemporaryDirectory.cpp)
 target_link_libraries(nautilus-test-temporary-directory PRIVATE Catch2::Catch2)
+# Switches tracing.checkPaths on for the tests. The benchmarks, which have a temporary directory too, do not link it.
+add_library(nautilus-test-check-paths OBJECT common/CheckPaths.cpp)
+target_link_libraries(nautilus-test-check-paths PRIVATE Catch2::Catch2)
 
 # GCC 14 with AddressSanitizer reports a spurious -Wmaybe-uninitialized inside std::regex, an error in our builds.
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
@@ -45,7 +48,7 @@ function(nautilus_add_test target)
             "SOURCES;LIBRARIES;DEFINITIONS;INCLUDES;TEST_SPEC")
     add_executable(${target} ${TEST_SOURCES})
     target_link_libraries(${target} PRIVATE nautilus-test-harness nautilus-test-temporary-directory
-            nautilus-sanitizer-suppressions ${TEST_LIBRARIES})
+            nautilus-test-check-paths nautilus-sanitizer-suppressions ${TEST_LIBRARIES})
     target_compile_definitions(${target} PRIVATE ${TEST_DEFINITIONS})
     target_include_directories(${target} BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${TEST_INCLUDES})
     if (NOT CMAKE_CURRENT_SOURCE_DIR MATCHES "^${nautilus_SOURCE_DIR}/nautilus/")

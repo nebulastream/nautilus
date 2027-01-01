@@ -14,6 +14,25 @@ val<int64_t> divide(val<int64_t> a, val<int64_t> b) {
 	return a / b;
 }
 
+__attribute__((noinline)) void addUpTo(val<int64_t>& x, int64_t n) {
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		x = x + i;
+	}
+}
+// one call instead of two, and a wrong trace, without the compiler flags of the target
+__attribute__((noinline)) void addOnEitherSide(val<int64_t>& condition, val<int64_t>& x) {
+	if (condition > 10) {
+		addUpTo(x, 2);
+	} else {
+		addUpTo(x, 5);
+	}
+}
+val<int64_t> branches(val<int64_t> condition) {
+	val<int64_t> x = 0;
+	addOnEitherSide(condition, x);
+	return x;
+}
+
 int main() {
 	engine::Options options;
 #ifdef WITH_CACHE
@@ -23,6 +42,7 @@ int main() {
 	engine::NautilusEngine engine {options};
 #endif
 	auto function = engine.registerFunction(divide);
+	auto branching = engine.registerFunction(branches);
 	bool thrown = false;
 	try {
 		function(1, 0);
@@ -36,5 +56,5 @@ int main() {
 	nautilus_engine_dispose(nautilus_engine_create(nullptr));
 #endif
 	std::cout << function(42, 6) << " " << thrown << "\n";
-	return function(42, 6) == 7 && thrown ? 0 : 1;
+	return function(42, 6) == 7 && thrown && branching(1) == 10 && branching(20) == 1 ? 0 : 1;
 }

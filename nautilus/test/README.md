@@ -77,6 +77,10 @@ TEST_CASE("Integer operators at the limits of a type") {
 Every test process has a temporary directory of its own (`TMPDIR`), so tests can run at the same time. The dumps and
 generated sources in it are removed after a test case that passes; after a failure, the test says where they are.
 
+Every test process also runs each traced function again on whole paths and compares them with the trace
+(`tracing.checkPaths`, `common/CheckPaths.cpp`). A test fails with `NAUT-T006` or `NAUT-T007` if its function depends on
+C++ state that the tracer does not see; `NAUTILUS_CHECK_PATHS=0` runs it without the check.
+
 A new test binary is one call in CMake, in the core and in the plugins alike:
 
 ```cmake
@@ -95,8 +99,7 @@ NAUTILUS_UPDATE_GOLDEN=new $B "expression-tests/addFive" -c nir   # creates the 
 ```
 
 Read the diff of each file, and commit the files on their own, not with the change that caused them. Files are matched by
-name: `RegisteredProgramsTest.cpp` fails if a trace or an LLVM IR file belongs to no program. A build with
-`ENABLE_SHORT_CIRCUIT_BOOL` (the built-in `&&` and `||`) reads `<name>.shortcircuit.nir` where there is one.
+name: `RegisteredProgramsTest.cpp` fails if a trace or an LLVM IR file belongs to no program.
 
 A program needs no reference file, and most have none: create one where the shape of the trace or of the LLVM IR is what
 the test is about (`-c nir`, `-c llvm-ir`). LLVM IR is compared by `llvm-diff`, which ignores the names of values.

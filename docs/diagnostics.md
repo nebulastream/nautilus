@@ -21,7 +21,7 @@ example:
 NAUT-T001 constant loop at Query.cpp:42: the loop condition does not depend on a val; use a val loop variable, or static_val to unroll
 ```
 
-Errors (`NAUT-T001`, `NAUT-T004`, `NAUT-T005`, `NAUT-T006`, `NAUT-T010`) fail the compilation with the text above as the message. Warnings
+Errors (`NAUT-T001`, `NAUT-T004` to `NAUT-T007`, `NAUT-T010`, `NAUT-T011`) fail the compilation with the text above as the message. Warnings
 (`NAUT-T002`, `NAUT-T003`) do not: they are collected in the statistics of the compilation (`diagnostics.count`,
 `diagnostics.<n>.code`, `.message`, `.hint`, `.location`).
 
@@ -30,17 +30,20 @@ Errors (`NAUT-T001`, `NAUT-T004`, `NAUT-T005`, `NAUT-T006`, `NAUT-T010`) fail th
 and `function`, for tools). The location is the innermost frame outside Nautilus when the binaries carry debug
 information (`ENABLE_STACKTRACE`), and otherwise the place the traced function was registered at.
 
-Every code has a test that triggers it (`nautilus/test/execution-tests/TracingDiagnosticsTest.cpp`).
+Every code has a test that triggers it (`nautilus/test/execution-tests/TracingDiagnosticsTest.cpp`,
+`TracingFrontendTest.cpp`).
 
 | Code | Kind | Meaning | Fix |
 |---|---|---|---|
-| `NAUT-T001` | error | **Constant loop.** An operation was reached again with the same call stack and the same static state, so the tracer took it for a loop whose condition never changes. Typically a plain C++ `for (int i = 0; i < 3; i++)` that repeats a `val` operation. | Loop over a `val` (the condition must depend on one), or use a `static_val` counter to unroll. |
+| `NAUT-T001` | error | **Constant loop.** An operation was reached again with the same call stack and the same static state, so the tracer took it for a loop whose condition never changes. Typically a plain C++ `for (int i = 0; i < 3; i++)` that repeats a `val` operation. In the arm or body of an explicit construct such a loop is unrolled, up to about a million operations. | Loop over a `val` (the condition must depend on one), or use a `static_val` counter to unroll. |
 | `NAUT-T002` | warning | **Path explosion.** A scope was run more than `tracing.diagnostics.maxPasses` times (default 256). | Wrap independent branches in `region()`, write them with `If`/`While`/`For` (`nautilus/control_flow.hpp`), or use `select`. |
 | `NAUT-T003` | warning | **Replay share.** Re-runs replayed more than `tracing.diagnostics.replayedOperations` operations (default 100000) and took more than half of the pass time. | The same as `NAUT-T002`: bound the replay with `region()` or the explicit constructs. |
 | `NAUT-T004` | error | **Value escapes a region.** A `val` created inside a `region()` body or an arm or body of an explicit construct is still alive at its end (or, rarer, the state alive at the end differs between the paths through it). | Declare the `val` outside, and assign to it inside. |
 | `NAUT-T005` | error | **Invalid exit.** `Break()`/`Continue()` outside an explicit loop or in a loop's condition, an exit that would leave a `region()` body, or a `Return(v)` whose type is not the one the function returns. Interpreted functions report it when they reach the exit. | Move the exit out of the region, or use a `val<bool>` flag. Convert the value to the type of the function. |
 | `NAUT-T006` | error | **Operands differ per path.** Two paths of a branch reach the same operation with different operands, and the trace would use those of the first path on both. Typically a native `?:` between two `val`s as an operand (`1 + (c ? x : y)`), a reference to one of them, or a plain C++ variable that a traced branch sets. | `select(c, x, y)`, or a copy: `val<T> v = c ? x : y;`. Track host state with a `static_val`. |
+| `NAUT-T007` | error | **Path leaves its recording.** Two paths of a branch reach the same operation in the same state, so they merge, but then this path does something else than the recorded one: another operation or constant, a branch, a `region()`, or the end of the function. The compiled code would do what the other path did. Typically a plain C++ `bool`, counter or container that a traced branch changes and that later decides what is traced. | Keep the state in a `val` or a `static_val`, or read it before the next traced operation. |
 | `NAUT-T010` | error | **Implicit branch.** A `val` was converted to `bool` (a native `if`, `while`, `for` or `?:`) in a module with `tracing.requireExplicitControlFlow=true`. The branch can also be in a library the function calls. An **implicit loop** is a native loop around an explicit construct or a `region()`. | `If`, `While`, `For` (`nautilus/control_flow.hpp`) or `select`; a `static_val` loop variable to unroll; or do not set the option. |
+| `NAUT-T011` | error | **Value of a skipped operand.** With `tracing.shortCircuit=true`, a value made in the right operand of a `&&` or `\|\|` is used after the operator, where it does not exist if the operand was skipped. Typically the destructor of a temporary `val<Class>`, which C++ runs at the end of the full expression; or a `val` outside the operand that the operand initialized. | Make the object before the `&&` or `\|\|`, or in an `If` on the left operand. |
 
 ## Device code (`NAUT-G`)
 

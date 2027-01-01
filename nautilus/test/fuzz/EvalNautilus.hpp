@@ -1208,8 +1208,7 @@ TracedValue<T> evalNautilusExtended(const Ast& ast, int idx, std::span<const Tra
 	case Kind::TruthOr: {
 		TracedValue<T> l = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
 		TracedValue<T> r = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
-		// a bool with ENABLE_SHORT_CIRCUIT_BOOL
-		const val<bool> truth = n.kind == Kind::TruthAnd ? val<bool>(l && r) : val<bool>(l || r);
+		const val<bool> truth = n.kind == Kind::TruthAnd ? l && r : l || r;
 		return static_cast<TracedValue<T>>(truth);
 	}
 	case Kind::TruthIf: {

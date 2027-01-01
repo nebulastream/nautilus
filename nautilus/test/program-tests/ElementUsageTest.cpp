@@ -74,13 +74,11 @@ void boolOperators(Pointer p, ConstPointer c, Value x, Value y, Out out) {
 	sink(!ref);
 	sink(!constRef);
 	sink(!!p[1]);
-#ifndef ENABLE_SHORT_CIRCUIT_BOOL
 	sink(p[0] && p[1]);
 	sink(p[0] || y);
 	sink(x && p[1]);
 	sink(false || p[1]);
 	sink(constRef && true);
-#endif
 	// as in C++, a bool takes part in arithmetic as an int
 	sink(p[0] + p[1]);
 	sink(p[0] + 41);
@@ -124,8 +122,7 @@ void boolAssignments(Pointer p, Ints ints, Value x, Value y, Pointer out) {
 	(out[n] = x) = y;
 }
 
-/// `&&`, `||` and `!` as conditions, in groups: with ENABLE_SHORT_CIRCUIT_BOOL, each operand is a branch of the trace,
-/// and the result a native bool that must not be stored.
+/// `&&`, `||` and `!` as conditions, in groups.
 #define LOGICAL(CONDITION)                                                                                             \
 	if (CONDITION) {                                                                                                   \
 		out[n++] = 1;                                                                                                  \
@@ -587,13 +584,11 @@ TEST_CASE("Elements: logical operators are not branches, conditions are", "[elem
 	using B = val<bool*>;
 	CHECK(branchesOf(+[](P p, B) { return !p[0]; }) == 0);
 	CHECK(branchesOf(+[](P, B b) { return !b[0]; }) == 0);
-#ifndef ENABLE_SHORT_CIRCUIT_BOOL
 	CHECK(branchesOf(+[](P p, B b) { return p[0] && b[0]; }) == 0);
 	CHECK(branchesOf(+[](P p, B b) { return (b[0] || b[1]) || !p[0]; }) == 0);
 	CHECK(branchesOf(+[](P p, val<double> x) { return x && p[0]; }) == 0);
 	CHECK(branchesOf(+[](P p, val<bool> x) { return p[0] || x; }) == 0);
 	CHECK(branchesOf(+[](P p, B b) { return (true && p[0]) || (b[0] && 1); }) == 0);
-#endif
 	CHECK(branchesOf(+[](P p, B) -> val<int32_t> {
 		      if (p[0]) {
 			      return 1;

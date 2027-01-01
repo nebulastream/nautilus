@@ -720,7 +720,9 @@ nir::Module checkedSsa(const std::function<void()>& func, const engine::Options&
 TEST_CASE("Region Bounds Branch Exploration To The Region", "[region]") {
 	const auto trace = [](const std::function<void()>& wrapper) {
 		common::Arena arena;
-		testing::traceToNir(wrapper, arena);
+		engine::Options options;
+		options.setOption("tracing.checkPaths", false); // it runs the bodies more often
+		testing::traceToNir(wrapper, arena, options);
 	};
 
 	functionPasses = 0;

@@ -114,4 +114,24 @@ TEST_CASE("A val that is created in StaticFor must not outlive the iteration", "
 	CHECK_THROWS_WITH(statisticsOf(collect), Catch::Matchers::StartsWith("NAUT-T004"));
 }
 
+TEST_CASE("The check of whole paths finds C++ state that the iterations of StaticFor pass on",
+          "[explicit-control-flow]") {
+	Options options;
+	options.setOption("tracing.checkPaths", true);
+	CHECK(statisticsOf(branches, options).checkedPaths > 0);
+
+	const auto counts = +[](val<int64_t*> row) -> val<int64_t> {
+		val<int64_t> sum = 0;
+		int negative = 0; // differs between the paths, so it has to be a val
+		StaticFor(0, 2, [&](int i) {
+			if (row[i] < 0) {
+				++negative;
+			}
+		});
+		StaticFor(0, negative, [&](int i) { sum = sum + row[i]; });
+		return sum;
+	};
+	CHECK_THROWS_WITH(statisticsOf(counts, options), Catch::Matchers::StartsWith("NAUT-T00"));
+}
+
 } // namespace nautilus::engine

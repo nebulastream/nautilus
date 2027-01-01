@@ -125,9 +125,10 @@ if (ENABLE_FUZZING OR ENABLE_FUZZER_REPLAY)
 				ENVIRONMENT "NAUTILUS_IR_VERIFY=1;NAUTILUS_FUZZ_EXTENSIONS=1;NAUTILUS_FUZZ_ITERATIONS=500"
 				LABELS fuzz TIMEOUT 1200)
 	endif ()
-	# the same smoke corpus with the verifier after every stage of both pipelines
+	# the same smoke corpus with the verifier after every stage of both pipelines, and every trace checked on whole paths
 	add_test(NAME fuzz-replay-smoke-verify COMMAND nautilus-fuzz-replay)
-	set_tests_properties(fuzz-replay-smoke-verify PROPERTIES ENVIRONMENT "NAUTILUS_IR_VERIFY=1;${_fuzz_mode_backends}")
+	set_tests_properties(fuzz-replay-smoke-verify PROPERTIES ENVIRONMENT
+			"NAUTILUS_IR_VERIFY=1;NAUTILUS_CHECK_PATHS=1;${_fuzz_mode_backends}")
 	set_tests_properties(fuzz-replay-smoke fuzz-replay-seeds fuzz-replay-regressions fuzz-replay-smoke-save-load
 			fuzz-replay-smoke-edge-arith fuzz-replay-smoke-verify fuzz-replay-reproducer PROPERTIES LABELS fuzz TIMEOUT 2400)
 endif ()

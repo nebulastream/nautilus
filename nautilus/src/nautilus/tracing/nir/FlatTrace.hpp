@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -61,6 +62,8 @@ public:
 		table_[freeSlot_] = {key, op, epoch_};
 		++size_;
 	}
+	/// The key of the operation @p op, or an empty one. Searches the table: for the text of an error.
+	[[nodiscard]] Snapshot keyOf(uint32_t op) const;
 	/// Removes @p key (backward-shift deletion, which keeps the probe sequences of linear probing intact).
 	void erase(const Snapshot& key);
 	/// Empties the map in constant time (the entries of an earlier epoch count as free); a table that grew beyond
@@ -136,6 +139,10 @@ struct FlatBlock {
 	/// (13 §4.3.1).
 	uint32_t loop = 0;
 	bool merge = false;
+	/// What starts here: `NirTracer::checkPaths` finds a construct by it, also one that every path left. What follows
+	/// an iteration of an unrolled loop is a `Step`.
+	enum class Scope : uint8_t { None, If, Loop, UnrolledLoop, Step, Region };
+	Scope scope = Scope::None;
 };
 
 struct FlatRegionSpec {
@@ -226,9 +233,29 @@ public:
 	}
 	/// The first record of that operation, `NONE` if the cursor is not at one.
 	[[nodiscard]] uint32_t operationAhead();
+	/// The record the cursor is at after it passed the jumps and the constants, `NONE` at the end of an unfinished
+	/// block.
+	[[nodiscard]] uint32_t recordAhead();
 	/// Whether the cursor is at the `condbr` of a branch that native control flow made (not at the one of a `&&` or
 	/// `||`, which no pass decides). Passes through jumps.
 	[[nodiscard]] bool atBranch();
+	/// What `findWay` looks for.
+	enum class Goal : uint8_t {
+		End,        ///< the end of the scope, which a paused pass can get to
+		OpenBranch, ///< a branch whose false side is missing (`PathExplorer`)
+		Any,        ///< one of them, or a construct that every path left, where a pass that follows ends
+	};
+	/// Searches the recording from the start of @p block for the goal that the fewest branches lead to, and leaves the
+	/// decisions that lead there in `way`: the branch and its side (`cond << 1 | side`), the first one last. @p end is
+	/// the block that the scope ends in, or `NONE` for a function. A way to the end is remembered in the branches on
+	/// it, so that it is searched once: each of them leads to one that was on such a way before it, or to the end.
+	[[nodiscard]] bool findWay(uint32_t block, uint32_t end, Goal goal);
+	std::vector<uint32_t> way;
+	/// The next branch of native control flow that a path from the start of @p block comes to; its block is stored in
+	/// @p block. `NONE` if there is none.
+	[[nodiscard]] uint32_t branchAhead(uint32_t& block, uint32_t end) const;
+	/// Steps over the destructor calls that `Break()`, `Continue()` and `Return()` record, which are no operations.
+	void passExitDestructors();
 	/// The result of the operation under the cursor, then steps over it.
 	TypedValueRef consumeOperation();
 
@@ -259,6 +286,9 @@ public:
 	[[nodiscard]] bool isShortCircuit(uint32_t marker) const;
 	/// A replay that stepped over the marker of such a branch enters the block of the right operand.
 	void enterShortCircuit();
+	/// The marker of a branch whose right operand makes a value that a record behind the join uses, 0 if there is none.
+	/// Where the operand is skipped that value does not exist. For a finished trace.
+	[[nodiscard]] uint32_t operandThatIsUsedLater();
 
 	// ---- checkpoints (optimistic recording of explicit constructs, 01 §5.2) ------------------------------------
 
@@ -321,7 +351,10 @@ public:
 		uint8_t taken = 0;
 		bool falseExplored = false;
 		/// Its true side led back to it.
-		bool loops = false;
+		bool loops : 1 = false;
+		/// Whether a way to the end of the scope is known from here (`findWay`), and on which side it starts.
+		bool leadsOut : 1 = false;
+		bool wayOut : 1 = false;
 		/// The branch of a `&&` (`SHORT_CIRCUIT_AND`) or `||` (`SHORT_CIRCUIT_OR`) that skips the right operand. Both
 		/// of its sides are recorded by the pass that made it, so no pass decides it and `PathExplorer` never sees it.
 		uint8_t shortCircuit = 0;
@@ -340,11 +373,33 @@ public:
 		}
 	}
 
+	/// By the variable that a merge made for a constant: the one it has on the path that the cursor took. Only kept
+	/// while `pathConstants` is set (`NirTracer::checkPaths`).
+	std::unordered_map<uint32_t, nir::Ref>* pathConstants = nullptr;
+
 private:
+	void passConstant(uint32_t id) {
+		if (pathConstants != nullptr) [[unlikely]] {
+			const auto& record = recs[id];
+			const bool declares = record.op == static_cast<uint16_t>(nir::Op::Var);
+			(*pathConstants)[declares ? id : record.a] = declares ? record.a : record.b;
+		}
+	}
 	nir::Module* module_;
 	/// The record vectors of blocks that a previous trace used, to be handed out again by `createBlock`.
 	std::vector<RecordList> spareLists_;
 	void recycleBlocks();
+	enum class Stop : uint8_t { Branch, End, LeftConstruct, None };
+	/// Follows the blocks from @p block, which it updates, to the first one that does not lead on by itself.
+	Stop walk(uint32_t& block, uint32_t end) const;
+	struct SearchNode {
+		uint32_t block; ///< that the branch ends
+		uint32_t parent;
+		uint32_t link; ///< the decision at the parent that leads here
+	};
+	std::vector<SearchNode> search_;
+	std::vector<uint32_t> searched_; ///< by branch: the last search that got to it
+	uint32_t searchId_ = 0;
 	void recycle(RecordList& ops);
 	uint32_t currentBlock_ = 0;
 	uint32_t cursor_ = 0;
@@ -355,12 +410,10 @@ private:
 	void passConstants() {
 		const auto& ops = blocks[currentBlock_].ops;
 		while (cursor_ < ops.size() && (meta[ops[cursor_]].flags & RecConstant) != 0) {
+			passConstant(ops[cursor_]);
 			++cursor_;
 		}
 	}
-	/// The record the cursor is at after it passed the jumps and the constants, `NONE` at the end of an unfinished
-	/// block.
-	[[nodiscard]] uint32_t recordAhead();
 	[[noreturn]] __attribute__((noinline)) static void blockOutOfBounds(uint32_t index);
 	uint32_t appendTo(uint32_t block, const nir::Inst& inst, uint8_t flags);
 	/// `appendTo` if a table has no room for the record. Called last there, so that the common case is a leaf function.

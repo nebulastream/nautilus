@@ -1,9 +1,9 @@
 #pragma once
 
 // What the parts of the tracer share (NirTracer.cpp, NirTracerCalls.cpp, NirTracerScopes.cpp, NirTracerEmission.cpp,
-// NirTracerDiagnostics.cpp) and ModuleRecorder.cpp, which records through the same members. Not for another file to
-// include. The members that run once per traced operation are
-// defined here, inline: they were in one file with their callers, and a call across files would cost every operation.
+// NirTracerDiagnostics.cpp, NirTracerCheck.cpp) and ModuleRecorder.cpp, which records through the same members. Not for
+// another file to include. The members that run once per traced operation are defined here, inline: they were in one
+// file with their callers, and a call across files would cost every operation.
 
 #include "nautilus/Symbols.hpp"
 #include "nautilus/common/DeclarationChecks.hpp"
@@ -97,21 +97,44 @@ inline bool NirTracer::isFollowing() {
 }
 
 inline bool NirTracer::continueAfterMerge() {
-	if (state->explorer.continueAfterMerge(state->trace.recs.size())) {
-		enterPhase(Phase::Follow);
-		return true;
+	if (!state->explorer.continueAfterMerge(state->trace.recs.size()) && pauseOnWayOut()) {
+		return false;
 	}
-	pauseAndUnwind();
-	return false;
+	enterPhase(Phase::Follow);
+	return true;
+}
+
+inline void NirTracer::compareConstant(uint32_t operation, bool isSecond, const FollowedConstant& current) {
+	const auto& record = state->trace.recs[operation];
+	auto ref = isSecond ? record.b : record.a;
+	if (const auto* onPath = state->trace.pathConstants; onPath != nullptr) [[unlikely]] {
+		if (const auto it = onPath->find(ref); it != onPath->end()) {
+			ref = it->second;
+		}
+	}
+	const auto& constants = state->trace.module().consts;
+	if (ref != nir::NONE && nir::isConstRef(ref) && nir::constIndexOf(ref) < constants.size()) {
+		const auto& recorded = constants.record(ref);
+		if (recorded.bits != current.bits || recorded.type != static_cast<uint8_t>(typeInfo(current.type).id))
+		    [[unlikely]] {
+			constantDiffers(operation, isSecond);
+		}
+	}
 }
 
 template <typename Operands>
-inline TypedValueRef& NirTracer::follow(Operands&& operands) {
+inline TypedValueRef& NirTracer::follow(Operands&& operands, const OperandConstants& constants) {
 	if (state->explorer.mode() != PathExplorer::Mode::Continue) {
 		return follow();
 	}
 	const auto id = state->trace.operationAhead();
 	if (id != nir::NONE && session_->checkOperands_) {
+		if (constants.a != nir::NONE) {
+			compareConstant(id, false, followedConstants_[nir::constIndexOf(constants.a) & 1]);
+		}
+		if (constants.b != nir::NONE) {
+			compareConstant(id, true, followedConstants_[nir::constIndexOf(constants.b) & 1]);
+		}
 		const auto recorded = state->trace.meta[id].operands;
 		if (recorded != 0 && recorded != operands()) [[unlikely]] {
 			checkOperands(id, operands());
@@ -130,11 +153,8 @@ inline TypedValueRef& NirTracer::follow() {
 }
 
 inline TypedValueRef& NirTracer::followTo(uint32_t operation) {
-	if (!state->explorer.spend() || operation == nir::NONE) {
-		// nothing to flip on the way, or the body left the recording: host state that no static_val tracks differs
-		// between the paths that merged. The pass ends here, as it would have at the merge.
-		pauseAndUnwind();
-		return dummyRef_;
+	if (!state->explorer.spend() || operation == nir::NONE) [[unlikely]] {
+		return followNoFurther(operation);
 	}
 	++session_->stats_.replayedOperations;
 	result_ = state->trace.consumeOperation();
@@ -149,7 +169,7 @@ inline TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&
 		return dummyRef_;
 	}
 	if (isFollowing()) {
-		return follow(operands);
+		return follow(operands, constants);
 	}
 	auto tag = recordSnapshot();
 	auto& trace = state->trace;
@@ -158,7 +178,8 @@ inline TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&
 		const auto first = trace.nextId();
 		auto& result = onCreation(tag);
 		// without a snapshot no path gets here again
-		if (session_->checkOperands_ && tag.getTag() != nullptr && first < trace.meta.size()) {
+		if (session_->checkOperands_ && (tag.getTag() != nullptr || session_->checkPaths_) &&
+		    first < trace.meta.size()) {
 			trace.meta[first].operands = operands();
 		}
 		return result;

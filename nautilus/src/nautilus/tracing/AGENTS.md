@@ -5,7 +5,8 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
 
 - **Entry point:** `NirTracer` (`nir/NirTracer.hpp`; `NirTracer.cpp` has the session, the passes and the operations,
   `NirTracerCalls.cpp` callees and calls, `NirTracerScopes.cpp` regions and explicit control flow,
-  `NirTracerEmission.cpp` the trace as a function of the module, `NirTracerDiagnostics.cpp` the diagnostics;
+  `NirTracerEmission.cpp` the trace as a function of the module, `NirTracerDiagnostics.cpp` the diagnostics,
+  `NirTracerCheck.cpp` the check of whole paths;
   `NirTracerParts.hpp` is what they share and holds, inline, the members that run once per operation), which records into a `FlatTrace` (16-byte records, tag map,
   replay cursor). `runScope` executes a scope body once per pass: a pass *follows* the recording up to the first open
   branch, *records* from there, and after a control-flow merge goes on through the recording or runs *paused*.
@@ -13,7 +14,8 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
   walk (`TagRecorder`) up to the frame of `runScope` plus static values, as a
   `Snapshot`. Equal snapshots mean a control-flow merge. One stack has many `Tag`s, a new one per operation: compare
   snapshots, which compare the stacks, never the addresses of tags. The build therefore
-  uses `-fno-omit-frame-pointer`, and inlining differences change traces:
+  uses `-fno-omit-frame-pointer`, and flags that keep the calls on both sides of a branch apart
+  (`docs/tracing.md`, "Compiler Flags"); inlining differences change traces:
   tracing behaves differently at `-O0` (#450, the `debug` preset).
 - **What runs per operation** (`createTag`, `TagMap::find`, `FlatTrace::recordOperation`, `consumeOperation`,
   `acquireValRef`, `ConstPool::intern`) is a leaf function or close to one. Clang saves the registers of a rare path at
@@ -33,7 +35,8 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
 - **The cost of a `val<T>`** outside a trace is one thread-local test per constructor and operator: its reference is 0,
   which its holder (`ValueRefHolder`) does not count, so holder and destructor fold away. Keep it so: what a constructor needs
   while tracing goes behind one out-of-line call (`holdCopy`, `holdConstant`), not into the header. Do not mark those
-  calls or the traced branches cold: the compiler may merge calls there, and a tag is the address of its call.
+  calls or the traced branches cold: the compiler may merge calls there, and a tag is the address of its call. For the
+  same reason an assignment writes the native value also while tracing (`traceAssignment`).
 - **The size of a `val<T>`** is that of the value and a reference of 4 bytes: 8 bytes up to `val<int32_t>`, 16 up to a
   pointer (`ValIntrospectionTest.cpp` checks it). `StaticValueRefHolder<Type>` therefore does not store the type of the
   traced value; only the value of an extension type has one that is known at run time (`TypedValueRefHolder`). There are no
@@ -50,6 +53,11 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
 - **Verification:** `tracing.verifyNir=true` runs the NIR verifier on every trace
   (`NAUTILUS_OPTIONS="tracing.verifyNir=true" ctest --preset dev` checks the whole suite), as does `NAUTILUS_IR_VERIFY=1`
   in the tests.
+- **Whole paths:** `tracing.checkPaths` runs a finished function again on paths through its recording (`PathPlan`) and
+  compares every step (`NirTracerCheck.cpp`): an operation goes through `follow`, a construct through `checkIf`,
+  `checkLoop`, `checkUnrolledLoop` or `checkRegion`. Every test process switches it on (`nautilus/test/common/CheckPaths.cpp`), so a new
+  traced construct needs its case there, and a `NAUT-T006`/`NAUT-T007` in a test of valid code is a bug in one of the
+  two. `NAUTILUS_CHECK_PATHS=0` tells which.
 
 ## The recording (`tracing/nir/NirTracer`, `FlatTrace`)
 
@@ -81,18 +89,30 @@ replays the path to the first open branch, flips it and records; where it merges
 What to keep in mind when changing the tracer:
 
 - `isFollowing()` is true in a replay *and* after a merge. A replay cannot miss the recording; a pass after a merge can
-  (host state that no `static_val` tracks), so everything that follows must end the pass instead of throwing then. The
-  exception is `checkOperands` (`NAUT-T006`): a snapshot does not contain operands, so every operation states a hash of
-  its own, which is compared at a merge and in what follows it. A new traced operation passes one to `traceOperation`.
+  (host state that no `static_val` tracks): the merge was wrong then, so everything that follows calls `leaveRecording`,
+  which fails with `NAUT-T007`, or ends the pass without `tracing.checkOperands`. Never throw an internal error there.
+  A valid loop can use up the recording or the sides of a branch, which is no reason to fail (see below).
+- A snapshot does not contain operands, so every operation states a hash of its own, which is compared at a merge and in
+  what follows it (`checkOperands`, `NAUT-T006`). A new traced operation passes one to `traceOperation`. The hash leaves
+  constants out: a merge makes a variable of them, and `follow` compares the ones behind it (`compareConstant`).
 - An open branch is flipped after a merge only if its snapshot is the recorded one. `traceBool` takes both at one
   unconditional call (`branchSnapshot`): the tag holds the address of the call, and a compiler may copy a conditional one.
 - A traced operation handles a merge with `continueAfterMerge()`, never with `pauseAndUnwind()` alone.
+- **Every pass has to bring the body to its end**, also through `while (true) { if (c) break; }`: `NativeLoopExitTest.cpp`.
+  A paused pass on the recording takes the directions from it, per branch and not per operation
+  (`NirTracer::pauseOnWayOut`, `FlatTrace::findWay`); nothing is kept for this while a pass records or follows. If the
+  recording has no way to the end yet, the pass cannot be paused and follows on, to an open branch or a construct that
+  every path left. If there is none either, `leaveEndlessLoop` leaves the body by an exception. A pass without a
+  recording (one that `requestRestart` throws away, or that left it) asks a `BranchWalk` (`nir/BranchWalk.hpp`), after a
+  few branches answered `false`.
+- A pass that took both sides of a branch goes to the nearest open branch it can get to (`PathExplorer::setRoute`), and
+  is paused if there is none.
 - `tracing.continueAfterMerge=false` ends passes at their first merge; the fuzzer compares both.
 
 ## `&&` and `||` (`traceShortCircuit`, `traceShortCircuitEnd`)
 
 With `tracing.shortCircuit` (off by default: the operator is then `traceBinaryOp` of both operands, and no marker is
-recorded) the compiled code skips the right operand of `&&` and `||`. The operators of `val<T>` are overloads, so C++
+recorded) the right operand of `&&` and `||` is skipped as in C++. The option is the only switch. The operators of `val<T>` are overloads, so C++
 evaluates both operands while tracing. `details::ShortCircuitOperand` (val_bool.hpp), the parameter of the left operand, is constructed when the
 left operand is evaluated, which C++17 guarantees to be before the right one. Its constructor records the *marker*, a
 `var` that copies the left operand, and the operator then calls `traceShortCircuitEnd` with the marker and the right
@@ -111,7 +131,13 @@ operand. Everything recorded in between is the right operand.
   assign the marker and record on until their snapshot is a recorded one, like any two paths.
 - The split truncates and appends to a block that may be older than an open checkpoint, with records that are newer than
   it, so `FlatTrace::rollback` undoes it. `ShortCircuitTracingTest.cpp` runs it with `tracing.forceConstructRestarts`.
-- With `ENABLE_SHORT_CIRCUIT_BOOL` none of this runs: the built-in operators call `traceBool` per operand.
+- A value that is made in the split operand and used behind the join does not dominate its use. Temporaries do that:
+  C++ destroys them at the end of the full expression. `FlatTrace::operandThatIsUsedLater` looks for one in a finished
+  trace that has such a branch, and the function fails with `NAUT-T011`.
+- **Interpreted functions** have no trace. `ShortCircuitOperand::skip` installs a tracer that ignores every operation
+  (`OperandSkip.cpp`) if the left operand decides, until the operator is called. `Module.hpp` says per call whether the
+  function's module has the option (`InterpretedShortCircuit`). A `val` that makes storage or runs native code on its own
+  has to ask `skipsOperand()`, as `val<Class>` does.
 
 ## Features of the tracer
 
@@ -129,6 +155,9 @@ operand. Everything recorded in between is the right operand.
   that is older than the scope must go through `FlatTrace::addPred` (or be reproduced in `rollback`), and any new table
   that grows while recording must be truncated there**, or a restart leaves stale state. `tracing.forceConstructRestarts`
   runs every construct scope through a restart: use it in the test of any change to this code.
+  Without tags a native loop is not seen to repeat, so two more things restart the scope (`recordAgainWithTags`): a
+  construct that is reached again with the same tag and static state (`constructSnapshot`, whose key leaves out the live
+  values, as every round makes new ones), and more than `MAX_UNTAGGED` records.
   What the author of a loop says about it (`LoopAttributes`) is recorded in `FlatBlock::loop` of the header block and
   written out with the block (`BlockRecord.loop`, 13 §4.3.1). It changes nothing that is recorded otherwise.
   A native loop has no header while its body is recorded, so `annotateLoop` records an operation where it is called

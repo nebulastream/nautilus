@@ -11,9 +11,11 @@
 #include "nautilus/tracing/TracingInterface.hpp"
 #include "nautilus/tracing/TracingStatistics.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
+#include "nautilus/tracing/nir/BranchWalk.hpp"
 #include "nautilus/tracing/nir/FlatTrace.hpp"
 #include "nautilus/tracing/nir/PathExplorer.hpp"
 #include "nautilus/tracing/tag/TagRecorder.hpp"
+#include <array>
 #include <chrono>
 #include <deque>
 #include <list>
@@ -42,6 +44,7 @@ struct NirTraceResult {
 /// and by a merge with `tracing.unwindPausedPasses`. It derives from nothing, so a `catch (const std::exception&)` of
 /// the traced code does not see it.
 struct PausedPass {};
+struct PathCheck;
 
 /**
  * @brief The tracer (docs/plans/nautilus-0.4/01-tracing-frontend.md §6), which records the pre-SSA NIR of a function
@@ -148,12 +151,30 @@ private:
 	TypedValueRef& follow();
 	/// The same, and compares @p operands (a function that returns their hash) with the recorded ones after a merge.
 	template <typename Operands>
-	__attribute__((always_inline)) inline TypedValueRef& follow(Operands&& operands);
+	__attribute__((always_inline)) inline TypedValueRef& follow(Operands&& operands,
+	                                                            const OperandConstants& constants = {});
 	/// Takes @p operation, which is the next one of the recording, after a merge; NONE ends the pass.
 	TypedValueRef& followTo(uint32_t operation);
 	/// Fails (NAUT-T006) if @p operation was recorded with other operands than those with the hash @p operands: the
 	/// merge would drop the ones of this path.
 	void checkOperands(uint32_t operation, uint32_t operands);
+	/// The constant operands that a pass which follows the recording made last, for `follow` to compare: the hash of
+	/// the operands leaves constants out. The index in the reference that `constantOperand` returns then is that of the
+	/// slot.
+	struct FollowedConstant {
+		uint64_t bits;
+		Type type;
+	};
+	std::array<FollowedConstant, 2> followedConstants_ {};
+	uint32_t constantSlot_ = 0;
+	TypedValueRef recordedConstant(Type type, uint64_t bits);
+	/// Compares the constant @p current with the first or second operand of the recorded @p operation. A constant of
+	/// the recording that a merge turned into a variable takes the value of each path, and is not compared.
+	void compareConstant(uint32_t operation, bool isSecond, const FollowedConstant& current);
+	void constantDiffers(uint32_t operation, bool isSecond);
+	/// A pass that goes on after a merge reached @p what where the recorded path did something else, so the merge was
+	/// wrong: fails (NAUT-T007), or without `tracing.checkOperands` pauses the pass.
+	void leaveRecording(const char* what);
 	/// The pass reached recorded operations (`FlatTrace::checkTag` merged). True if it follows them from here to the
 	/// next open branch (`PathExplorer`); otherwise the pass is over, and paused.
 	bool continueAfterMerge();
@@ -173,6 +194,9 @@ private:
 	/// optimistic scope (explicit constructs, 01 §5.2) records its operations without one, which is a snapshot with no
 	/// tag; @p force takes it anyway, for the constructs and regions that are memo keys.
 	Snapshot recordSnapshot(bool force = false);
+	/// The rare cases of an optimistic scope: an operation behind `untaggedEnd_`, and a construct.
+	Snapshot operationWithoutSnapshot();
+	Snapshot constructSnapshot();
 	void runScope(std::function<void()>& body);
 	void traceScopeExit();
 	void initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit, TagRecorder& recorder,
@@ -216,6 +240,10 @@ private:
 	uint32_t destructorCallee(void* destructor);
 	/// Called when the scope that was recording optimistically meets an implicit branch.
 	void requestRestart();
+	/// The same, but leaves the body: called when the pass goes round a native loop, which it might never leave.
+	[[noreturn]] void recordAgainWithTags();
+	/// The records after which a scope without tags is taken for an endless loop.
+	static constexpr uint32_t MAX_UNTAGGED = 1u << 20;
 	/// Takes back everything the optimistic pass recorded and records again with snapshots.
 	void restartScope();
 	NirTracer& acquireChildScope();
@@ -297,6 +325,8 @@ private:
 	bool restart_ = false;
 	bool forcedRestartDone_ = false;
 	std::optional<FlatTrace::Checkpoint> checkpoint_;
+	/// The record behind which an operation of an optimistic scope asks `operationWithoutSnapshot`.
+	uint32_t untaggedEnd_ = MAX_UNTAGGED;
 	/// The loops that are being traced, innermost last (on the session's tracer): where `Break` and `Continue` go. An
 	/// unrolled loop has a frame per iteration, whose `continueBlock` starts the next one.
 	struct LoopFrame {
@@ -333,6 +363,29 @@ private:
 	}
 	/// Finishes the pass like `pause`, and, with `tracing.unwindPausedPasses`, leaves the body of the scope (R4).
 	void pauseAndUnwind();
+	/// The same where the pass is on the recording: the paused body then takes a way through it that leads to its end
+	/// (`FlatTrace::findWay`). False, and nothing happened, if the recording has none yet.
+	bool pauseOnWayOut();
+	/// `followTo` where the pass is over: out of line, and the last call there.
+	TypedValueRef& followNoFurther(uint32_t operation);
+	/// The pass followed as many operations as there are. True if it is paused now, false if it has to follow on.
+	bool stopFollowing();
+	/// Every path from here is recorded and none ends the body. Only an exception can, such as that of a `Return()` in
+	/// an arm of the endless loop, which its own scope caught when it was recorded. Leaves the body like that.
+	[[noreturn]] void leaveEndlessLoop();
+	/// The block that the recording of this scope ends in; `NONE` for a function, which ends in its returns.
+	[[nodiscard]] uint32_t endBlock() const;
+	/// The direction of a branch for a paused pass: that of the way out if the pass is on one, otherwise false, and
+	/// what a `BranchWalk` says once that did not end the body.
+	bool pausedBranch();
+	/// A paused pass meets a region or construct, or a branch it has no direction for: ends one that goes on for ever.
+	void countPaused();
+	/// Leaves the body of a pass that is thrown away, and fails (NAUT-T007) for any other.
+	[[noreturn]] void endPausedPass();
+	/// The start of what is left of the way out of a paused pass.
+	uint32_t wayOut_ = ::nautilus::nir::NONE;
+	uint32_t pausedSteps_ = 0;
+	BranchWalk walk_;
 	/// Ends the pass at an explicit exit, or after a construct that every path leaves with one. The caller throws the
 	/// result, which unwinds to `runScope` of this scope; it throws it itself because the unwinder pays for every
 	/// frame.
@@ -354,15 +407,38 @@ private:
 	bool continueAfterMerge_ = true;
 	/// `tracing.checkOperands` (on the session's tracer).
 	bool checkOperands_ = true;
+	/// `tracing.checkPaths` (on the session's tracer), and the check while it runs the function (NirTracerCheck.cpp).
+	bool checkPaths_ = false;
+	PathCheck* check_ = nullptr;
+	void checkPaths(std::function<void()>& body);
+	/// Runs the body of a construct or region on the path.
+	void runChecked(std::function<void()>& body, ScopeKind kind);
+	bool checkedBranch(const TypedValueRef& condition);
+	/// Goes to the start of a construct or region of the kind @p scope, or to @p target, which @p what leads to; fails
+	/// (NAUT-T007) if the recording has something else there.
+	uint32_t enterChecked(FlatBlock::Scope scope, const char* what);
+	void arriveAt(uint32_t target, const char* what);
+	void checkIf(const TypedValueRef& condition, std::function<void()>& thenArm, std::function<void()>& elseArm);
+	void checkRegion(std::function<void()>& body);
+	void checkLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step);
+	void checkUnrolledLoop(std::function<bool()>& condition, std::function<void()>& body, std::function<void()>& step);
+	void checkLoopCondition(const TypedValueRef& condition);
+	[[noreturn]] void checkLoopExit(bool isBreak);
+	void checkReturn(const TypedValueRef& ref);
 	/// `tracing.shortCircuit` (on the session's tracer).
 	bool shortCircuit_ = true;
 	/// `tracing.requireExplicitControlFlow` (on the session's tracer).
 	bool requireExplicit_ = false;
+	/// Fails with NAUT-T011: the right operand of the `&&` or `||` with the marker @p marker makes a value that is used
+	/// behind the operator (FlatTrace::operandThatIsUsedLater).
+	[[noreturn]] void failUseAfterOperand(uint32_t marker, const FlatTrace& trace) const;
 	/// Fails with NAUT-T010: `traceBool` was reached although `tracing.requireExplicitControlFlow` is set.
 	[[noreturn]] void failImplicitBranch();
 	/// With the option every scope runs once and is recorded without snapshots, except for the keys of the constructs
 	/// and regions. Fails with NAUT-T010 if @p key is recorded: only a native loop gets to one twice.
 	void rejectImplicitLoop(const Snapshot& key) const;
+	/// Fails (NAUT-T001) for a native loop whose condition is no `val`: the operation of @p tag repeats.
+	[[noreturn]] void failConstantLoop(const Tag* tag) const;
 	/// Whether the `&&` or `||` of the marker @p marker evaluates its right operand whatever the left one is: what was
 	/// recorded since the marker is short, cannot fault and has no effect.
 	[[nodiscard]] bool speculatesShortCircuit(uint32_t marker) const;
