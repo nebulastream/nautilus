@@ -315,7 +315,12 @@ using index_type_t = std::common_type_t<bound_type_t<Bounds>...>;
 
 template <typename Index, typename Bound>
 val<Index> toIndex(const Bound& bound) {
-	return static_cast<val<Index>>(static_cast<val<bound_type_t<Bound>>>(bound));
+	using Number = bound_type_t<Bound>;
+	if constexpr (std::is_same_v<Bound, Number> || std::is_same_v<Bound, static_val<Number>>) {
+		return val<Index>(static_cast<Index>(static_cast<Number>(bound))); // converted by C++: no cast in the trace
+	} else {
+		return static_cast<val<Index>>(static_cast<val<Number>>(bound));
+	}
 }
 } // namespace cf_detail
 
@@ -380,6 +385,25 @@ auto last(Range& range) -> decltype(end(range)) {
 	return end(range);
 }
 } // namespace range_access
+
+/// `for (; first != last; ++first) bodyFn(first)`. @p first and @p last belong to the caller.
+template <typename Iterator, typename Sentinel, typename BodyFn>
+void iterate(Iterator& first, const Sentinel& last, BodyFn& bodyFn, const LoopAttributes& attributes) {
+	static_assert(traced_iteration<Iterator, Sentinel>,
+	              "ForEach needs an iterator with `*`, `++` and a `!=` that returns a val<bool>. Where `!=` returns a "
+	              "bool, as for a std::vector, the length is known while tracing: use a C++ loop over a static_val or "
+	              "static_iterable, which is unrolled");
+	auto condFn = [&]() {
+		return first != last;
+	};
+	auto stepFn = [&]() {
+		++first;
+	};
+	auto body = [&]() {
+		bodyFn(first);
+	};
+	loop(condFn, &stepFn, body, attributes);
+}
 } // namespace cf_detail
 
 /**
@@ -397,20 +421,7 @@ template <typename Iterator, typename Sentinel, typename BodyFn>
     requires std::invocable<BodyFn&, Iterator&>
 void ForEach(Iterator first, Sentinel last, BodyFn&& bodyFn, const LoopAttributes& attributes = {}) {
 	cf_detail::requireNoResult<std::invoke_result_t<BodyFn&, Iterator&>>();
-	static_assert(cf_detail::traced_iteration<Iterator, Sentinel>,
-	              "ForEach needs an iterator with `*`, `++` and a `!=` that returns a val<bool>. Where `!=` returns a "
-	              "bool, as for a std::vector, the length is known while tracing: use a C++ loop over a static_val or "
-	              "static_iterable, which is unrolled");
-	auto condFn = [&]() {
-		return first != last;
-	};
-	auto stepFn = [&]() {
-		++first;
-	};
-	auto body = [&]() {
-		bodyFn(first);
-	};
-	cf_detail::loop(condFn, &stepFn, body, attributes);
+	cf_detail::iterate(first, last, bodyFn, attributes);
 }
 
 /**
@@ -428,9 +439,13 @@ template <typename Range, typename BodyFn>
     requires requires(Range& range, BodyFn& body) { body(*cf_detail::range_access::first(range)); }
 void ForEach(Range&& range, BodyFn&& bodyFn, const LoopAttributes& attributes = {}) {
 	cf_detail::requireNoResult<decltype(bodyFn(*cf_detail::range_access::first(range)))>();
-	ForEach(
-	    cf_detail::range_access::first(range), cf_detail::range_access::last(range),
-	    [&](auto& iterator) { bodyFn(*iterator); }, attributes);
+	// in this order, as in C++: both can record operations, and the order of arguments depends on the compiler
+	auto first = cf_detail::range_access::first(range);
+	const auto last = cf_detail::range_access::last(range);
+	auto body = [&](auto& iterator) {
+		bodyFn(*iterator);
+	};
+	cf_detail::iterate(first, last, body, attributes);
 }
 
 /**
