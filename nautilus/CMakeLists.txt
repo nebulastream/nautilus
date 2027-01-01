@@ -17,8 +17,14 @@ add_subdirectory(${PROJECT_SOURCE_DIR}/tools/nir-opt ${CMAKE_CURRENT_BINARY_DIR}
 get_source(nautilus NAUTILUS_SOURCE_FILES)
 
 # Add Library
-# nautilus tracing requires frame-pointers
-target_compile_options(nautilus INTERFACE -fno-omit-frame-pointer)
+# The tracer tells operations apart by their call stack (docs/tracing.md, "Compiler Flags"). It walks the frame pointers,
+# and the calls on both sides of a branch have to stay two calls with return addresses of their own.
+target_compile_options(nautilus INTERFACE
+        -fno-omit-frame-pointer
+        $<$<COMPILE_LANGUAGE:CXX>:-fno-optimize-sibling-calls>
+        $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-fno-crossjumping>
+        "$<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang>:SHELL:-mllvm -enable-tail-merge=false>"
+        "$<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang>:SHELL:-mllvm -simplifycfg-sink-common=false>")
 target_sources(nautilus PRIVATE ${NAUTILUS_SOURCE_FILES})
 target_include_directories(nautilus PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

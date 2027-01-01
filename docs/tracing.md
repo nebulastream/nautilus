@@ -245,6 +245,39 @@ and `tracing.copies.{construct,assign,explicit}`.
 * Many re-runs of one scope are the cost to attack: wrap the independent branches in `region()` or write them with the
   explicit constructs of [control-flow.md](control-flow.md#explicit-control-flow).
 
+## Compiler Flags
+
+The tracer identifies an operation by its call stack and the `static_val`s. Without flags, an optimizing compiler turns
+the same call on both sides of a branch into one, whose arguments differ:
+
+```cpp
+void addUpTo(val<int>& x, int n) {
+    for (val<int> i = 0; i < n; i = i + 1) {
+        x = x + i;
+    }
+}
+void f(val<int>& c, val<int>& x) {
+    if (c > 0) {
+        addUpTo(x, 2);
+    } else {
+        addUpTo(x, 5);   // one call for both: the trace had `n = 2` on both paths
+    }
+}
+```
+
+The operations of both calls then have the same call stack, and the trace that of the first path only. The CMake target
+`nautilus::nautilus` therefore gives these flags to what links it. Code that is built in another way needs them too:
+
+| Compiler | Flags |
+|---|---|
+| all | `-fno-omit-frame-pointer -fno-optimize-sibling-calls` |
+| GCC | `-fno-crossjumping` |
+| Clang | `-mllvm -enable-tail-merge=false -mllvm -simplifycfg-sink-common=false` |
+
+With link-time optimization, the linker generates the code and does not see the flags of the compiler: do not use it for
+traced code. A C++ argument that is kept in a `static_val` in the called function (`static_val<int> bound = n;`) is safe
+with any flags.
+
 ## Limitations and Considerations
 
 **Functions must be deterministic with respect to control flow.** The tracer executes the function exactly once with symbolic arguments. All branches must be reachable through this symbolic execution. If a branch depends on external state (e.g., the current time), the tracer will only see the path taken during the tracing run.

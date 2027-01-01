@@ -14,7 +14,8 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
   walk (`TagRecorder`) up to the frame of `runScope` plus static values, as a
   `Snapshot`. Equal snapshots mean a control-flow merge. One stack has many `Tag`s, a new one per operation: compare
   snapshots, which compare the stacks, never the addresses of tags. The build therefore
-  uses `-fno-omit-frame-pointer`, and inlining differences change traces:
+  uses `-fno-omit-frame-pointer`, and flags that keep the calls on both sides of a branch apart
+  (`docs/tracing.md`, "Compiler Flags"); inlining differences change traces:
   tracing behaves differently at `-O0` (#450, the `debug` preset).
 - **What runs per operation** (`createTag`, `TagMap::find`, `FlatTrace::recordOperation`, `consumeOperation`,
   `acquireValRef`, `ConstPool::intern`) is a leaf function or close to one. Clang saves the registers of a rare path at

@@ -22,6 +22,7 @@ plugin.
 | writes GPU kernels | on a host without a GPU, set `gpu.device=cpu`; the launch then runs the whole grid, not one thread; see [gpu.md, "Coming from 0.3"](gpu.md#coming-from-03) |
 | uses `val_base` | use `val_view` or `any_val`, see [Vals behind val_base](#vals-behind-val_base) |
 | registers intrinsics or IR passes | see [Plugins](#plugins) |
+| compiles traced code without the CMake target `nautilus::nautilus` | add the flags in [tracing.md](tracing.md#compiler-flags) |
 
 ## Conditions
 
