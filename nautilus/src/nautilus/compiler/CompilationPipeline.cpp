@@ -133,7 +133,6 @@ void recordTracingStatistics(CompilationStatistics& statistics, const tracing::T
 		s.set("tracing.unwoundPasses", static_cast<int64_t>(t.unwoundPasses));
 		s.set("tracing.unwindFallbacks", static_cast<int64_t>(t.unwindFallbacks));
 		s.set("tracing.constructs", static_cast<int64_t>(t.constructs));
-		s.set("tracing.constructRestarts", static_cast<int64_t>(t.constructRestarts));
 		s.set("tracing.checkedPaths", static_cast<int64_t>(t.checkedPaths));
 		s.set("tracing.shortCircuits", static_cast<int64_t>(t.shortCircuits));
 	});

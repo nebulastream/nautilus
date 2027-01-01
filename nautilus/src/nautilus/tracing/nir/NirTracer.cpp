@@ -68,7 +68,6 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	checkPaths_ = checkOperands_ && options.getOptionOrDefault("tracing.checkPaths", checkByDefault);
 	shortCircuit_ = options.getOptionOrDefault("tracing.shortCircuit", false);
 	requireExplicit_ = options.getOptionOrDefault("tracing.requireExplicitControlFlow", false);
-	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);
 	loops_.clear();
 	diagnosticsMode_ = diagnosticsMode(options);
 	hotTag_ = lastBranchTag_ = lastTag_ = nullptr;
@@ -117,8 +116,8 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		entryBlock_ = 0;
 		parent_ = nullptr;
 		kind_ = ScopeKind::Function;
-		// without implicit branches no scope runs again, so none needs snapshots
-		optimistic_ = requireExplicit_;
+		controlFlow_ = requireExplicit_ ? ControlFlow::Explicit : ControlFlow::Undecided;
+		firstConstruct_ = nullptr;
 		loops_.clear();
 		try {
 			runScope(wrapperFunc);
@@ -166,8 +165,8 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 			    "NAUT-T002", "path explosion",
 			    "a scope of the traced code ran " + std::to_string(stats_.maxScopeIterations) +
 			        " passes, one per explored path",
-			    "wrap independent branches in region(), write them with If/While/For (nautilus/control_flow.hpp), or "
-			    "use select",
+			    "wrap independent branches in region(), use select, or write the control flow of the function with "
+			    "If/While/For (nautilus/control_flow.hpp)",
 			    nullptr, nullptr));
 			locateHot(result.diagnostics.back());
 		}
@@ -177,7 +176,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 			    "NAUT-T003", "replay share",
 			    "re-runs replayed " + std::to_string(stats_.replayedOperations) + " operations and took " +
 			        std::to_string(static_cast<int>(100 * stats_.rerunMs / passTime)) + "% of the tracing time",
-			    "bound the replay with region(), or write the control flow with If/While/For "
+			    "bound the replay with region(), or write the control flow of the function with If/While/For "
 			    "(nautilus/control_flow.hpp)",
 			    nullptr, nullptr));
 			locateHot(result.diagnostics.back());
@@ -267,11 +266,6 @@ void NirTracer::runScope(std::function<void()>& body) {
 	auto traceIteration = 0;
 	unwindEnabled_ = session_->unwindPaused_;
 	unwindThrown_ = false;
-	restart_ = false;
-	if (optimistic_ && !session_->requireExplicit_) {
-		checkpoint_ = state->trace.checkpoint(entryBlock_);
-	}
-	untaggedEnd_ = (checkpoint_ ? checkpoint_->records : 0) + MAX_UNTAGGED;
 #if defined(__clang__)
 #pragma clang loop unroll(disable)
 #endif
@@ -299,24 +293,11 @@ void NirTracer::runScope(std::function<void()>& body) {
 		if (parent_ == nullptr) {
 			endPass();
 		}
-		if (checkpoint_ && session_->forceRestarts_) {
-			restart_ = true; // the test mode: every optimistic scope starts over once, to exercise the rollback
-		}
-		if (restart_) {
-			restartScope();
-			traceIteration = 0;
-			continue;
-		}
 		if (parent_ != nullptr) {
 			traceScopeExit();
 		}
 		assert(staticVars.empty() && "static variable stack not empty after tracing iteration");
 	}
-	if (checkpoint_) {
-		state->trace.release(*checkpoint_);
-		checkpoint_.reset();
-	}
-	optimistic_ = false;
 	++session_->stats_.scopes;
 	if (static_cast<uint64_t>(traceIteration) > session_->stats_.maxScopeIterations) {
 		session_->hotTag_ = lastBranchTag_;
@@ -378,13 +359,9 @@ bool NirTracer::stopFollowing() {
 	}
 	// twice the recording: a way that visits no operation twice, and one round of a cycle before it
 	if (!state->explorer.extend(2 * state->trace.recs.size())) {
-		leaveEndlessLoop();
+		throw finishPass(); // every path from here is recorded and none ends the body
 	}
 	return false;
-}
-
-void NirTracer::leaveEndlessLoop() {
-	throw finishPass();
 }
 
 bool NirTracer::pausedBranch() {
@@ -419,9 +396,6 @@ void NirTracer::countPaused() {
 }
 
 void NirTracer::endPausedPass() {
-	if (restart_) {
-		leaveEndlessLoop(); // the next pass of the scope records the loop
-	}
 	fail(makeDiagnostic("NAUT-T007", "path leaves its recording",
 	                    "the traced function did something else than what was recorded for the same path, and then "
 	                    "did not end",
@@ -462,50 +436,39 @@ PausedPass NirTracer::finishPass() {
 }
 
 Snapshot NirTracer::recordSnapshot(bool force) {
-	if (optimistic_) [[unlikely]] {
-		if (!force && state->trace.nextId() <= untaggedEnd_) [[likely]] {
+	if (force) {
+		return constructSnapshot();
+	}
+	if (isExplicit()) [[unlikely]] {
+		if (state->trace.nextId() <= session_->untaggedEnd_) [[likely]] {
 			return {};
 		}
-		return force ? constructSnapshot() : operationWithoutSnapshot();
+		return operationWithoutSnapshot();
 	}
 	++session_->stats_.snapshots;
-	if (session_->requireExplicit_) {
-		// the key of a construct, see `rejectImplicitLoop`. Nothing merges, so the condition that is alive here is a
-		// new value in every iteration of a native loop: with the alive values the key would never repeat
-		return {state->tagRecorder.createTag(), hashStaticVector(staticVars)};
-	}
 	return {state->tagRecorder.createTag(), hashStaticVector(staticVars) ^ aliveVars.hash()};
 }
 
 __attribute__((noinline)) Snapshot NirTracer::operationWithoutSnapshot() {
-	if (checkpoint_) {
-		recordAgainWithTags(); // a loop without a construct, which nothing else would notice
-	}
-	if (session_->requireExplicit_) {
-		// The same loop where nothing is recorded again. An operation that repeats is in it: nothing merges here.
-		const Snapshot key {state->tagRecorder.createTag(), hashStaticVector(staticVars) ^ aliveVars.hash()};
-		if (state->trace.tags.find(key) != nir::NONE) {
-			failConstantLoop(key.getTag());
-		}
-		return key;
-	}
-	return {};
-}
-
-__attribute__((noinline)) Snapshot NirTracer::constructSnapshot() {
-	++session_->stats_.snapshots;
-	// The values are no part of the key: without tags, each round of a native loop makes new ones. The same construct
-	// in the same static state is such a loop, which only a recording with tags can close.
-	const Snapshot key {state->tagRecorder.createTag(), hashStaticVector(staticVars)};
-	if (checkpoint_ && state->trace.tags.find(key) != nir::NONE) {
-		recordAgainWithTags();
+	// So many operations that there may be a native loop without an end, which has no construct that would notice. An
+	// operation that repeats is in it: nothing merges here.
+	const Snapshot key {state->tagRecorder.createTag(), hashStaticVector(staticVars) ^ aliveVars.hash()};
+	if (state->trace.tags.find(key) != nir::NONE) {
+		failConstantLoop(key.getTag());
 	}
 	return key;
 }
 
-void NirTracer::recordAgainWithTags() {
-	restart_ = true;
-	throw finishPass();
+__attribute__((noinline)) Snapshot NirTracer::constructSnapshot() {
+	++session_->stats_.snapshots;
+	if (!isExplicit()) { // a region
+		return {state->tagRecorder.createTag(), hashStaticVector(staticVars) ^ aliveVars.hash()};
+	}
+	// Nothing merges, so the condition that is alive here is a new value in every iteration of a native loop: with the
+	// alive values the key would never repeat.
+	const Snapshot key {state->tagRecorder.createTag(), hashStaticVector(staticVars)};
+	rejectImplicitLoop(key);
+	return key;
 }
 
 void NirTracer::checkOperands(uint32_t operation, uint32_t operands) {
@@ -1007,13 +970,8 @@ bool NirTracer::traceBool(TypedValueRef value, double probability) {
 	if (check_ != nullptr) [[unlikely]] {
 		return checkedBranch(value);
 	}
-	if (session_->requireExplicit_) [[unlikely]] {
-		failImplicitBranch();
-	}
-	if (optimistic_) {
-		// an implicit branch in a scope that records without snapshots: the scope starts over with them (01 §5.2)
-		requestRestart();
-		return pausedBranch();
+	if (session_->controlFlow_ != ControlFlow::Implicit) [[unlikely]] {
+		enterImplicit();
 	}
 	auto& trace = state->trace;
 	const bool recording = !isFollowing();
@@ -1055,8 +1013,7 @@ bool NirTracer::traceBool(TypedValueRef value, double probability) {
 	return *direction;
 }
 
-// ---- `&&` and `||`
-// ---------------------------------------------------------------------------------------------------
+// ---- `&&` and `||` ------------------------------------------------------------------------------------------------
 //
 // The operators of `val<T>` are overloads, so C++ evaluates both operands while it traces; what must not happen is that
 // the compiled code does. The left operand tells the tracer when it is done (`traceShortCircuit`, a copy of it: the
@@ -1223,7 +1180,8 @@ std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {
 						return std::nullopt;
 					}
 					if (!trace.findWay(block, endBlock(), Goal::Any)) {
-						leaveEndlessLoop();
+						throw finishPass(); // every path from here is recorded and none ends the body: a loop that
+						                    // never ends
 					}
 				}
 				explorer.setRoute(trace.way);

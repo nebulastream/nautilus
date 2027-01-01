@@ -101,10 +101,9 @@ What to keep in mind when changing the tracer:
 - **Every pass has to bring the body to its end**, also through `while (true) { if (c) break; }`: `NativeLoopExitTest.cpp`.
   A paused pass on the recording takes the directions from it, per branch and not per operation
   (`NirTracer::pauseOnWayOut`, `FlatTrace::findWay`); nothing is kept for this while a pass records or follows. If the
-  recording has no way to the end yet, the pass cannot be paused and follows on, to an open branch or a construct that
-  every path left. If there is none either, `leaveEndlessLoop` leaves the body by an exception. A pass without a
-  recording (one that `requestRestart` throws away, or that left it) asks a `BranchWalk` (`nir/BranchWalk.hpp`), after a
-  few branches answered `false`.
+  recording has no way to the end yet, the pass cannot be paused and follows on, to an open branch. If there is none
+  either, the loop never ends, and the tracer leaves the body by an exception (`finishPass`). A pass that left its recording
+  asks a `BranchWalk` (`nir/BranchWalk.hpp`), after a few branches answered `false`.
 - A pass that took both sides of a branch goes to the nearest open branch it can get to (`PathExplorer::setRoute`), and
   is paused if there is none.
 - `tracing.continueAfterMerge=false` ends passes at their first merge; the fuzzer compares both.
@@ -129,8 +128,6 @@ operand. Everything recorded in between is the right operand.
   `FlatTrace::atBranch` is false at such a `condbr`.
 - A right operand with a native branch reaches `traceShortCircuitEnd` once per path. The first splits; the others only
   assign the marker and record on until their snapshot is a recorded one, like any two paths.
-- The split truncates and appends to a block that may be older than an open checkpoint, with records that are newer than
-  it, so `FlatTrace::rollback` undoes it. `ShortCircuitTracingTest.cpp` runs it with `tracing.forceConstructRestarts`.
 - A value that is made in the split operand and used behind the join does not dominate its use. Temporaries do that:
   C++ destroys them at the end of the full expression. `FlatTrace::operandThatIsUsedLater` looks for one in a finished
   trace that has such a branch, and the function fails with `NAUT-T011`.
@@ -147,34 +144,32 @@ operand. Everything recorded in between is the right operand.
   catches; a body that returns after the throw swallowed it (`tracing.unwindFallbacks`). Every place that finishes a pass
   calls `pauseAndUnwind`, except `traceScopeExit`, which runs after the body. A region or construct in a replay is found
   by its entry block (`FlatTrace::seekBlock`, `FlatBlock::scopeExit`), not by a snapshot.
+- **One kind of control flow per function** (`NirTracer::ControlFlow`, on the session's tracer, reset per function). A
+  function starts `Undecided`; `traceBool` makes it `Implicit` (`enterImplicit`), `traceIf`, `traceLoop` and a `Return`
+  make it `Explicit` (`enterExplicit`), and the other kind then fails with `NAUT-T010`. Regions are part of their function.
+  `tracing.requireExplicitControlFlow` starts every function as `Explicit`. So the two mechanisms never meet: only an
+  implicit function is run again, and only an explicit one has construct scopes. Keep it that way: nothing in the
+  constructs has to handle a replay, and nothing that was recorded is ever taken back.
 - **Explicit constructs (`control_flow.hpp`).** `traceIf`/`traceLoop` run the arms, header, body and step as child scopes
-  (`runConstructScope`, kinds in `ScopeKind`) between blocks the construct creates; the construct is memoized by its entry
-  block like a region. A construct scope is *optimistic*: `recordSnapshot()` returns the tag-less snapshot (which
-  `TagMap` ignores) until `traceBool` meets a native branch, then `requestRestart` -> `restartScope` rolls the
-  `FlatTrace` back to the checkpoint taken in `runScope` (`FlatTrace::checkpoint/rollback`). **Any new append to a block
-  that is older than the scope must go through `FlatTrace::addPred` (or be reproduced in `rollback`), and any new table
-  that grows while recording must be truncated there**, or a restart leaves stale state. `tracing.forceConstructRestarts`
-  runs every construct scope through a restart: use it in the test of any change to this code.
-  Without tags a native loop is not seen to repeat, so two more things restart the scope (`recordAgainWithTags`): a
-  construct that is reached again with the same tag and static state (`constructSnapshot`, whose key leaves out the live
-  values, as every round makes new ones), and more than `MAX_UNTAGGED` records.
+  (`runConstructScope`, kinds in `ScopeKind`) between blocks the construct creates, once each. `recordSnapshot()` returns
+  the tag-less snapshot, which `TagMap` ignores, from the first construct on. Only constructs and regions take a snapshot,
+  their key: call stack and static values, without the alive values. A key that is met twice is a native loop around the
+  construct and fails (`rejectImplicitLoop`); without this check `while (true) { If(c, Return) }` would be traced forever.
+  In a function that is not implicit every pass is the first, so a merge can only be a constant loop (`NAUT-T001`).
+  Without tags a native loop over operations alone is not seen to repeat, so after `MAX_UNTAGGED` records every operation
+  takes a tag again (`operationWithoutSnapshot`), and one that repeats fails with `NAUT-T001`. The C API has no such limit.
   What the author of a loop says about it (`LoopAttributes`) is recorded in `FlatBlock::loop` of the header block and
   written out with the block (`BlockRecord.loop`, 13 §4.3.1). It changes nothing that is recorded otherwise.
   A native loop has no header while its body is recorded, so `annotateLoop` records an operation where it is called
-  (`loop.attributes`, pre-SSA only), which merges, replays and rolls back like every other one. The conversion finds
+  (`loop.attributes`, pre-SSA only), which merges and replays like every other one. The conversion finds
   the loop: the tracer never decides which loop a block is in.
-- **Unrolled loops** (`traceUnrolledLoop`: `StaticFor`, `StaticForEach`) are one construct, memoized like the others, with
-  a scope of kind `LoopBody` and a `LoopFrame` per iteration. `Continue` goes to the entry block of the next iteration and
-  `Break` to the exit of the construct. The condition and the step are C++ that runs in the enclosing scope and records
-  nothing. The iterations need no `static_val`, since each has a tag recorder of its own. Nothing is unrolled behind an
-  iteration that every path leaves. The conversion removes the blocks between the iterations.
-- **Explicit control flow only** (`tracing.requireExplicitControlFlow`). `traceBool` fails (`NAUT-T010`), so every scope,
-  the function and regions included, is optimistic, runs once and needs no checkpoint. Only constructs and regions take a
-  snapshot, their key: call stack and static values, without the alive values. A key that is met twice is a native loop
-  around the construct and fails (`rejectImplicitLoop`); without this check `while (true) { If(c, Return) }` would be
-  traced forever.
-- **The C API records without tracing** (`nir/ModuleRecorder.*`): `FunctionRecorder` drives a `NirTracer` whose function scope is
-  optimistic, and opens and closes the constructs itself with the helpers of `traceIf`/`traceLoop` (`emitBranch`, `jumpTo`).
+- **Unrolled loops** (`traceUnrolledLoop`: `StaticFor`, `StaticForEach`) are one construct like the others, so they make the
+  function explicit, with a scope of kind `LoopBody` and a `LoopFrame` per iteration. `Continue` goes to the entry block of
+  the next iteration and `Break` to the exit of the construct. The condition and the step are C++ that runs in the
+  enclosing scope and records nothing. The iterations need no `static_val`, since each has a tag recorder of its own.
+  Nothing is unrolled behind an iteration that every path leaves. The conversion removes the blocks between the iterations.
+- **The C API records without tracing** (`nir/ModuleRecorder.*`): `FunctionRecorder` drives a `NirTracer` whose control flow is
+  explicit, and opens and closes the constructs itself with the helpers of `traceIf`/`traceLoop` (`emitBranch`, `jumpTo`).
   A change to the records those emit is a change to both; `nautilus-c-api-tests` covers the recorder.
 - **Non-local exits** record the destructor calls of the owned values above the loop frame's depth (`emitExitDestructors`),
   then a jump (`Break`, `Continue`) or `ret` (`Return`), and pause the pass. They never touch `activeDestructors`.

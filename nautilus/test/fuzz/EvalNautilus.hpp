@@ -37,6 +37,42 @@ namespace nautilus::fuzz {
 template <typename T>
 using TracedValue = val<T>;
 
+/// How the traced function that is evaluated writes its control flow: with native C++, or with the explicit constructs
+/// of nautilus/control_flow.hpp. A function has to choose one of them (NAUT-T010), so every conditional node of this
+/// file asks `explicitControlFlow`. Derived from the program, so every backend traces the same shape; a function that
+/// the program calls (OutlinedFunctions) chooses for itself.
+class ControlFlowScope {
+public:
+	/// For the kernel of @p ast.
+	explicit ControlFlowScope(const Ast& ast) : ControlFlowScope(chosenFor(ast)) {
+	}
+	/// For the function of the node @p idx of @p ast.
+	ControlFlowScope(const Ast& ast, int idx) : ControlFlowScope(chosenFor(ast) != ((idx & 2) != 0)) {
+	}
+	~ControlFlowScope() {
+		current() = outer_;
+	}
+	ControlFlowScope(const ControlFlowScope&) = delete;
+	ControlFlowScope& operator=(const ControlFlowScope&) = delete;
+
+	static bool& current() {
+		static thread_local bool isExplicit = false;
+		return isExplicit;
+	}
+
+private:
+	explicit ControlFlowScope(bool isExplicit) : outer_(std::exchange(current(), isExplicit)) {
+	}
+	static bool chosenFor(const Ast& ast) {
+		return (static_cast<size_t>(ast.root + 1) * 7 + ast.nodes.size()) % 2 != 0;
+	}
+	bool outer_;
+};
+
+inline bool explicitControlFlow() {
+	return ControlFlowScope::current();
+}
+
 /// A kernel's logical value-domain arguments (the AST's Kind::Param domain),
 /// sized to whatever arity the current signature shape uses -- independent of
 /// the concrete kernel signature the harness compiles the AST into (which may
@@ -95,6 +131,20 @@ TracedValue<To> clampFloatToIntTraced(TracedValue<From> v) {
 		}
 	}
 	TracedValue<To> r(To(0));
+	if (explicitControlFlow()) {
+		If(v == v, [&] {
+			If(
+			    v < TracedValue<From>(loLimitInclusive<From, To>()),
+			    [&] { r = TracedValue<To>(std::numeric_limits<To>::min()); },
+			    [&] {
+				    If(
+				        v >= TracedValue<From>(hiLimitExclusive<From, To>()),
+				        [&] { r = TracedValue<To>(std::numeric_limits<To>::max()); },
+				        [&] { r = static_cast<TracedValue<To>>(v); });
+			    });
+		});
+		return r;
+	}
 	if (v != v) { // NaN test; val<T> has no isnan(), but NaN != NaN is well-defined IEEE754
 		r = TracedValue<To>(To(0));
 	} else if (v < TracedValue<From>(loLimitInclusive<From, To>())) {
@@ -265,13 +315,6 @@ struct TracedEvalContext {
 	std::vector<PtrEvalResult<T>> ptrVars;
 	val<T*> basePtr;
 	val<T*> lastPtr; // basePtr + (BUFFER_ELEMS - 1), precomputed once
-	/// Which If/Loop/While nodes are written with the explicit constructs of nautilus/control_flow.hpp instead of
-	/// native control flow: 0 none, 1 all, 2 the nodes with an odd index (mixed with native ones, which also nest in
-	/// the arms). Derived from the program, so every backend traces the same shape.
-	int explicitMode = 0;
-	[[nodiscard]] bool useExplicit(int idx) const {
-		return explicitMode == 1 || (explicitMode == 2 && (idx & 1) != 0);
-	}
 	/// Whether the Loop node counts in 64 bits instead of 32: the counter of a loop over memory is a `val<size_t>` as
 	/// often as an `int`, and strength reduction (`ir.enableStrengthReduction`) only looks at the 64-bit one.
 	[[nodiscard]] static bool wideCounter(int idx) {
@@ -431,11 +474,10 @@ private:
 
 /// The state of a new evaluation, of the kernel or of an outlined function.
 template <typename T>
-TracedEvalContext<T> makeEvalContext(const Ast& ast, val<T*> basePtr, OutlinedFunctions<T>* outlined) {
+TracedEvalContext<T> makeEvalContext(val<T*> basePtr, OutlinedFunctions<T>* outlined) {
 	TracedEvalContext<T> ctx;
 	ctx.basePtr = basePtr;
 	ctx.lastPtr = basePtr + static_cast<int32_t>(BUFFER_ELEMS - 1);
-	ctx.explicitMode = static_cast<int>((static_cast<size_t>(ast.root + 1) * 7 + ast.nodes.size()) % 3);
 	ctx.outlined = outlined;
 	return ctx;
 }
@@ -444,7 +486,8 @@ template <typename T>
 std::unique_ptr<NautilusFunction<typename OutlinedFunctions<T>::Body>> OutlinedFunctions<T>::makeFunction(int idx) {
 	Body body = [this, idx](val<T*> basePtr, val<T> a, val<T> b, val<T> c, val<T> d) -> val<T> {
 		const std::array<TracedValue<T>, MAX_ARGS> args {a, b, c, d};
-		auto ctx = makeEvalContext<T>(ast_, basePtr, this);
+		const ControlFlowScope controlFlow(ast_, idx);
+		auto ctx = makeEvalContext<T>(basePtr, this);
 		ctx.outlinedRoot = idx;
 		return evalNautilusGeneric<T>(ast_, idx, std::span<const TracedValue<T>>(args.data(), numArgs_), ctx);
 	};
@@ -476,17 +519,16 @@ PtrEvalResult<T> evalNautilusPtrExtended(const Ast& ast, const Node& n, std::spa
 		return q;
 	case Kind::PtrVarStep: {
 		PtrEvalResult<T> result = q;
-		if (stepIsDecrement(n.imm)) {
-			if (q.index > 0) {
-				q.index--;
-				if (stepIsPostfix(n.imm)) {
-					result.ptr = q.ptr--;
-				} else {
-					result.ptr = --q.ptr;
-					result.index = q.index;
-				}
+		const auto decrement = [&] {
+			q.index--;
+			if (stepIsPostfix(n.imm)) {
+				result.ptr = q.ptr--;
+			} else {
+				result.ptr = --q.ptr;
+				result.index = q.index;
 			}
-		} else if (q.index < BUFFER_ELEMS - 1) {
+		};
+		const auto increment = [&] {
 			++q.index;
 			if (stepIsPostfix(n.imm)) {
 				result.ptr = q.ptr++;
@@ -494,6 +536,19 @@ PtrEvalResult<T> evalNautilusPtrExtended(const Ast& ast, const Node& n, std::spa
 				result.ptr = ++q.ptr;
 				result.index = q.index;
 			}
+		};
+		if (explicitControlFlow()) {
+			if (stepIsDecrement(n.imm)) {
+				If(q.index > 0, decrement);
+			} else {
+				If(q.index < BUFFER_ELEMS - 1, increment);
+			}
+		} else if (stepIsDecrement(n.imm)) {
+			if (q.index > 0) {
+				decrement();
+			}
+		} else if (q.index < BUFFER_ELEMS - 1) {
+			increment();
 		}
 		return result;
 	}
@@ -661,7 +716,7 @@ TracedValue<T> evalNautilusLoop(const Ast& ast, int idx, std::span<const TracedV
 	val<Counter> trips = clampTripCountTraced<T, Counter>(rawCount);
 	CarriedValue<T> acc(evalNautilusGeneric<T>(ast, n.kid[1], args, ctx));
 	ctx.signalStack.push_back(TracedLoopSignal<T> {});
-	if (ctx.useExplicit(idx)) {
+	if (explicitControlFlow()) {
 		For(val<Counter>(0), trips, [&](val<Counter> i) {
 			ctx.loopStack.push_back(TracedLoopFrame<T> {static_cast<TracedValue<T>>(i), acc.get(idx), i});
 			acc.set(evalNautilusGeneric<T>(ast, n.kid[2], args, ctx));
@@ -890,10 +945,34 @@ TracedValue<T> combineFieldsTraced(const TracedValue<T>& a, const TracedValue<T>
 template <typename Function, typename T>
 TracedValue<T> callIndirectTraced(const TracedValue<T>& choice, const TracedValue<T>& a, const TracedValue<T>& b) {
 	val<Function> callee = static_cast<Function>(&calleeMin<T>);
-	if (choice != TracedValue<T>(T(0))) {
+	if (explicitControlFlow()) {
+		If(choice != TracedValue<T>(T(0)), [&] { callee = val<Function>(static_cast<Function>(&calleeMix<T>)); });
+	} else if (choice != TracedValue<T>(T(0))) {
 		callee = val<Function>(static_cast<Function>(&calleeMix<T>));
 	}
 	return callee(a, b);
+}
+
+/// The loop of a Kind::ColumnLoop over @p rows, and a condition in its body.
+template <typename Body>
+void eachRow(const val<int64_t>& rows, Body body) {
+	if (explicitControlFlow()) {
+		For(val<int64_t>(0), val<int64_t>(rows), [&](const val<int64_t>& i) { body(i); });
+		return;
+	}
+	for (val<int64_t> i = 0; i < rows; i = i + 1) {
+		body(i);
+	}
+}
+template <typename Then>
+void whenRow(const val<bool>& condition, Then then) {
+	if (explicitControlFlow()) {
+		If(condition, then);
+		return;
+	}
+	if (condition) {
+		then();
+	}
 }
 
 /// Kind::ColumnLoop, written as a kernel over columns is.
@@ -904,45 +983,43 @@ TracedValue<T> columnLoopTraced(const Node& n, const PtrEvalResult<T>& p, const 
 	const Kind op = opOf(n.imm);
 	switch (static_cast<ColumnLoopOp>(varOf(n.imm))) {
 	case ColumnLoopOp::Update:
-		for (val<int64_t> i = 0; i < rows; i = i + 1) {
+		eachRow(rows, [&](const val<int64_t>& i) {
 			const val<T&> target = p.ptr[i];
 			assignTraced<T>(op, target, x);
-		}
+		});
 		return x;
 	case ColumnLoopOp::Transform:
-		for (val<int64_t> i = 0; i < rows; i = i + 1) {
+		eachRow(rows, [&](const val<int64_t>& i) {
 			TracedValue<T> row = q.ptr[i];
 			assignTraced<T>(op, row, x);
 			p.ptr[i] = row;
-		}
+		});
 		return x;
 	case ColumnLoopOp::SumIf: {
 		TracedValue<T> acc = x;
-		for (val<int64_t> i = 0; i < rows; i = i + 1) {
+		eachRow(rows, [&](const val<int64_t>& i) {
 			const TracedValue<T> row = q.ptr[i];
-			if (row < x) {
-				acc = acc + row;
-			}
-		}
+			whenRow(row < x, [&] { acc = acc + row; });
+		});
 		return acc;
 	}
 	case ColumnLoopOp::SumSelect: {
 		TracedValue<T> acc = x;
-		for (val<int64_t> i = 0; i < rows; i = i + 1) {
+		eachRow(rows, [&](const val<int64_t>& i) {
 			const TracedValue<T> row = q.ptr[i];
 			acc = select(row < x, TracedValue<T>(acc + row), acc);
-		}
+		});
 		return acc;
 	}
 	default: { // Append
 		val<int64_t> count = 0;
-		for (val<int64_t> i = 0; i < rows; i = i + 1) {
+		eachRow(rows, [&](const val<int64_t>& i) {
 			const TracedValue<T> row = q.ptr[i];
-			if (row < x) {
+			whenRow(row < x, [&] {
 				p.ptr[count] = row;
 				count = count + 1;
-			}
-		}
+			});
+		});
 		return static_cast<TracedValue<T>>(count);
 	}
 	}
@@ -1214,7 +1291,7 @@ TracedValue<T> evalNautilusExtended(const Ast& ast, int idx, std::span<const Tra
 	case Kind::TruthIf: {
 		TracedValue<T> c = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
 		TracedValue<T> result = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
-		if (ctx.useExplicit(idx)) {
+		if (explicitControlFlow()) {
 			If(static_cast<val<bool>>(c), [&] { result = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx); });
 			return result;
 		}
@@ -1304,7 +1381,7 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 		CarriedValue<T> result(evalNautilusGeneric<T>(ast, n.kid[2], args, ctx));
 		val<bool> cond = c != TracedValue<T>(T(0));
 		applyProbabilityHint<T>(n, cond);
-		if (ctx.useExplicit(idx)) {
+		if (explicitControlFlow()) {
 			If(cond, [&] { result.set(evalNautilusGeneric<T>(ast, n.kid[1], args, ctx)); });
 			return result.get(idx);
 		}
@@ -1335,7 +1412,7 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 	case Kind::While: {
 		CarriedValue<T> acc(evalNautilusGeneric<T>(ast, n.kid[0], args, ctx));
 		ctx.signalStack.push_back(TracedLoopSignal<T> {});
-		if (ctx.useExplicit(idx)) {
+		if (explicitControlFlow()) {
 			val<int32_t> trips = 0;
 			While([&] { return trips < val<int32_t>(LOOP_MAX_TRIPS); },
 			      [&] {
@@ -1386,6 +1463,13 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 	// breakable loop's real val<bool> signal is set instead.
 	case Kind::LoopBreak: {
 		TracedValue<T> c = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+		if (explicitControlFlow()) {
+			TracedValue<T> result = ctx.loopStack.back().acc;
+			If(
+			    c != TracedValue<T>(T(0)), [&] { ctx.signalStack.back().breakRequested = val<bool>(true); },
+			    [&] { result = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx); });
+			return result;
+		}
 		if (c != TracedValue<T>(T(0))) {
 			ctx.signalStack.back().breakRequested = val<bool>(true);
 			return ctx.loopStack.back().acc;
@@ -1396,6 +1480,13 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 	// the continue signal instead.
 	case Kind::LoopContinue: {
 		TracedValue<T> c = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+		if (explicitControlFlow()) {
+			TracedValue<T> result = ctx.loopStack.back().acc;
+			If(
+			    c != TracedValue<T>(T(0)), [&] { ctx.signalStack.back().continueRequested = val<bool>(true); },
+			    [&] { result = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx); });
+			return result;
+		}
 		if (c != TracedValue<T>(T(0))) {
 			ctx.signalStack.back().continueRequested = val<bool>(true);
 			return ctx.loopStack.back().acc;
@@ -1689,7 +1780,8 @@ inline bool injectFault() {
 template <typename T>
 TracedValue<T> evalNautilus(const Ast& ast, val<T*> basePtr, std::span<const TracedValue<T>> args,
                             detail::OutlinedFunctions<T>* outlined = nullptr) {
-	auto ctx = detail::makeEvalContext<T>(ast, basePtr, outlined);
+	const ControlFlowScope controlFlow(ast);
+	auto ctx = detail::makeEvalContext<T>(basePtr, outlined);
 	if (usesVars(ast)) {
 		ctx.vars.reserve(NUM_VARS);
 		for (static_val<int> i = 0; i < NUM_VARS; ++i) {
@@ -1775,7 +1867,9 @@ struct TracedEnumEvaluator {
 			return select(condition, val<E>(E(1)), E(0));
 		}
 		val<E> result(E(0));
-		if (condition) {
+		if (explicitControlFlow()) {
+			If(condition, [&] { result = val<E>(E(1)); });
+		} else if (condition) {
 			result = val<E>(E(1));
 		}
 		return result;
@@ -1825,7 +1919,9 @@ struct TracedEnumEvaluator {
 		case Kind::If: {
 			val<E> c = eval(n.kid[0]);
 			val<E> result = eval(n.kid[2]);
-			if (c != E(0)) {
+			if (explicitControlFlow()) {
+				If(c != E(0), [&] { result = eval(n.kid[1]); });
+			} else if (c != E(0)) {
 				result = eval(n.kid[1]);
 			}
 			return result;
@@ -1864,6 +1960,7 @@ struct TracedEnumEvaluator {
 
 template <typename E, typename Element>
 val<E> evalNautilusEnum(const Ast& ast, val<Element*> basePtr, const TracedArgs<E, ENUM_NUM_PARAMS>& args) {
+	const ControlFlowScope controlFlow(ast);
 	detail::TracedEnumEvaluator<E, Element> evaluator {ast, args, basePtr, {}};
 	if (usesVars(ast)) {
 		evaluator.vars.reserve(NUM_VARS);

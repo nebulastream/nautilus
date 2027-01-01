@@ -52,7 +52,6 @@ TEST_CASE("ForEach is recorded once, a native loop over the range is not", "[exp
 	CHECK(forEach.constructs == 1);
 	CHECK(forEach.replayedOperations == 0);
 	CHECK(forEach.pausedOperations == 0);
-	CHECK(forEach.constructRestarts == 0);
 }
 
 TEST_CASE("ForEach passes on the attributes of its loop", "[explicit-control-flow]") {

@@ -215,8 +215,8 @@ evaluated whatever the left operand is, and the operator is an `and` or `or` of 
 assignments to variables and control flow in the right operand, or more than a handful of operations, make it a branch.
 `tracing.shortCircuits` in the statistics counts those.
 
-The operators are no native branches, so they work with `If`, `While` and `For`, and with
-[`tracing.requireExplicitControlFlow`](control-flow.md#explicit-control-flow).
+The operators are no native branches, so they work in functions with `If`, `While` and `For`
+([control-flow.md](control-flow.md#one-kind-of-control-flow-per-function)).
 
 What to know:
 

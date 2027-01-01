@@ -32,10 +32,11 @@
  *   StaticForEach(columns, [&](const Column& column) { ... });
  * @endcode
  *
- * Each construct emits its blocks directly. The arms, the loop header, the body and the step are scopes of their own,
- * as a `region()` body is, so they can be mixed with native control flow: a native `if` inside an arm replays only that
- * arm, and a native `if` outside a construct skips it when the enclosing function runs again. A function written
- * entirely with these constructs traces in one pass.
+ * Each construct emits its blocks directly, and the function is traced in one pass. That works only without native
+ * branches, so a function uses one kind of control flow: a native `if`, `for`, `while` or `?:` on a `val` and a
+ * construct (or `Return`) in the same traced function are an error (NAUT-T010), also if one of them is in a `region()`
+ * or in a helper. A `NautilusFunction` is traced on its own and can use the other kind. `select`, `&&`, `||` and loops
+ * over a `static_val` are not native branches.
  *
  * `Break()` and `Continue()` leave the innermost explicit loop, and `Return(v)` leaves the function. C++ `break` and
  * `return` cannot do that from a lambda: a `return;` only ends the lambda, which is the end of the arm or, in a loop
@@ -501,16 +502,14 @@ concept static_iteration = requires(Iterator& iterator, const Sentinel& last) {
  *
  * For a count that C++ knows when the function is traced, such as the number of columns. It stands for
  * `for (static_val<T> i = begin; i < end; i += step)`, with two differences. `Break()` and `Continue()` work in it, and
- * an iteration is a scope of its own, as the body of `For` is: a native `if` in it is explored per iteration, not per
- * combination with the code around it, and a `val` created in the body must not outlive it. Use the C++ loop to collect
- * `val`s in a container.
+ * an iteration is a scope of its own, as the body of `For` is: a `val` created in the body must not outlive it. Use the
+ * C++ loop to collect `val`s in a container.
  *
  * @param begin The first index: an integer of C++ or a `static_val`, like @p end and @p step. The index has their
  * common type.
  * @param end The index to stop in front of.
  * @param step What to add after each iteration, greater than 0 (a RuntimeException otherwise).
- * @param bodyFn Callable emitting the loop body, called with the index as an integer of C++. It runs again for every
- * path through it, so it must not change C++ variables declared outside.
+ * @param bodyFn Callable emitting the loop body, called with the index as an integer of C++.
  */
 template <typename Begin, typename End, typename Step, typename BodyFn>
 void StaticFor(const Begin& begin, const End& end, const Step& step, BodyFn&& bodyFn) {
@@ -559,8 +558,7 @@ void StaticFor(const Begin& begin, const End& end, BodyFn&& bodyFn) {
  * view.
  *
  * @param range The range. The body must not change its length.
- * @param bodyFn Callable emitting the loop body, called with the element. Like that of `StaticFor`, it runs again for
- * every path through it.
+ * @param bodyFn Callable emitting the loop body, called with the element.
  */
 template <typename Range, typename BodyFn>
     requires requires(Range& range, BodyFn& body) { body(*cf_detail::range_access::first(range)); }

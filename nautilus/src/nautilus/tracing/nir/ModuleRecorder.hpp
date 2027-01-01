@@ -22,8 +22,8 @@ class ModuleRecorder;
  * (docs/plans/nautilus-0.4/09-c-api.md §1.1).
  *
  * This is the foundation of the C API: `If`, `While`, `For`, `Break`, `Continue` and `Return` of
- * `nautilus/control_flow.hpp` without the callable that they run. The operations go through a `NirTracer` that records
- * optimistically, as the scopes of the C++ constructs do: one pass, no snapshot, no frame walk, no replay. The
+ * `nautilus/control_flow.hpp` without the callable that they run. The operations go through a `NirTracer` whose control
+ * flow is explicit, as a C++ function with those constructs is: one pass, no snapshot, no frame walk, no replay. The
  * constructs emit the same records as the C++ ones.
  *
  * The recorder does not check its caller: types, scopes and the nesting of the constructs are the C API's to verify.

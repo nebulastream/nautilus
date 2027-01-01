@@ -92,7 +92,7 @@ val<int64_t> guardedCall(val<int64_t> x) {
 	return r;
 }
 
-// In the scopes of explicit constructs and regions, which record without snapshots until they meet a native branch.
+// The same conditions in explicit constructs, which record without snapshots, and in native control flow.
 val<int64_t> inConstructs(val<int64_t> x, val<int64_t> y) {
 	val<int64_t> r = 0;
 	If(
@@ -104,11 +104,28 @@ val<int64_t> inConstructs(val<int64_t> x, val<int64_t> y) {
 	val<int64_t> i = 0;
 	While([&] { return i < 4 && (i == 0 || y / i != 3); },
 	      [&] {
-		      if (x > i && (y != i && x / (y - i) > 0)) {
-			      r += 10;
-		      }
+		      If(x > i && (y != i && x / (y - i) > 0), [&] { r += 10; });
 		      i += 1;
 	      });
+	region([&] { If(y != 0 && x / y == 1, [&] { r += 100; }); });
+	return r;
+}
+
+val<int64_t> inNativeControlFlow(val<int64_t> x, val<int64_t> y) {
+	val<int64_t> r = 0;
+	if (x != 0 && y / x > 2) {
+		r += 1;
+	} else {
+		val<bool> inner = y != 0 && x / y > 2;
+		if (inner || (x != 1 && y / (x - 1) == 4)) {
+			r += 2;
+		}
+	}
+	for (val<int64_t> i = 0; i < 4 && (i == 0 || y / i != 3); i += 1) {
+		if (x > i && (y != i && x / (y - i) > 0)) {
+			r += 10;
+		}
+	}
 	region([&] {
 		if (y != 0 && x / y == 1) {
 			r += 100;
@@ -117,7 +134,7 @@ val<int64_t> inConstructs(val<int64_t> x, val<int64_t> y) {
 	return r;
 }
 
-int64_t inConstructsExpected(int64_t x, int64_t y) {
+int64_t inControlFlowExpected(int64_t x, int64_t y) {
 	int64_t r = 0;
 	if (x != 0 && y / x > 2) {
 		r += 1;
@@ -205,24 +222,19 @@ TEST_CASE("tracing.shortCircuit=false evaluates both operands of && and ||") {
 	}
 }
 
-TEST_CASE("&& and || in explicit constructs and regions") {
-	// with and without a restart of every scope that records without snapshots, which takes back a split block
-	const bool restarts = GENERATE(false, true);
+TEST_CASE("&& and || in explicit constructs, native control flow and regions") {
+	auto* const function = GENERATE(inConstructs, inNativeControlFlow);
 	testing::forEachBackend(
-	    [](NautilusEngine& engine) {
-		    auto compiled = engine.registerFunction(inConstructs);
+	    [&](NautilusEngine& engine) {
+		    auto compiled = engine.registerFunction(function);
 		    for (int64_t x = -3; x < 12; ++x) {
 			    for (int64_t y = -3; y < 12; ++y) {
 				    CAPTURE(x, y);
-				    REQUIRE(compiled(x, y) == inConstructsExpected(x, y));
+				    REQUIRE(compiled(x, y) == inControlFlowExpected(x, y));
 			    }
 		    }
 	    },
-	    false,
-	    [&](Options& options) {
-		    options.setOption("tracing.shortCircuit", true);
-		    options.setOption("tracing.forceConstructRestarts", restarts);
-	    });
+	    false, [](Options& options) { options.setOption("tracing.shortCircuit", true); });
 }
 
 } // namespace nautilus::engine

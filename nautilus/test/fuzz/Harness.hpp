@@ -99,10 +99,6 @@ inline std::vector<Config> configs() {
 		// them one by one (nir-inline, nir-licm, nir-strength-reduction), which names the pass at fault. This is the
 		// soak of a pass before its default flips: a new pass goes into nirPasses.
 		result.push_back({backend, "nir-passes", nirPasses});
-		// Every scope of an explicit construct (If/Loop/While nodes the program writes with nautilus/control_flow.hpp)
-		// starts over once, so the rollback of what it recorded optimistically is exercised by every construct.
-		result.push_back({backend, "force-construct-restarts",
-		                  [](engine::Options& o) { o.setOption("tracing.forceConstructRestarts", true); }});
 		// One branch per pass, as before tracing.continueAfterMerge: the recording may not depend on how many branches
 		// a pass explores.
 		result.push_back({backend, "one-branch-per-pass",
@@ -853,6 +849,7 @@ std::vector<Finding> checkOneMixed(ByteReader& reader, bool extended) {
 			auto engine = makeEngine(cfg.backend, cfg.tweak);
 			std::function<MixedKernelSignature<T>> kernel = [&ast, &outlined](val<T*> mem, val<S> p0, val<T> p1,
 			                                                                  val<T> p2) {
+				const ControlFlowScope controlFlow(ast);
 				TracedArgs<T, N> traced {convertClampedTraced<S, T>(p0), p1, p2};
 				return evalNautilus<T>(ast, mem, traced, &outlined);
 			};
@@ -925,6 +922,7 @@ std::vector<Finding> checkOneNarrowReturn(ByteReader& reader, bool extended) {
 			auto engine = makeEngine(cfg.backend, cfg.tweak);
 			std::function<NarrowReturnKernelSignature<T>> kernel = [&ast, &outlined](val<T*> mem, val<T> a, val<T> b,
 			                                                                         val<T> c) {
+				const ControlFlowScope controlFlow(ast);
 				TracedArgs<T, N> traced {a, b, c};
 				TracedValue<T> result = evalNautilus<T>(ast, mem, traced, &outlined);
 				return convertClampedTraced<T, NarrowReturnType>(result);

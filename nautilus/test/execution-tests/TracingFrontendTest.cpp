@@ -106,11 +106,15 @@ val<int64_t> leavesRecordingBeforeLoop(val<int64_t> x) {
 	return r;
 }
 
-/// The same, with more constructs before the loop than a paused pass answers branches without looking at them.
-val<int64_t> leavesRecordingBeforeConstructs(val<int64_t> x) {
+/// The same, with more regions before the loop than a paused pass answers branches without looking at them.
+val<int64_t> leavesRecordingBeforeRegions(val<int64_t> x) {
 	val<int64_t> r = leavesRecording(x);
 	for (static_val<int> i = 0; i < 40; ++i) {
-		If(r > 1000, [&] { r = r - 1; });
+		region([&] {
+			if (r > 1000) {
+				r = r - 1;
+			}
+		});
 	}
 	while (true) {
 		if (r > 200) {
@@ -121,13 +125,27 @@ val<int64_t> leavesRecordingBeforeConstructs(val<int64_t> x) {
 	return r;
 }
 
-/// The same, and then a loop that no branch of its own scope ends.
-val<int64_t> leavesRecordingBeforeReturn(val<int64_t> x) {
-	val<int64_t> r = leavesRecording(x);
-	while (true) {
-		r = r + 7;
-		If(r > 200, [&] { Return(r); });
+/// The same, and then a loop that the state ends: the path that left the recording does not get out of it.
+val<int64_t> leavesRecordingBeforeEndlessLoop(val<int64_t> x) {
+	bool doubled = false;
+	val<int64_t> r = x;
+	if (x > 10) {
+		doubled = true;
+		r = r + 1;
 	}
+	r = r + 5;
+	if (doubled) {
+		r = r * 2;
+	}
+	while (true) {
+		if (r > 200) {
+			if (doubled) {
+				break;
+			}
+		}
+		r = r + 7;
+	}
+	return r;
 }
 
 struct RerunRun {
@@ -207,12 +225,12 @@ TEST_CASE("Paused passes: a pass that left its recording ends by the branches of
 	CHECK(run(leavesRecordingBeforeLoop, false) == 204);
 	CHECK(run(leavesRecordingBeforeLoop, true) == 204);
 	for (int compilation = 0; compilation < 3; ++compilation) {
-		CHECK(run(leavesRecordingBeforeConstructs, false) == 204);
+		CHECK(run(leavesRecordingBeforeRegions, false) == 204);
 	}
 	// without such a branch the compilation fails instead of running for ever; an exception ends the pass
-	CHECK_THROWS_WITH(run(leavesRecordingBeforeReturn, false),
+	CHECK_THROWS_WITH(run(leavesRecordingBeforeEndlessLoop, false),
 	                  Catch::Matchers::StartsWith("NAUT-T007 path leaves its recording"));
-	CHECK(run(leavesRecordingBeforeReturn, true) == 204);
+	CHECK(run(leavesRecordingBeforeEndlessLoop, true) == 203);
 }
 
 namespace {
@@ -277,7 +295,9 @@ val<int64_t> branchesAroundRegions(val<int64_t> x) {
 				}
 			});
 		}
-		If(x == i, [&] { r = r + 1; });
+		if (x == i) {
+			r = r + 1;
+		}
 		if (r > 30) {
 			r = r - 1;
 		}
@@ -442,11 +462,16 @@ val<int64_t> localFunctionsInScopes(val<int64_t> x) {
 		r = callLocalScale(r);
 	}
 	region([&] { r = callLocalPlus(r, 5); });
-	If(x > 5, [&] { r = callLocalAdd(r); }, [&] { r = callLocalPlus(r, 7); });
 	if (x > 7) {
 		r = callLocalPlus(r, 9);
 	}
 	return r;
+}
+val<int64_t> localFunctionsInConstructs(val<int64_t> x) {
+	val<int64_t> r = callLocalAdd(x);
+	region([&] { r = callLocalPlus(r, 5); });
+	If(x > 5, [&] { r = callLocalAdd(r); }, [&] { r = callLocalPlus(r, 7); });
+	return callLocalPlus(r, 9);
 }
 
 } // namespace
@@ -457,6 +482,7 @@ TEST_CASE("A NautilusFunction that is a local variable is not taken for the one 
 	    {"other captures", localFunctionsWithCaptures},
 	    {"two instantiations", localFunctionsOfTemplate},
 	    {"in scopes", localFunctionsInScopes},
+	    {"in constructs", localFunctionsInConstructs},
 	};
 	auto interpreter = testing::makeEngine("interpreter");
 	for (const auto& name : testing::availableBackends()) {

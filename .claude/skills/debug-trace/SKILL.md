@@ -11,16 +11,17 @@ description: Find out why a function written with `val<T>` traces slowly, fails 
    - `tracing.iterations`, `tracing.maxScopeIterations`: passes of the traced body. A chain of branches takes two;
      many passes for one scope mean early `return`s or nested branches.
    - `tracing.replayedOperations`, `tracing.rerun.share`: the re-run cost. Above about a third of the tracing time, bound the
-     replay: `region()` (`docs/region.md`) or the explicit constructs (`docs/control-flow.md`).
+     replay with `region()` (`docs/region.md`), or write the function with the explicit constructs (`docs/control-flow.md`).
    - `tracing.pausedOperations`: the cost of the tail of finished passes; `tracing.unwindPausedPasses=true` removes it.
    - `tracing.copies.construct`: `val` copies by construction; take `const val<T>&` parameters.
-   - `tracing.snapshots`: frame walks; explicit constructs take none inside their arms.
+   - `tracing.snapshots`: frame walks; a function with explicit constructs takes one per construct and region.
 3. **By code:**
    - `NAUT-T001` constant loop: a plain C++ loop repeating `val` operations; use a `val` loop variable or a `static_val`.
    - `NAUT-T002`/`NAUT-T003` path explosion, replay share: region() or `If`/`While`/`For`.
    - `NAUT-T004` a value escaping a region or construct body: declare it outside, assign inside.
    - `NAUT-T005` an exit that is not inside an explicit loop, or that leaves a region().
-   - `NAUT-T010` a native branch on a `val` with `tracing.requireExplicitControlFlow`: `If`/`While`/`For` or `select`.
+   - `NAUT-T010` a native branch on a `val` and `If`/`While`/`For`/`Return` in one function (the message names both lines), or
+     a native branch with `tracing.requireExplicitControlFlow`: convert all of them, or move a part to a `NautilusFunction`.
    - `NAUT-T011` a temporary object in the right operand of `&&` or `||` with `tracing.shortCircuit`: make it before.
 4. **Look at the trace** when the codes do not explain it: `dump.after_nir_tracing=true;dump.console=true` prints the
    pre-SSA NIR; `docs/tracing.md` explains how to read it.

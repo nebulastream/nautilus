@@ -1,4 +1,4 @@
-// The undo log of the NIR tracer's flat trace and the list its blocks are made of.
+// The tag map of the NIR tracer's flat trace and the list its blocks are made of.
 #include "nautilus/tracing/nir/FlatTrace.hpp"
 #include <catch2/catch_all.hpp>
 #include <numeric>
@@ -49,52 +49,24 @@ TEST_CASE("RecordList keeps its entries when it leaves its place in the block", 
 	}
 }
 
-TEST_CASE("a rollback removes exactly the tag-map entries of the rolled-back span", "[flat-trace]") {
+TEST_CASE("the tag map finds the operation of every snapshot as it grows", "[flat-trace]") {
 	nir::Module module;
 	FlatTrace trace(module);
 	std::vector<Tag> tags(400);
 	for (size_t i = 0; i < tags.size(); ++i) {
 		tags[i].hash = i; // each of a stack of its own
 	}
-	auto record = [&](size_t tag) {
-		const auto first = trace.append(nir::Inst {static_cast<uint16_t>(nir::Op::Var), 0, 0, 0, 0, 0});
-		const Snapshot snapshot {&tags[tag], 0};
-		trace.markOperation(first, &snapshot, TypedValueRef(first, Type::i64));
-	};
-	auto known = [&](size_t tag) {
-		return trace.tags.find(Snapshot {&tags[tag], 0}) != nir::NONE;
-	};
-	for (size_t i = 0; i < 100; ++i) {
-		record(i);
+	std::vector<uint32_t> ids;
+	for (const auto& tag : tags) {
+		const auto id = trace.append(nir::Inst {static_cast<uint16_t>(nir::Op::Var), 0, 0, 0, 0, 0});
+		const Snapshot snapshot {&tag, 0};
+		CHECK(trace.tags.find(snapshot) == nir::NONE);
+		trace.markOperation(id, &snapshot, TypedValueRef(id, Type::i64));
+		ids.push_back(id);
 	}
-	const auto outer = trace.checkpoint(trace.currentBlock());
-	for (size_t i = 100; i < 200; ++i) {
-		record(i);
-	}
-	// a nested scope that is rolled back, and one that keeps what it recorded until the outer one is rolled back
-	const auto dropped = trace.checkpoint(trace.currentBlock());
-	for (size_t i = 200; i < 300; ++i) {
-		record(i);
-	}
-	trace.rollback(dropped);
-	const auto kept = trace.checkpoint(trace.currentBlock());
-	for (size_t i = 300; i < 400; ++i) {
-		record(i);
-	}
-	trace.release(kept);
-	for (size_t i = 0; i < 400; ++i) {
+	CHECK(trace.tags.size() == tags.size());
+	for (size_t i = 0; i < tags.size(); ++i) {
 		INFO("tag " << i);
-		CHECK(known(i) == (i < 200 || i >= 300));
+		CHECK(trace.tags.find(Snapshot {&tags[i], 0}) == ids[i]);
 	}
-	CHECK(trace.tags.size() == 300);
-
-	trace.rollback(outer);
-	for (size_t i = 0; i < 400; ++i) {
-		INFO("tag " << i);
-		CHECK(known(i) == (i < 100));
-	}
-	CHECK(trace.tags.size() == 100);
-	// the rolled-back operations can be recorded again
-	record(150);
-	CHECK(known(150));
 }

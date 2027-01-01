@@ -42,13 +42,11 @@ val<int64_t> noIteration(val<int64_t*> row) {
 	return 1;
 }
 
-/// A native branch in every iteration, one that ends the iteration early.
+/// A branch in every iteration, one that ends the iteration early.
 val<int64_t> branches(val<int64_t*> row) {
 	val<int64_t> sum = 0;
 	StaticFor(0, 20, [&](int i) {
-		if (row[i] < 0) {
-			Continue();
-		}
+		If(row[i] < 0, [&] { Continue(); });
 		sum = sum + row[i];
 	});
 	return sum;
@@ -90,13 +88,29 @@ TEST_CASE("StaticFor is recorded once", "[explicit-control-flow]") {
 	CHECK(statistics.iterations == 1 + 3); // the function, and one pass per iteration
 	CHECK(statistics.replayedOperations == 0);
 	CHECK(statistics.pausedOperations == 0);
-	CHECK(statistics.constructRestarts == 0);
 }
 
-TEST_CASE("A native branch in StaticFor is explored per iteration", "[explicit-control-flow]") {
-	const auto statistics = statisticsOf(branches);
-	CHECK(statistics.constructRestarts == 20);
-	CHECK(statistics.maxScopeIterations == 2);
+TEST_CASE("StaticFor is explicit control flow: a native branch in the function is an error",
+          "[explicit-control-flow]") {
+	const auto inBody = +[](val<int64_t*> row) -> val<int64_t> {
+		val<int64_t> sum = 0;
+		StaticFor(0, 3, [&](int i) {
+			if (row[i] > 0) {
+				sum = sum + row[i];
+			}
+		});
+		return sum;
+	};
+	const auto inFront = +[](val<int64_t*> row) -> val<int64_t> {
+		val<int64_t> sum = 0;
+		if (row[0] > 0) {
+			sum = 1;
+		}
+		StaticForEach(weights, [&](int64_t weight) { sum = sum * weight; });
+		return sum;
+	};
+	CHECK_THROWS_WITH(statisticsOf(inBody), Catch::Matchers::StartsWith("NAUT-T010 mixed control flow"));
+	CHECK_THROWS_WITH(statisticsOf(inFront), Catch::Matchers::StartsWith("NAUT-T010 mixed control flow"));
 }
 
 TEST_CASE("StaticFor needs no native branch and no static_val", "[explicit-control-flow]") {
@@ -123,11 +137,7 @@ TEST_CASE("The check of whole paths finds C++ state that the iterations of Stati
 	const auto counts = +[](val<int64_t*> row) -> val<int64_t> {
 		val<int64_t> sum = 0;
 		int negative = 0; // differs between the paths, so it has to be a val
-		StaticFor(0, 2, [&](int i) {
-			if (row[i] < 0) {
-				++negative;
-			}
-		});
+		StaticFor(0, 2, [&](int i) { If(row[i] < 0, [&] { ++negative; }); });
 		StaticFor(0, negative, [&](int i) { sum = sum + row[i]; });
 		return sum;
 	};

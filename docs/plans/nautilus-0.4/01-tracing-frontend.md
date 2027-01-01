@@ -8,8 +8,8 @@ Part of the [Nautilus 0.4 design](README.md) · Milestone M2 · Builds on #300
 The frontend turns a C++ function written with `val<T>` into a trace: NIR
 at the pre-SSA level ([02-nir.md](02-nir.md)). Implicit tracing stays the
 default and keeps its semantics. 0.4 makes it cheaper and adds explicit
-control-flow constructs that trace in a single pass and can be mixed with
-implicit control flow.
+control-flow constructs that trace in a single pass. A function uses one
+of the two.
 
 ## 2. Today and what it costs
 
@@ -160,13 +160,15 @@ To confirm on TPC-H and NebulaStream with the R1/C1 counters:
 - recorded copies fall by at least a quarter through C2 and the frontend
   changes.
 
-## 5. Explicit control flow, mixable with implicit
+## 5. Explicit control flow
 
 #300 adds `If`, `While` and `For`. They emit their blocks directly in a
-single trace pass (230x faster on `chainedIf100`). #300 forbids mixing them
-with native `if` in the same function, because replay would re-enter and
-double-emit the explicit constructs. 0.4 removes that restriction by
-building the constructs on **region scopes**.
+single trace pass (230x faster on `chainedIf100`). It forbids mixing them
+with native `if` in the same function. 0.4 first removed that restriction,
+by building the constructs on region scopes that could restart, and then
+went back to it: a mixed function gave up the single pass, needed a
+checkpoint and rollback of the whole trace, and was hard to predict for
+its author (§5.2).
 
 ```cpp
 If(x > 0, [&] { r = r + 1; }, [&] { r = r - 1; });
@@ -180,23 +182,23 @@ For(val<int64_t>(0), n, [&](val<int64_t> i) {
 
 Semantics:
 
-- **Each arm, loop header and loop body is a region scope** with its own
-  exploration loop ([docs/region.md](../../region.md)). An implicit `if`
-  *inside* an arm replays only that arm.
-- **The whole construct is memoized like a region,** keyed on the
-  enclosing state. When an implicit branch *outside* forces the enclosing
-  function to replay, the construct is skipped and resumes at its exit
-  block, as a memoized region does today. It is never emitted twice.
+- **One kind of control flow per function.** The first native branch or the
+  first construct (or `Return`) decides; the other kind is then the error
+  `NAUT-T010`, which names the places of both. Regions, construct lambdas
+  and plain helpers belong to the function. A `NautilusFunction` is traced
+  on its own and decides for itself, which is how code of one kind calls
+  code of the other. `select`, `&&`, `||`, `static_val` loops and
+  `region()` are neutral.
+- **The mode is detected, not declared.** There is no second way to
+  register a function. `tracing.requireExplicitControlFlow` decides for
+  all functions of a module up front.
 - **Blocks are emitted directly.** A loop gets a header, a body and a back
   edge. Loop-carried variables become block arguments through the existing
   SSA construction.
-- **Recording is optimistic.** Inside an arm or body, operations are
-  recorded without snapshots or tag-map lookups: with no implicit branch,
-  nothing can merge. If an implicit branch is reached inside an arm, that
-  arm's scope restarts its exploration with snapshots enabled. The restart
-  is bounded to the arm, as a region replay is, and rolls back what the arm
-  recorded (§5.2). The construct itself takes one snapshot at its entry, as
-  the memo key.
+- **The function runs once.** With no native branch nothing can merge, so
+  operations are recorded without snapshots or tag-map lookups from the
+  first construct on. A construct and a region take one snapshot as their
+  key; a key that is met twice is a native loop around them (`NAUT-T010`).
 - **Results flow out through captured `val`s,** as with `region()`; a value
   created inside a body must not outlive it. The value form of `If` is sugar
   over a captured variable.
@@ -206,16 +208,14 @@ Semantics:
 - **Direct mode** (tracing disabled) runs the lambdas natively, like
   `select.hpp`.
 
-A function written entirely with explicit constructs traces in one pass,
-with one snapshot per construct and per operation outside constructs (at
-function scope, between constructs), and none per operation inside arms and
-bodies (§5.2). Source-location tags are recorded only when requested
-(debug, perf).
+A function with explicit constructs traces in one pass, with one snapshot
+per construct and region, and per operation in front of the first
+construct. Source-location tags are recorded only when requested (debug,
+perf).
 
 Port of #300: keep its public header (`nautilus/control_flow.hpp`), its
 tests (`ExplicitControlFlowTest.cpp`) and its single-pass guarantees.
-Replace its tag-free block emission with region-scope emission, and turn
-its mixing guard into mixing tests.
+Its mixing guard becomes the diagnostic `NAUT-T010`.
 
 ### 5.1 Non-local exits
 
@@ -235,9 +235,8 @@ differ from `region()` scopes in these rules:
   No dead block is created. User code that swallows the exception
   (`catch (...)`) stays correct, as the pass is paused (R3). Measured:
   1.9 µs for each traced exit. Enclosing scopes are *not* paused by the exit
-  itself: other passes of the inner scope may still reach its end (an
-  implicit `if` with `Break()` in one direction only, or an
-  `If(c, [&] { Break(); })` whose implicit else falls through), so an
+  itself: the other side may still reach the end (an
+  `If(c, [&] { Break(); })` whose missing else falls through), so an
   enclosing scope is paused only by the zero-predecessor rule below, when
   a construct ends with no live exit. The exit's target block is created
   when the target construct is entered, as a region's exit block is.
@@ -280,37 +279,18 @@ differ from `region()` scopes in these rules:
   check. Any other value that outlives its scope is rejected as in
   `region()`.
 
-### 5.2 Optimistic recording: checkpoint and restart
+### 5.2 Why not mixed
 
-An arm or body records optimistically. When it meets an implicit branch it
-restarts with snapshots enabled, and everything it recorded must disappear.
-
-- **Checkpoint.** At entry, an optimistic scope saves the sizes of `ops`
-  (which is also the next value ref, §6), `extra`, `blocks` (and of the
-  per-op tables `snapshot`, `region`, `blockOf`), the alloca table, the
-  data-object table, the region records, the callee queue
-  (`functionsToTrace`), the destructor stack and the explicit-construct
-  stack. Two appends do not fit a size: predecessor entries added to
-  blocks older than the checkpoint (a nested `Break` adds one to the loop's
-  exit block, a nested `Continue` to the header) and tag-map insertions
-  (a nested construct's entry snapshot, the records of a nested `region()`
-  body, which is not optimistic). Both go into a per-scope undo log while
-  a checkpoint is open.
-- **Restart.** The pass that meets the implicit branch ends there: it is
-  paused for the rest of the lambda (R3, or unwound with R4) and does not
-  count as an explored path. The scope then truncates every table to the
-  checkpoint, replays the undo log backwards, drops region memo entries
-  created after the checkpoint, resets its symbolic-execution state, and
-  starts its first pass with snapshots enabled. `ConstPool`, `pointers` and
-  callee table entries may stay: canonicalization drops unused ones
-  ([13 §7](13-nir-spec.md)). As for a `region()` replay, C++ state the
-  lambda changed is not rolled back.
-- **Scope.** Only arms, loop headers and loop bodies are optimistic. The
-  function scope records normally, with a snapshot per operation, because
-  restarting a whole function at its first implicit branch would replay its
-  prefix. An all-explicit function therefore takes one snapshot per
-  construct plus one per operation outside constructs; `tracing.snapshots`
-  ([10 §3](10-observability.md)) checks it.
+Until the two were separated, an arm or body recorded *optimistically*:
+when it met a native branch it was rolled back to a checkpoint and started
+over with snapshots. That needed an undo log for predecessors and tag-map
+entries, a rule for every table of the trace that grows while recording, a
+restart count, a test option that forced restarts, and lambdas whose host
+effects could happen twice. The benefit was small. The code that mixed was
+code in the middle of a conversion, and it lost the property it was
+converted for: one pass, whose cost is the size of the function. An error
+at the first native branch that is left over is more useful there than a
+silent replay.
 
 ## 6. The flat trace (NIR, pre-SSA level)
 
@@ -442,26 +422,21 @@ struct FlatTrace {                     // per function
 - The re-run and copy targets of §4.4 met on TPC-H (nautilus-duck).
 - Explicit `chainedIf` at every corpus size: one trace pass, zero replayed
   operations.
-- Mixed implicit and explicit functions are correct under the differential
-  fuzzer.
+- Implicit and explicit functions, and calls between them, are correct under
+  the differential fuzzer.
 - No `malloc` per recorded operation in steady state.
 - `tracing/` reference dumps regenerated in isolated commits, once per
   work package that changes traces (the cut-over, then C2, R2–R4 and
   explicit control flow), never together with the behavior change.
 - Snapshots counted (`tracing.snapshots`): an all-explicit corpus function
-  takes exactly one per construct plus one per operation outside
-  constructs (§5.2).
+  takes exactly one per construct and region plus one per operation in
+  front of the first construct (§5).
 
 ## 8. Risks
 
 - **Region-based constructs inherit `region()`'s limits:** values escaping
   a body, and memo keys that differ when paths keep different values alive.
   Same diagnostics; dedicated fuzzer coverage.
-- **Optimistic recording must restart correctly.** An arm that meets an
-  implicit branch rolls back to its checkpoint and undo log (§5.2) and
-  re-explores. The
-  fuzzer covers arms with and without implicit branches, and a mode that
-  forces a restart in every arm.
 - **Non-local exits** (§5.1) skip C++ code that users may expect to run.
   The tracer pauses it rather than recording it, and the destructor calls
   of owned values are emitted explicitly; both are covered by dedicated

@@ -160,6 +160,5 @@ Guidelines for choosing between `static_val` and `val`:
 - `static_val` loops produce larger code but avoid loop overhead.
 - Ideal for iterating over fixed-size data structures, SIMD-like unrolling, or small fixed iteration counts.
 - Nested static loops multiply the unrolling (e.g., 3x4 = 12 unrolled iterations).
-- With explicit control flow, or many native branches in the body, use `StaticFor` and `StaticForEach`
-  ([control-flow.md](control-flow.md#explicit-control-flow)): `Break()` and `Continue()` work in them, and each iteration
-  is explored on its own.
+- In a function with explicit control flow, `StaticFor` and `StaticForEach`
+  ([control-flow.md](control-flow.md#explicit-control-flow)) unroll too, and `Break()` and `Continue()` work in them.

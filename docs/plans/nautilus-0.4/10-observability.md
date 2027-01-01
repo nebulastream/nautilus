@@ -183,7 +183,7 @@ an increment per counter and no walks.
   compile time and code quality per backend.
 - **The differential fuzzer** gains ([16](16-implementation-plan.md)):
   - a `NirChain` mode that runs the new chain before the cut-over (M3.1);
-  - mixed explicit and implicit control flow (M2.5);
+  - explicit and implicit control flow, one per function (M2.5);
   - extension ops with handlers on and off (M6.6);
   - serialization round trips (M5.5);
   - L2 hits (M5.7).

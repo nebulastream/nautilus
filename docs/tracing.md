@@ -204,8 +204,8 @@ See [graphs.md](graphs.md) for visualization examples.
 
 ## Re-runs, Paused Passes and Diagnostics
 
-The tracer runs a scope (the function, a `region()` body, an arm of an explicit construct) until both sides of every
-branch are recorded. The first pass takes the true side of each branch. A later pass replays the path to a branch whose
+The tracer runs a scope (the function, a `region()` body) until both sides of every native branch are recorded. (A function
+with [explicit control flow](control-flow.md#explicit-control-flow) has no such branches and is run once.) The first pass takes the true side of each branch. A later pass replays the path to a branch whose
 false side is missing, and records that side until it reaches an operation that is already recorded (a control-flow
 merge). There the call stack, the static values and the live `val`s are those of the recording, so the pass follows the
 recording from there to the next branch with a missing side, and records that as well. A chain of N branches takes two
@@ -243,8 +243,8 @@ and `tracing.copies.{construct,assign,explicit}`.
   bookkeeping (a stack that is pushed before an operation and popped after it) is left in the state of the first
   skipped statement, so the option is only for traced code that is free of such state.
 * A `region()` in a re-run is found by the block the recorded path enters, without a snapshot of its call site.
-* Many re-runs of one scope are the cost to attack: wrap the independent branches in `region()` or write them with the
-  explicit constructs of [control-flow.md](control-flow.md#explicit-control-flow).
+* Many re-runs of one scope are the cost to attack: wrap the independent branches in `region()`, or write the function with
+  the explicit constructs of [control-flow.md](control-flow.md#explicit-control-flow), which is then run once.
 
 ## Compiler Flags
 

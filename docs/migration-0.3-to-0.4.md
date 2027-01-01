@@ -188,7 +188,7 @@ None of this is needed to migrate.
 
 | Feature | Helps when |
 |---|---|
-| [Explicit control flow](control-flow.md#explicit-control-flow) `If`, `While`, `For`, `ForEach`, `StaticFor` | tracing takes long: each body is traced once |
+| [Explicit control flow](control-flow.md#explicit-control-flow) `If`, `While`, `For`, `ForEach`, `StaticFor` | tracing takes long: each body is traced once. A function uses them for all of its control flow or not at all |
 | [Declared effects](functions.md#declaring-what-a-callee-does) `invoke<no_throw>(f, x)` | a callee never throws but is not `noexcept` |
 | [Constant data](constant-data.md) `constData(table)` | the code reads lookup tables |
 | [Runtime bindings](engine.md#runtime-bindings) | the code captures addresses of operator state |
