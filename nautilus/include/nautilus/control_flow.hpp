@@ -2,6 +2,7 @@
 
 #include "nautilus/common/ExplicitExit.hpp"
 #include "nautilus/common/LoopAttributes.hpp"
+#include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
 #include "nautilus/val.hpp"
@@ -10,6 +11,7 @@
 #include <iterator>
 #include <source_location>
 #include <type_traits>
+#include <utility>
 
 /**
  * @file control_flow.hpp
@@ -26,6 +28,8 @@
  *   While([&] { return a != b; }, [&] { If(a > b, [&] { Break(); }); ... });
  *   For(0, n, [&](val<int64_t> i) { out[i] = in[i] * 2; }, LoopAttributes {.noOverlap = true});
  *   ForEach(list, [&](val<int64_t> element) { sum = sum + element; });
+ *   StaticFor(0, 4, [&](int i) { sum = sum + data[i]; });                      // unrolled while tracing
+ *   StaticForEach(columns, [&](const Column& column) { ... });
  * @endcode
  *
  * Each construct emits its blocks directly. The arms, the loop header, the body and the step are scopes of their own,
@@ -51,6 +55,7 @@
  *
  * @warning When generating constructs from a host (plain C++) loop, make the loop counter a `static_val<T>` (as
  * `static_iterable` loops do), so that the operations inside the bodies of different iterations get distinct snapshots.
+ * `StaticFor` and `StaticForEach` do not need one.
  */
 
 namespace nautilus {
@@ -114,6 +119,27 @@ void loop(CondFn& condFn, StepFn* stepFn, BodyFn& bodyFn, [[maybe_unused]] const
 		}
 	}
 }
+
+/// The same for a condition and a step that C++ evaluates while tracing: the iterations are recorded one by one.
+template <typename CondFn, typename StepFn, typename BodyFn>
+void unrolledLoop(CondFn& condFn, StepFn& stepFn, BodyFn& bodyFn) {
+#ifdef ENABLE_TRACING
+	if (explicitTracing()) {
+		std::function<bool()> condition = [&]() -> bool {
+			return condFn();
+		};
+		std::function<void()> body = [&]() {
+			bodyFn();
+		};
+		std::function<void()> step = [&]() {
+			stepFn();
+		};
+		tracing::getActiveTracer()->traceUnrolledLoop(condition, body, step);
+		return;
+	}
+#endif
+	loop(condFn, &stepFn, bodyFn, {});
+}
 } // namespace cf_detail
 
 /**
@@ -175,7 +201,7 @@ If(const val<bool>& condition, ThenFn&& thenBody, ElseFn&& elseBody) -> std::inv
 }
 
 /**
- * @brief Leave the innermost explicit For/While loop.
+ * @brief Leave the innermost explicit loop (`For`, `ForEach`, `While`, `StaticFor`, `StaticForEach`).
  *
  * Does not return to the caller: the rest of the lambda does not run.
  */
@@ -189,9 +215,9 @@ If(const val<bool>& condition, ThenFn&& thenBody, ElseFn&& elseBody) -> std::inv
 }
 
 /**
- * @brief Skip to the next iteration of the innermost explicit For/While loop.
+ * @brief Skip to the next iteration of the innermost explicit loop.
  *
- * For `While` this re-evaluates the condition; for `For` it runs the step first (as C's `continue` does). Does not
+ * For `While` this re-evaluates the condition; the other loops run their step first (as C's `continue` does). Does not
  * return to the caller.
  */
 [[noreturn]] inline void Continue() {
@@ -391,8 +417,8 @@ template <typename Iterator, typename Sentinel, typename BodyFn>
 void iterate(Iterator& first, const Sentinel& last, BodyFn& bodyFn, const LoopAttributes& attributes) {
 	static_assert(traced_iteration<Iterator, Sentinel>,
 	              "ForEach needs an iterator with `*`, `++` and a `!=` that returns a val<bool>. Where `!=` returns a "
-	              "bool, as for a std::vector, the length is known while tracing: use a C++ loop over a static_val or "
-	              "static_iterable, which is unrolled");
+	              "bool, as for a std::vector, the length is known while tracing: use StaticForEach, which unrolls the "
+	              "loop, or a C++ loop over a static_val or static_iterable");
 	auto condFn = [&]() {
 		return first != last;
 	};
@@ -446,6 +472,119 @@ void ForEach(Range&& range, BodyFn&& bodyFn, const LoopAttributes& attributes = 
 		bodyFn(*iterator);
 	};
 	cf_detail::iterate(first, last, body, attributes);
+}
+
+namespace cf_detail {
+/// A bound of `StaticFor`: an integer of C++ or a `static_val`.
+template <typename Bound>
+concept static_bound =
+    std::is_integral_v<details::static_operand_t<Bound>> && !std::is_same_v<details::static_operand_t<Bound>, bool>;
+
+/// An iterator and its end whose `!=` is decided while tracing.
+template <typename Iterator, typename Sentinel>
+concept static_iteration = requires(Iterator& iterator, const Sentinel& last) {
+	{ iterator != last } -> std::same_as<bool>;
+	++iterator;
+	*iterator;
+};
+
+/// Throws for a step with which the loop would not end.
+[[noreturn]] inline void invalidStaticStep() {
+	throw RuntimeException("StaticFor needs a step greater than 0: it counts up, and is unrolled while tracing. For "
+	                       "another order, compute the index in the body");
+}
+} // namespace cf_detail
+
+/**
+ * @brief Counted loop over [@p begin, @p end) that is unrolled while tracing: the compiled code has the iterations one
+ * after the other, each with its index as a constant.
+ *
+ * For a count that C++ knows when the function is traced, such as the number of columns. It stands for
+ * `for (static_val<T> i = begin; i < end; i += step)`, with two differences. `Break()` and `Continue()` work in it, and
+ * an iteration is a scope of its own, as the body of `For` is: a native `if` in it is explored per iteration, not per
+ * combination with the code around it, and a `val` created in the body must not outlive it. Use the C++ loop to collect
+ * `val`s in a container.
+ *
+ * @param begin The first index: an integer of C++ or a `static_val`, like @p end and @p step. The index has their
+ * common type.
+ * @param end The index to stop in front of.
+ * @param step What to add after each iteration, greater than 0 (a RuntimeException otherwise).
+ * @param bodyFn Callable emitting the loop body, called with the index as an integer of C++. It runs again for every
+ * path through it, so it must not change C++ variables declared outside.
+ */
+template <typename Begin, typename End, typename Step, typename BodyFn>
+void StaticFor(const Begin& begin, const End& end, const Step& step, BodyFn&& bodyFn) {
+	constexpr bool known =
+	    cf_detail::static_bound<Begin> && cf_detail::static_bound<End> && cf_detail::static_bound<Step>;
+	static_assert(known, "StaticFor needs integers of C++ or static_vals as its bounds and step: the loop is unrolled "
+	                     "while tracing, when the value of a val is not known. Use For for a loop over vals");
+	if constexpr (known) { // else the assertion above is the only error
+		using Index = cf_detail::index_type_t<Begin, End, Step>;
+		using Distance = std::make_unsigned_t<Index>;
+		cf_detail::requireNoResult<std::invoke_result_t<BodyFn&, const Index&>>();
+		Index index = static_cast<Index>(begin);
+		const Index last = static_cast<Index>(end);
+		const Index stride = static_cast<Index>(step);
+		if (!(stride > 0)) {
+			cf_detail::invalidStaticStep();
+		}
+		auto condFn = [&]() {
+			return index < last;
+		};
+		auto stepFn = [&]() {
+			// stops at the end where the sum does not fit the type: the loop would be unrolled forever
+			const auto left = static_cast<Distance>(static_cast<Distance>(last) - static_cast<Distance>(index));
+			index = left > static_cast<Distance>(stride) ? static_cast<Index>(index + stride) : last;
+		};
+		auto body = [&]() {
+			bodyFn(std::as_const(index));
+		};
+		cf_detail::unrolledLoop(condFn, stepFn, body);
+	}
+}
+
+/// The same with unit stride.
+template <typename Begin, typename End, typename BodyFn>
+void StaticFor(const Begin& begin, const End& end, BodyFn&& bodyFn) {
+	// of the type of a bound, so that it does not change the type of the index
+	StaticFor(begin, end, static_cast<cf_detail::bound_type_t<Begin>>(1), std::forward<BodyFn>(bodyFn));
+}
+
+/**
+ * @brief Loop over the elements of a range whose length is known while tracing, which is unrolled: the `StaticFor` of
+ * `ForEach`.
+ *
+ * It stands for a C++ loop over `static_iterable(range)`, with the differences that `StaticFor` has to a loop over a
+ * `static_val`. The range can be any that the range-based `for` takes: a `std::vector`, a `std::array`, a C array, a
+ * view.
+ *
+ * @param range The range. The body must not change its length.
+ * @param bodyFn Callable emitting the loop body, called with the element. Like that of `StaticFor`, it runs again for
+ * every path through it.
+ */
+template <typename Range, typename BodyFn>
+    requires requires(Range& range, BodyFn& body) { body(*cf_detail::range_access::first(range)); }
+void StaticForEach(Range&& range, BodyFn&& bodyFn) {
+	cf_detail::requireNoResult<decltype(bodyFn(*cf_detail::range_access::first(range)))>();
+	auto first = cf_detail::range_access::first(range);
+	const auto last = cf_detail::range_access::last(range);
+	constexpr bool known = cf_detail::static_iteration<decltype(first), decltype(last)>;
+	static_assert(known,
+	              "StaticForEach needs a range whose iterators have `*`, `++` and a `!=` that returns a bool, as "
+	              "those of a std::vector: the loop is unrolled while tracing. Use ForEach where `!=` returns a "
+	              "val<bool>");
+	if constexpr (known) {
+		auto condFn = [&]() {
+			return first != last;
+		};
+		auto stepFn = [&]() {
+			++first;
+		};
+		auto body = [&]() {
+			bodyFn(*first);
+		};
+		cf_detail::unrolledLoop(condFn, stepFn, body);
+	}
 }
 
 /**

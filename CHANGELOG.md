@@ -44,7 +44,8 @@
   `CompiledModule::functionStatus`, `promote(name)`). With the specialization plugin, also for the sign of an argument.
 - Explicit control flow: `If`, `While`, `For` (`nautilus/control_flow.hpp`), and `ForEach` over a range or iterators whose
   `!=` is a `val<bool>`, such as a `val<std::vector<T>>`. The bounds of `For` can be numbers and have different types:
-  `For(0, 2 * size, ...)`. With the module option `tracing.requireExplicitControlFlow`, a native branch on a `val` is an
+  `For(0, 2 * size, ...)`. `StaticFor` and `StaticForEach` are unrolled while tracing, also with `Break()` and
+  `Continue()` in them. With the module option `tracing.requireExplicitControlFlow`, a native branch on a `val` is an
   error (`NAUT-T010`).
 - Loop attributes: `For`, `ForEach` and `While` take a `LoopAttributes` (`nautilus_set_loop_attributes` in C), with which
   one loop asks for vector code or refuses it, promises that its accesses do not overlap, and says how often LLVM should

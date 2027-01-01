@@ -489,6 +489,19 @@ int64_t cfOwnedBreakRef(int64_t n) {
 	return sum;
 }
 
+/// The same for the iterations of an unrolled loop.
+val<int64_t> cfOwnedStaticBreak(val<int64_t> n) {
+	val<Tracked> outer;
+	val<int64_t> sum = 0;
+	StaticFor(0, 5, [&](int i) {
+		val<Tracked> inner;
+		If(n == i, [&] { Break(); });
+		If(n == i + 10, [&] { Continue(); });
+		sum = sum + i;
+	});
+	return sum;
+}
+
 val<int64_t> cfOwnedReturn(val<int64_t> n) {
 	val<Tracked> outer;
 	For(val<int64_t>(0), n, [&](val<int64_t> i) {
@@ -1079,6 +1092,17 @@ TEST_CASE("Explicit control flow: owned values die on the exit path", "[explicit
 				Tracked::constructed = Tracked::destroyed = 0;
 				CHECK(compiled(1) == cfOwnedReturnRef(1));
 				CHECK(Tracked::constructed == Tracked::destroyed);
+			}
+			{
+				auto compiled = engine.registerFunction(cfOwnedStaticBreak);
+				Tracked::constructed = Tracked::destroyed = 0;
+				CHECK(compiled(2) == 0 + 1);
+				CHECK(Tracked::constructed == Tracked::destroyed);
+				CHECK(Tracked::constructed == 1 + 3);
+				Tracked::constructed = Tracked::destroyed = 0;
+				CHECK(compiled(12) == 0 + 1 + 3 + 4); // one iteration skipped
+				CHECK(Tracked::constructed == Tracked::destroyed);
+				CHECK(Tracked::constructed == 1 + 5);
 			}
 		}
 	}

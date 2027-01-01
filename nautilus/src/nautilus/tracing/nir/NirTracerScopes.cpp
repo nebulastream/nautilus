@@ -324,20 +324,17 @@ void NirTracer::restartScope() {
 	++session_->stats_.constructRestarts;
 }
 
-void NirTracer::traceIf(const TypedValueRef& condition, double probability, std::function<void()>& thenArm,
-                        std::function<void()>& elseArm) {
+bool NirTracer::enterConstruct(Snapshot& key, const char* what) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
-		return;
+		return false;
 	}
-	auto& trace = state->trace;
-	Snapshot key;
 	if (!isFollowing()) {
 		// the construct is an operation to its enclosing scope: the one snapshot it takes is the memo key
 		key = recordSnapshot(true);
 		rejectImplicitLoop(key);
-		if (!trace.checkTag(key) && !continueAfterMerge()) {
-			return;
+		if (!state->trace.checkTag(key) && !continueAfterMerge()) {
+			return false;
 		}
 	}
 	if (isFollowing()) {
@@ -346,12 +343,23 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
 				// every path through the construct left it, so the recording ends in it and the pass does too
 				throw finishPass();
 			}
-			throw RuntimeException("Invalid If()" + describeCurrentFunction() +
-			                       ": replaying a recorded path reached an If() that was not recorded there.");
+			throw RuntimeException(fmt::format("Invalid {}{}: replaying a recorded path reached a construct that was "
+			                                   "not recorded there.",
+			                                   what, describeCurrentFunction()));
 		}
-		return;
+		return false;
 	}
 	++session_->stats_.constructs;
+	return true;
+}
+
+void NirTracer::traceIf(const TypedValueRef& condition, double probability, std::function<void()>& thenArm,
+                        std::function<void()>& elseArm) {
+	Snapshot key;
+	if (!enterConstruct(key, "If()")) {
+		return;
+	}
+	auto& trace = state->trace;
 	const auto entry = trace.createBlock();
 	const auto exit = trace.createBlock();
 	const auto thenBlock = trace.createBlock();
@@ -381,31 +389,11 @@ static_assert(nir::validLoopAttributes(LoopAttributes {LoopAttributes::Vectorize
 
 void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step,
                           const LoopAttributes& attributes) {
-	if (paused_) {
-		++session_->stats_.pausedOperations;
+	Snapshot key;
+	if (!enterConstruct(key, "loop")) {
 		return;
 	}
 	auto& trace = state->trace;
-	Snapshot key;
-	if (!isFollowing()) {
-		key = recordSnapshot(true);
-		rejectImplicitLoop(key);
-		if (!trace.checkTag(key) && !continueAfterMerge()) {
-			return;
-		}
-	}
-	if (isFollowing()) {
-		if (!skipRecordedScope()) {
-			if (state->explorer.mode() == PathExplorer::Mode::Continue) {
-				// every path through the construct left it, so the recording ends in it and the pass does too
-				throw finishPass();
-			}
-			throw RuntimeException("Invalid loop" + describeCurrentFunction() +
-			                       ": replaying a recorded path reached a loop that was not recorded there.");
-		}
-		return;
-	}
-	++session_->stats_.constructs;
 	const auto headerBlock = trace.createBlock();
 	const auto bodyBlock = trace.createBlock();
 	const auto exitBlock = trace.createBlock();
@@ -437,6 +425,51 @@ void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& 
 		throw finishPass();
 	}
 	trace.blocks[headerBlock].scopeExit = exitBlock;
+}
+
+void NirTracer::traceUnrolledLoop(std::function<bool()>& condition, std::function<void()>& body,
+                                  std::function<void()>& step) {
+	Snapshot key;
+	if (!enterConstruct(key, "unrolled loop")) {
+		return;
+	}
+	auto& trace = state->trace;
+	const auto entry = trace.createBlock();
+	const auto exit = trace.createBlock();
+	trace.addPred(entry, trace.currentBlock());
+	trace.addJump(entry, &key);
+
+	auto& child = acquireChildScope();
+	auto& frames = session_->loops_;
+	const auto depth = frames.size();
+	// where the next iteration starts: an iteration is a scope of its own, so that two of them never share a snapshot
+	auto current = entry;
+	try {
+		while (condition()) {
+			const auto next = trace.createBlock();
+			frames.push_back(LoopFrame {exit, next, current, &child, activeDestructors.size(), false});
+			runConstructScope(body, current, next, ScopeKind::LoopBody);
+			frames.pop_back();
+			current = next;
+			if (trace.blocks[current].preds.empty()) {
+				break; // every path left the loop: there is no next iteration
+			}
+			step();
+		}
+	} catch (...) {
+		frames.erase(frames.begin() + static_cast<std::ptrdiff_t>(depth), frames.end());
+		throw;
+	}
+	if (!trace.blocks[current].preds.empty()) {
+		trace.setCurrentBlock(current);
+		jumpTo(exit);
+	}
+
+	trace.setCurrentBlock(exit);
+	if (trace.blocks[exit].preds.empty()) {
+		throw finishPass();
+	}
+	trace.blocks[entry].scopeExit = exit;
 }
 
 void NirTracer::traceLoopCondition(const TypedValueRef& condition, double probability) {
@@ -507,8 +540,9 @@ void NirTracer::recordLoopExit(bool isBreak) {
 	}
 	auto& frames = session_->loops_;
 	if (frames.empty()) {
-		fail(makeDiagnostic("NAUT-T005", "invalid exit", fmt::format("{} outside of an explicit loop", what),
-		                    "Break and Continue need an enclosing While or For"));
+		fail(makeDiagnostic(
+		    "NAUT-T005", "invalid exit", fmt::format("{} outside of an explicit loop", what),
+		    "Break and Continue need an enclosing loop of nautilus/control_flow.hpp, such as While or For"));
 	}
 	const auto frame = frames.back();
 	if (frame.inHeader) {

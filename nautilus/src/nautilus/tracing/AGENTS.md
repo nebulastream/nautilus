@@ -134,6 +134,11 @@ operand. Everything recorded in between is the right operand.
   A native loop has no header while its body is recorded, so `annotateLoop` records an operation where it is called
   (`loop.attributes`, pre-SSA only), which merges, replays and rolls back like every other one. The conversion finds
   the loop: the tracer never decides which loop a block is in.
+- **Unrolled loops** (`traceUnrolledLoop`: `StaticFor`, `StaticForEach`) are one construct, memoized like the others, with
+  a scope of kind `LoopBody` and a `LoopFrame` per iteration. `Continue` goes to the entry block of the next iteration and
+  `Break` to the exit of the construct. The condition and the step are C++ that runs in the enclosing scope and records
+  nothing. The iterations need no `static_val`, since each has a tag recorder of its own. Nothing is unrolled behind an
+  iteration that every path leaves. The conversion removes the blocks between the iterations.
 - **Explicit control flow only** (`tracing.requireExplicitControlFlow`). `traceBool` fails (`NAUT-T010`), so every scope,
   the function and regions included, is optimistic, runs once and needs no checkpoint. Only constructs and regions take a
   snapshot, their key: call stack and static values, without the alive values. A key that is met twice is a native loop
