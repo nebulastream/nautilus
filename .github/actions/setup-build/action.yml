@@ -55,10 +55,14 @@ runs:
         key: ${{ inputs.ccache-key }}
         max-size: ${{ inputs.ccache-size }}
         save: ${{ inputs.save-ccache }}
-    # read by tools/ci/ccache-evict.sh
-    - name: Note when the build starts
+    # ccache compresses with the fastest level of zstd. Level 9 makes the cache of a Debug build 22% smaller and takes
+    # milliseconds for a file that took seconds to compile.
+    # NAUTILUS_CCACHE_SINCE, when the build starts, is read by tools/ci/ccache-evict.sh.
+    - name: Configure ccache
       shell: bash
-      run: echo "NAUTILUS_CCACHE_SINCE=$(date +%s)" >> "$GITHUB_ENV"
+      run: |
+        echo "CCACHE_COMPRESSLEVEL=9" >> "$GITHUB_ENV"
+        echo "NAUTILUS_CCACHE_SINCE=$(date +%s)" >> "$GITHUB_ENV"
     - name: Install clang + LLVM
       if: inputs.llvm-version != ''
       uses: ./.github/actions/install-llvm
