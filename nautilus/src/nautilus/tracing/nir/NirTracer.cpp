@@ -632,7 +632,10 @@ TypedValueRef& NirTracer::traceConstant(Type type, const ConstantLiteral& value)
 		if (state->explorer.mode() == PathExplorer::Mode::Continue && session_->checkOperands_) {
 			const auto ahead = state->trace.operationAhead();
 			if (ahead != nir::NONE && typeInfo(type).id != TypeId::Ptr) {
-				compareConstant(ahead, false, {literalBits(value), type});
+				// The first path that gets here declares a variable with its constant, and another one assigns its own
+				// to it (`existing` below).
+				const bool assigns = state->trace.recs[ahead].op == static_cast<uint16_t>(NOp::Assign);
+				compareConstant(ahead, assigns, {literalBits(value), type});
 			}
 		}
 		return follow();

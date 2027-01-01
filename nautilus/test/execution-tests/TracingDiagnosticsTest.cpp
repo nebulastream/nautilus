@@ -600,6 +600,34 @@ namespace {
 	return odd ? r * 7 : r * 3;
 }
 
+/// The paths behind the second branch make a `val` of the state. The one that is not run has a third value.
+[[maybe_unused]] val<int64_t> stateInNewVal(val<int64_t> x) {
+	int64_t k = 3;
+	if (x > 10) {
+		k = 2;
+	}
+	val<int64_t> r = x * 2;
+	if (x > 12) {
+		k = 4;
+	}
+	val<int64_t> v = k;
+	return v + r;
+}
+
+/// The same with constants that depend on the second branch only: every path is recorded right.
+[[maybe_unused]] val<int64_t> constantOfLastBranch(val<int64_t> x) {
+	val<int64_t> r = x * 2;
+	if (x > 10) {
+		r = r + 1;
+	}
+	int64_t k = 3;
+	if (x > 12) {
+		k = 4;
+	}
+	val<int64_t> v = k;
+	return v + r;
+}
+
 /// Everything a path can go through, without such state: owned values, nested constructs at one place, exits.
 [[maybe_unused]] val<int64_t> checkedConstructs(val<int64_t> x) {
 	val<int64_t> r = 0;
@@ -638,7 +666,8 @@ TEST_CASE("Diagnostics: tracing.checkPaths finds the C++ state that the other ch
 	const auto checked = [](engine::Options& options) {
 		options.setOption("tracing.checkPaths", true);
 	};
-	for (auto* function : {stateOfArm, stateOfRegion, stateBehindMerge, stateOfFourBranches, stateOfLoop}) {
+	for (auto* function :
+	     {stateOfArm, stateOfRegion, stateBehindMerge, stateOfFourBranches, stateOfLoop, stateInNewVal}) {
 		const auto message = compileError(function, checked);
 		INFO(message);
 		CHECK(message.find("NAUT-T00") == 0);
@@ -648,6 +677,7 @@ TEST_CASE("Diagnostics: tracing.checkPaths finds the C++ state that the other ch
 		CHECK(compileError(stateOfArm).find("NAUT-T00") == 0);
 	}
 	CHECK(compileError(checkedConstructs, checked).empty());
+	CHECK(compileError(constantOfLastBranch, checked).empty());
 	// the check of the one before failed, and left nothing behind in the tracer of the thread
 	CHECK(compileError(checkedConstructs).empty());
 	// each of the 600 branches in both directions, but not all pairs of them: that took minutes

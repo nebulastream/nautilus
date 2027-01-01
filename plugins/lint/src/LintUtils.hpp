@@ -27,6 +27,7 @@ void registerLoopWithoutStaticIterationCheck(ClangTidyCheckFactories& factories)
 void registerTracedBranchReturnsCheck(ClangTidyCheckFactories& factories);
 void registerNoreturnInTracedBranchCheck(ClangTidyCheckFactories& factories);
 void registerTracedBranchTailCollisionCheck(ClangTidyCheckFactories& factories);
+void registerUntracedStateInTracedBranchCheck(ClangTidyCheckFactories& factories);
 
 namespace detail {
 

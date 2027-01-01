@@ -231,7 +231,8 @@ and `tracing.copies.{construct,assign,explicit}`.
   `region()` or the end of the function with `NAUT-T007`. This does not find everything: state that decides what a branch
   records for the first time after a merge, or that an explicit construct or a `region()` changes, goes unnoticed.
   `tracing.checkPaths=true` finds that too: it runs the function again on whole paths through the finished trace and
-  compares every step. Switch it on in the tests of traced code. It takes a few times as long as tracing for a small
+  compares every step. Switch it on in the tests of traced code. The check `nautilus-untraced-state-in-traced-branch` of
+  the [lint plugin](../plugins/lint/README.md) finds most of it while compiling. `checkPaths` takes a few times as long as tracing for a small
   function and up to several hundred times for one with hundreds of branches, about a second at most.
   `tracing.continueAfterMerge=false` ends every pass at its first merge.
 * While a pass is paused, a `val<T>` operation does one flag check and no bookkeeping.
