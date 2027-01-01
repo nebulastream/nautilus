@@ -92,7 +92,7 @@ functions, two backends measured (`bc`, `asmjit`; MLIR numbers from CI and
 | Finding | Consequence |
 |---|---|
 | **IR passes are the largest stage on linear code:** 62–68% of the compile on `main`, still 44–53% with #561. Building `FunctionRewriter` tables is 44% of all instructions | Optimization moves into the conversion, and the fixed-point pipeline leaves the critical path ([03](03-conversion-and-passes.md)) |
-| **Replay dominates branchy code:** 69–78% of the compile; 270,300 replayed ops for 300 `if`s, 900 with `region()` | Explicit control flow that can be mixed with implicit control flow; a cheaper replay cursor ([01](01-tracing-frontend.md)) |
+| **Replay dominates branchy code:** 69–78% of the compile; 270,300 replayed ops for 300 `if`s, 900 with `region()` | Explicit control flow, which needs no replay; a cheaper replay cursor ([01](01-tracing-frontend.md)) |
 | **On TPC-H (#561), 61% of tracing is re-runs** (4,687 re-runs replaying 631,000 recorded ops), and **39% of recorded ops are `val` copies** | Cheaper follow and paused paths, early end of paused passes, fewer copies ([01 §4](01-tracing-frontend.md)) |
 | **Tag-trie fan-out costs about 3x tracing per op** with many distinct call sites | Hashed trie children ([01](01-tracing-frontend.md)) |
 | **3–5 heap allocations per IR op on linear code, 18–25 on branchy code;** every op materialized twice | Flat trace and NIR in recycled arrays ([02](02-nir.md)) |
@@ -173,7 +173,7 @@ Details and rationale: [02-nir.md](02-nir.md).
 | Surface | 0.4 |
 |---|---|
 | `val<T>`, `static_val`, `region()`, `nautilus::function`, `invoke`, engine, module, options | **Source-compatible.** Renamed options keep deprecated aliases through 0.4.x |
-| Explicit control flow | **New**, opt-in, mixable with implicit control flow |
+| Explicit control flow | **New**, opt-in per function: a function uses either explicit or implicit control flow |
 | Named modules and imports | **New:** modules can import exported functions of other modules by name, linked by reference; inlining across modules is an optional pass; saved images bundle their imports and are self-contained ([13 §4.4, §8.5](13-nir-spec.md)) |
 | Exception default of `invoke` | **Unchanged** (D4 = b). New, optional: `invoke<no_throw>`/`nothrow` and effect declarations ([06](06-semantics.md)) |
 | Plugin intrinsic API (`IntrinsicRegistry`, `MLIRIntrinsicPlugin`, `AsmJitIntrinsicPlugin`) | **Replaced** by the extension API, without a shim: the plugin API is internal surface, and the migration guide covers it. The in-tree plugins are migrated |
@@ -282,7 +282,7 @@ measurement method (D9). These rules apply to every milestone:
 
 - **The differential fuzzer** (production-ready since #544) compares
   backends and the interpreter on every change. It is extended with:
-  - mixed implicit and explicit control flow;
+  - functions with explicit control flow, and calls between them and implicit ones;
   - extension ops with handlers enabled and disabled;
   - serialization round trips and cache hits;
   - signless-integer edge cases.
@@ -323,7 +323,7 @@ the migration guide from 0.3.
 |---|---|
 | One release concentrates risk | Internal milestones with exit criteria; release criteria gate 0.4; the new chain runs every execution-test function before the cut-over; recorded 0.3 baselines and the API-compat suite check each milestone against 0.3 |
 | `nautilus-0.4` drifts from `main` | `main` takes fixes only; weekly merges; full CI and corpus on the branch |
-| Region-based explicit control flow has corner cases | `region()`'s rules and diagnostics; fuzzer with mixed functions; #300's tests as the base |
+| Region-based explicit control flow has corner cases | `region()`'s rules and diagnostics; explicit and implicit control flow are kept apart per function (`NAUT-T010`); #300's tests as the base |
 | In-memory = wire layout constrains evolution | Per-section strides and feature bits; derived data never serialized |
 | Provenance classes miss a raw-address path | Fail closed by default; #527's negative tests |
 | Wrong `nothrow`/`pure` declarations | Debug-mode checks (terminate handler, shadow effect checks) ([06 §3.3](06-semantics.md)) |

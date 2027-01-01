@@ -1,6 +1,6 @@
 // Explicit control flow on region scopes (docs/plans/nautilus-0.4/01-tracing-frontend.md §5, M2.5): the constructs of
-// nautilus/control_flow.hpp, alone and mixed with native control flow, against a C++ oracle on every backend, and the
-// single-pass guarantees through the tracing statistics.
+// nautilus/control_flow.hpp, against a C++ oracle on every backend, and the single-pass guarantees through the tracing
+// statistics. That a function cannot mix them with native control flow is in TracingDiagnosticsTest.cpp.
 
 #include "ExecutionTest.hpp"
 #include "Golden.hpp"
@@ -155,16 +155,13 @@ int64_t cfReturnNestedRef(int64_t n) {
 	return sum + 7;
 }
 
-// `return Break();` spells the exit as a native one; a native `return;` ends the lambda, a Continue in a body
+// `return Break();` spells the exit as a native one
 val<int64_t> cfReturnExits(val<int64_t> n) {
 	val<int64_t> sum = 0;
 	For(val<int64_t>(0), n, [&](val<int64_t> i) {
 		If(i == 2, [&] { return Continue(); });
 		If(i == 6, [&] { return Break(); });
 		If(sum > 100, [&] { return Return(val<int64_t>(-5)); });
-		if (i == 4) {
-			return;
-		}
 		sum = sum + n * i;
 	});
 	return sum;
@@ -180,9 +177,6 @@ int64_t cfReturnExitsRef(int64_t n) {
 		}
 		if (sum > 100) {
 			return -5;
-		}
-		if (i == 4) {
-			continue;
 		}
 		sum += n * i;
 	}
@@ -285,117 +279,12 @@ int64_t cfNestedRef(int64_t n) {
 	return total;
 }
 
-// ---- mixed with native control flow --------------------------------------------------------------------------------
-
-val<int64_t> cfNativeIfInArm(val<int64_t> x) {
-	val<int64_t> r = 0;
-	If(
-	    x > 0,
-	    [&] {
-		    if (x > 10) {
-			    r = 1;
-		    } else {
-			    r = 2;
-		    }
-	    },
-	    [&] { r = 3; });
-	if (x == 5) {
-		r = r + 100;
-	}
-	return r;
-}
-int64_t cfNativeIfInArmRef(int64_t x) {
-	int64_t r = x > 0 ? (x > 10 ? 1 : 2) : 3;
-	return x == 5 ? r + 100 : r;
-}
-
-val<int64_t> cfNativeBeforeAndAfter(val<int64_t> x) {
-	val<int64_t> r = 0;
-	if (x > 3) {
-		r = r + 1;
-	}
-	For(val<int64_t>(0), val<int64_t>(4), [&](val<int64_t> i) { r = r + i; });
-	if (x < 0) {
-		r = r + 50;
-	}
-	If(x == 7, [&] { r = r * 2; });
-	if (x > 100) {
-		r = r + 1000;
-	}
-	return r;
-}
-int64_t cfNativeBeforeAndAfterRef(int64_t x) {
-	int64_t r = 0;
-	if (x > 3) {
-		r += 1;
-	}
-	r += 6;
-	if (x < 0) {
-		r += 50;
-	}
-	if (x == 7) {
-		r *= 2;
-	}
-	if (x > 100) {
-		r += 1000;
-	}
-	return r;
-}
-
-val<int64_t> cfNativeLoopInBody(val<int64_t> n) {
-	val<int64_t> i = 0;
-	val<int64_t> s = 0;
-	While([&] { return i < n; },
-	      [&] {
-		      val<int64_t> j = 0;
-		      while (j < i) {
-			      s = s + 1;
-			      j = j + 1;
-		      }
-		      i = i + 1;
-	      });
-	return s;
-}
-int64_t cfNativeLoopInBodyRef(int64_t n) {
-	int64_t s = 0;
-	for (int64_t i = 0; i < n; ++i) {
-		s += i;
-	}
-	return s;
-}
-
-// Break inside an implicit if, and If(c, Break) followed by recorded operations in the same body
-val<int64_t> cfBreakInNativeIf(val<int64_t> n) {
-	val<int64_t> i = 0;
-	val<int64_t> sum = 0;
-	While([&] { return i < 1000; },
-	      [&] {
-		      if (i >= n) {
-			      Break();
-		      }
-		      sum = sum + i;
-		      i = i + 1;
-	      });
-	return sum;
-}
-int64_t cfBreakInNativeIfRef(int64_t n) {
-	int64_t sum = 0;
-	for (int64_t i = 0; i < 1000 && i < n; ++i) {
-		sum += i;
-	}
-	return sum;
-}
+// ---- with regions, and with functions that use native control flow --------------------------------------------------
 
 val<int64_t> cfRegionInArm(val<int64_t> x) {
 	val<int64_t> r = 0;
 	If(x > 0, [&] {
-		region([&] {
-			if (x > 5) {
-				r = 1;
-			} else {
-				r = 2;
-			}
-		});
+		region([&] { If(x > 5, [&] { r = 1; }, [&] { r = 2; }); });
 		r = r + 10;
 	});
 	return r;
@@ -404,25 +293,19 @@ int64_t cfRegionInArmRef(int64_t x) {
 	return x > 0 ? (x > 5 ? 1 : 2) + 10 : 0;
 }
 
-// a construct and a region recorded before the native branch that restarts the arm, in every arm of a chain
-val<int64_t> cfRestartedChain(val<int64_t> x) {
+// constructs and a region in every arm of a chain that a constant loop unrolls
+val<int64_t> cfRegionsInChain(val<int64_t> x) {
 	val<int64_t> r = 0;
 	for (static_val<int> i = 0; i < 20; i++) {
 		If(x > i, [&] {
 			If(r > 7, [&] { r = r + 1; }, [&] { r = r + 2; });
-			region([&] {
-				if (r > 11) {
-					r = r + 3;
-				}
-			});
-			if (r > 30) {
-				r = r - 20;
-			}
+			region([&] { If(r > 11, [&] { r = r + 3; }); });
+			If(r > 30, [&] { r = r - 20; });
 		});
 	}
 	return r;
 }
-int64_t cfRestartedChainRef(int64_t x) {
+int64_t cfRegionsInChainRef(int64_t x) {
 	int64_t r = 0;
 	for (int i = 0; i < 20; ++i) {
 		if (x > i) {
@@ -432,6 +315,44 @@ int64_t cfRestartedChainRef(int64_t x) {
 		}
 	}
 	return r;
+}
+
+// Every function chooses for itself: a native loop calls the explicit one, whose loop calls a native one.
+val<int64_t> cfNativeCallsExplicit(val<int64_t> n) {
+	static auto triangle = NautilusFunction {"cfNativeTriangle", +[](val<int64_t> v) {
+		                                         val<int64_t> sum = 0;
+		                                         for (val<int64_t> i = 0; i < v; i = i + 1) {
+			                                         if (i == 7) {
+				                                         break;
+			                                         }
+			                                         sum = sum + i;
+		                                         }
+		                                         return sum;
+	                                         }};
+	static auto triangles = NautilusFunction {"cfExplicitTriangles", +[](val<int64_t> v) {
+		                                          val<int64_t> sum = 0;
+		                                          For(val<int64_t>(0), v, [&](val<int64_t> i) {
+			                                          If(i == 9, [&] { Break(); });
+			                                          sum = sum + triangle(i);
+		                                          });
+		                                          return sum;
+	                                          }};
+	val<int64_t> sum = 0;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		sum = sum + triangles(i);
+	}
+	return sum;
+}
+int64_t cfNativeCallsExplicitRef(int64_t n) {
+	int64_t sum = 0;
+	for (int64_t i = 0; i < n; ++i) {
+		for (int64_t j = 0; j < i && j != 9; ++j) {
+			for (int64_t k = 0; k < j && k != 7; ++k) {
+				sum += k;
+			}
+		}
+	}
+	return sum;
 }
 
 // the explicit twin of the corpus' chainedIf
@@ -662,16 +583,13 @@ int64_t cfAttributedLoopsRef(int64_t n) {
 	return sum;
 }
 
-/// A native branch in the body makes the tracer run the body again; `Break` and `Continue` give the header more than
-/// one way in and the loop more than one way out.
+/// `Break` and `Continue` give the header more than one way in and the loop more than one way out.
 val<int64_t> cfAttributedLoopWithExits(val<int64_t> n) {
 	val<int64_t> sum = 0;
 	For(
 	    val<int64_t>(0), n,
 	    [&](val<int64_t> i) {
-		    if (i % 3 == 0) {
-			    sum = sum + 1;
-		    }
+		    If(i % 3 == 0, [&] { sum = sum + 1; });
 		    If(i == 7, [&] { Continue(); });
 		    If(sum > 40, [&] { Break(); });
 		    sum = sum + i;
@@ -850,14 +768,12 @@ int64_t annotatedExplicitLoopRef(int64_t n) {
 
 #ifdef ENABLE_TRACING
 /// The NIR of @p function after the conversion, as text.
-std::string nirOf(val<int64_t> (*function)(val<int64_t>), const std::string& backend, bool restarts = false,
-                  bool requireExplicit = false) {
+std::string nirOf(val<int64_t> (*function)(val<int64_t>), const std::string& backend, bool requireExplicit = false) {
 	// the dump of the conversion is not among the files of the executable, which are those of its backend
 	const testing::ProcessTemporaryDirectory temporary;
 	auto engine = testing::makeEngine(backend, [&](Options& options) {
 		options.setOption("dump.after_nir_conversion", true);
 		options.setOption("dump.console", false);
-		options.setOption("tracing.forceConstructRestarts", restarts);
 		options.setOption("tracing.requireExplicitControlFlow", requireExplicit);
 	});
 	engine.registerFunction(function)(0);
@@ -919,7 +835,7 @@ TEST_CASE("Explicit control flow: loops with attributes compute what they comput
 	SECTION("every form") {
 		checkAgainstOracle(allEngines(), cfAttributedLoops, cfAttributedLoopsRef, {-1, 0, 1, 2, 7, 20});
 	}
-	SECTION("Break, Continue and a native branch in the body") {
+	SECTION("Break and Continue") {
 		checkAgainstOracle(allEngines(), cfAttributedLoopWithExits, cfAttributedLoopWithExitsRef, {0, 1, 8, 9, 30});
 	}
 	SECTION("a loop that never runs") {
@@ -972,7 +888,6 @@ TEST_CASE("Native loops: what the body says about its loop is in the NIR, with t
 		const auto nir = nirOf(annotatedExplicitLoop, backend);
 		INFO(nir);
 		CHECK(loopLabels(nir) == std::vector<std::string> {"loop(nooverlap, unroll 3)"});
-		CHECK(nirOf(annotatedExplicitLoop, backend, true) == nir);
 	}
 }
 
@@ -989,14 +904,10 @@ TEST_CASE("Explicit control flow: the attributes of a loop are in the NIR, with 
 		CHECK(loopLabels(nir) == std::vector<std::string> {"loop(vectorize, nooverlap, unroll 4)", "loop(nooverlap)",
 		                                                   "loop(novectorize, unroll 1)", "loop(unroll 2)"});
 	}
-	SECTION("a body that is traced more than once") {
+	SECTION("a loop with more than one way in and out") {
 		const auto nir = nirOf(cfAttributedLoopWithExits, backend);
 		INFO(nir);
 		CHECK(loopLabels(nir) == std::vector<std::string> {"loop(vectorize, nooverlap, unroll 4)"});
-	}
-	SECTION("a scope that starts over records them once more, with the same block") {
-		CHECK(nirOf(cfAttributedLoops, backend, true) == nirOf(cfAttributedLoops, backend));
-		CHECK(nirOf(cfAttributedLoopWithExits, backend, true) == nirOf(cfAttributedLoopWithExits, backend));
 	}
 	SECTION("a loop that folds away takes them with it") {
 		const auto nir = nirOf(cfAttributedLoopThatNeverRuns, backend);
@@ -1045,25 +956,16 @@ TEST_CASE("Explicit control flow: an arm whose paths all leave makes the rest un
 	}
 }
 
-TEST_CASE("Explicit control flow mixed with native control flow", "[explicit-control-flow]") {
-	SECTION("a native if inside an arm") {
-		checkAgainstOracle(allEngines(), cfNativeIfInArm, cfNativeIfInArmRef, {-1, 0, 3, 5, 10, 11, 40});
-	}
-	SECTION("arms that restart after they recorded constructs and regions") {
-		checkAgainstOracle(allEngines(), cfRestartedChain, cfRestartedChainRef, {-1, 0, 1, 4, 9, 13, 19, 20, 100});
-	}
-	SECTION("native ifs before and after a construct") {
-		checkAgainstOracle(allEngines(), cfNativeBeforeAndAfter, cfNativeBeforeAndAfterRef,
-		                   {-10, 0, 4, 7, 50, 101, 1000});
-	}
-	SECTION("a native loop in a loop body") {
-		checkAgainstOracle(allEngines(), cfNativeLoopInBody, cfNativeLoopInBodyRef, {0, 1, 4, 9});
-	}
-	SECTION("Break inside a native if of a While body") {
-		checkAgainstOracle(allEngines(), cfBreakInNativeIf, cfBreakInNativeIfRef, {0, 1, 5, 999, 2000});
-	}
+TEST_CASE("Explicit control flow with regions, and with functions that use native control flow",
+          "[explicit-control-flow]") {
 	SECTION("a region() inside an arm") {
 		checkAgainstOracle(allEngines(), cfRegionInArm, cfRegionInArmRef, {-2, 1, 5, 6, 30});
+	}
+	SECTION("a region() inside every arm of a chain") {
+		checkAgainstOracle(allEngines(), cfRegionsInChain, cfRegionsInChainRef, {-1, 0, 1, 4, 9, 13, 19, 20, 100});
+	}
+	SECTION("a native function that calls an explicit one that calls a native one") {
+		checkAgainstOracle(allEngines(), cfNativeCallsExplicit, cfNativeCallsExplicitRef, {0, 1, 5, 12});
 	}
 }
 
@@ -1298,7 +1200,6 @@ TEST_CASE("Explicit control flow traces in one pass", "[explicit-control-flow][s
 					CHECK(counter(*stats, "tracing.replayedOperations") == 0);
 					CHECK(counter(*stats, "tracing.pausedOperations") == 0);
 					CHECK(counter(*stats, "tracing.constructs") == length);
-					CHECK(counter(*stats, "tracing.constructRestarts") == 0);
 				}
 			}
 			chainLength = 30;
@@ -1375,7 +1276,7 @@ TEST_CASE("Explicit control flow: required, the same code is recorded with a sna
 	SECTION("the NIR is the same") {
 		for (auto* function : {cfIfElse, cfValueIf, cfSumFor, cfWhileBreak, cfForContinue, cfNested, cfReturnNested,
 		                       cfReturnAll, cfChainedIf}) {
-			const auto nir = nirOf(function, engines.front(), false, true);
+			const auto nir = nirOf(function, engines.front(), true);
 			CHECK_FALSE(nir.empty());
 			CHECK(nir == nirOf(function, engines.front()));
 		}
@@ -1388,54 +1289,6 @@ TEST_CASE("Explicit control flow: required, the same code is recorded with a sna
 		REQUIRE(stats != nullptr);
 		CHECK(counter(*stats, "tracing.snapshots") == counter(*stats, "tracing.constructs"));
 		CHECK(counter(*stats, "tracing.replayedOperations") == 0);
-	}
-}
-
-TEST_CASE("Explicit control flow: restarts roll back what an arm recorded", "[explicit-control-flow][statistics]") {
-	// an implicit branch inside an arm restarts the arm with snapshots
-	for (const auto& name : tracedEngines()) {
-		DYNAMIC_SECTION(name) {
-			auto engine = testing::makeEngine(name);
-			auto compiled = engine.registerFunction(cfNativeIfInArm);
-			CHECK(compiled(20) == cfNativeIfInArmRef(20));
-			CHECK(compiled(5) == cfNativeIfInArmRef(5));
-			CHECK(compiled(-1) == cfNativeIfInArmRef(-1));
-			auto stats = compiled.getStatistics();
-			REQUIRE(stats != nullptr);
-			CHECK(counter(*stats, "tracing.constructRestarts") == 1);
-		}
-	}
-}
-
-TEST_CASE("Explicit control flow: every arm restarted once gives the same results", "[explicit-control-flow]") {
-	const auto force = [](Options& options) {
-		options.setOption("tracing.forceConstructRestarts", true);
-	};
-	const auto engines = tracedEngines();
-	SECTION("If and loops") {
-		checkAgainstOracle(engines, cfNested, cfNestedRef, {0, 1, 5}, force);
-		checkAgainstOracle(engines, cfWhileBreak, cfWhileBreakRef, {0, 7, 150}, force);
-		checkAgainstOracle(engines, cfForContinue, cfForContinueRef, {0, 1, 10}, force);
-		checkAgainstOracle(engines, cfOpsAfterBreak, cfOpsAfterBreakRef, {0, 3, 10}, force);
-		checkAgainstOracle(engines, cfAttributedLoops, cfAttributedLoopsRef, {0, 1, 7}, force);
-		checkAgainstOracle(engines, cfAttributedLoopWithExits, cfAttributedLoopWithExitsRef, {0, 9, 30}, force);
-	}
-	SECTION("Return and mixed") {
-		checkAgainstOracle(engines, cfReturnNested, cfReturnNestedRef, {0, 3, 9}, force);
-		checkAgainstOracle(engines, cfReturnAll, cfReturnAllRef, {0, 1, 7, 30}, force);
-		checkAgainstOracle(engines, cfReturnExits, cfReturnExitsRef, {0, 5, 12, 30}, force);
-		checkAgainstOracle(engines, cfReturnEverywhere, cfReturnEverywhereRef, {0, 3, 6}, force);
-		checkAgainstOracle(engines, cfNativeIfInArm, cfNativeIfInArmRef, {-1, 5, 11}, force);
-		checkAgainstOracle(engines, cfRegionInArm, cfRegionInArmRef, {-2, 5, 6}, force);
-		checkAgainstOracle(engines, cfBreakInNativeIf, cfBreakInNativeIfRef, {0, 5, 2000}, force);
-	}
-	SECTION("a restart is counted") {
-		auto engine = testing::makeEngine(engines.front(), force);
-		auto compiled = engine.registerFunction(cfNested);
-		CHECK(compiled(4) == cfNestedRef(4));
-		auto stats = compiled.getStatistics();
-		REQUIRE(stats != nullptr);
-		CHECK(counter(*stats, "tracing.constructRestarts") > 0);
 	}
 }
 

@@ -93,7 +93,6 @@ void NirTracer::initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit
 	session_ = parent.session_;
 	entryBlock_ = entry;
 	kind_ = ScopeKind::Region;
-	optimistic_ = session_->requireExplicit_;
 	lastBranchTag_ = nullptr; // of the scope before, maybe of another compilation, whose tags are gone
 	paused_ = false;
 	staticVars.clear();
@@ -131,8 +130,8 @@ void NirTracer::traceScopeExit() {
 		                    kind_ == ScopeKind::Region ? &region.attributes.location : nullptr, session_->lastTag_));
 	}
 	auto& trace = state->trace;
-	if (optimistic_) {
-		// no snapshot: nothing in this scope can merge with another pass
+	if (isExplicit()) {
+		// no snapshot: there is no other pass that could merge
 		jumpTo(region.exitBlock);
 		return;
 	}
@@ -145,7 +144,7 @@ void NirTracer::traceScopeExit() {
 		                    "escapes the body would depend on which path was explored last",
 		                    "build the escaping value on every path (assigning to a val<T> declared outside the body "
 		                    "merges across branches)",
-		                    kind_ == ScopeKind::Region ? &region.attributes.location : nullptr, session_->lastTag_));
+		                    &region.attributes.location, session_->lastTag_));
 	}
 	if (!trace.checkTag(snapshot)) {
 		// this pass's tail was merged with an earlier pass's exit: the pass is over
@@ -156,20 +155,15 @@ void NirTracer::traceScopeExit() {
 	trace.addJump(region.exitBlock, &snapshot);
 }
 
-bool NirTracer::skipRecordedScope(uint32_t operands) {
-	// The region or construct is found by the entry block the recorded path enters here, not by a snapshot of the call
+bool NirTracer::skipRecordedRegion() {
+	// The region is found by the entry block the recorded path enters here, not by a snapshot of the call
 	// site: no frame walk (R2).
 	auto& trace = state->trace;
 	if (!trace.seekBlock([&](uint32_t block) { return trace.blocks[block].scopeExit != nir::NONE; })) {
 		return false;
 	}
-	const auto& entry = trace.blocks[trace.currentBlock()];
-	const bool continues = state->explorer.mode() == PathExplorer::Mode::Continue;
-	if (continues && operands != 0) {
-		checkOperands(entry.ops.back(), operands);
-	}
-	trace.setCurrentBlock(entry.scopeExit);
-	if (continues && !state->explorer.spend()) {
+	trace.setCurrentBlock(trace.blocks[trace.currentBlock()].scopeExit);
+	if (state->explorer.mode() == PathExplorer::Mode::Continue && !state->explorer.spend()) {
 		stopFollowing(); // it is an operation, too
 	}
 	return true;
@@ -190,7 +184,6 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 	if (!isFollowing()) {
 		// a region is an operation to its enclosing scope and a function to its own body: identified at its call site
 		key = recordSnapshot(true);
-		rejectImplicitLoop(key);
 		// if it exists, the same region call site in the same state: a loop around the region; checkTag has merged
 		if (!trace.checkTag(key) && !continueAfterMerge()) {
 			return;
@@ -198,7 +191,7 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 	}
 	if (isFollowing()) {
 		// memoized replay: the body was fully explored when it was first reached, so it is skipped
-		if (!skipRecordedScope()) {
+		if (!skipRecordedRegion()) {
 			if (state->explorer.mode() == PathExplorer::Mode::Continue) {
 				leaveRecording("a region()");
 				return;
@@ -253,14 +246,14 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 
 // ---- the control flow of the explicit constructs, recorded by the tracer and by `FunctionRecorder` ------------------
 
-void NirTracer::emitBranch(const TypedValueRef& condition, double probability, uint32_t trueBlock, uint32_t falseBlock,
-                           const Snapshot* tag) {
+void NirTracer::emitBranch(const TypedValueRef& condition, double probability, uint32_t trueBlock,
+                           uint32_t falseBlock) {
 	auto& trace = state->trace;
 	const auto condIndex = static_cast<uint32_t>(trace.conds.size());
 	trace.conds.push_back({probabilityWord(probability), falseBlock});
 	const auto first = trace.nextId();
 	emit(NOp::CondBr, TypeId::Void, 0, condition.ref, trueBlock, condIndex);
-	trace.markOperation(first, tag, TypedValueRef(0, Type::v));
+	trace.markOperation(first, nullptr, TypedValueRef(0, Type::v));
 	trace.addPred(trueBlock, trace.currentBlock());
 	trace.addPred(falseBlock, trace.currentBlock());
 }
@@ -273,10 +266,9 @@ void NirTracer::jumpTo(uint32_t target) {
 
 // ---- explicit control flow (01 §5) ---------------------------------------------------------------------------------
 //
-// An `If` or a loop is memoized like a region: the scope that meets it records its entry block, and a replay that
-// enters that block skips to the construct's exit. Its arms, header, body and step are scopes of their own that run
-// once per explored path through them; they record optimistically (no snapshots, no tag-map entries) until an implicit
-// branch restarts them.
+// A function with a construct has no native branch (`enterExplicit`), so it runs once, and so do the arms, header, body
+// and step of the construct, which are scopes of their own. Nothing is replayed and nothing merges: the operations have
+// no snapshots, and a construct takes one only to notice a native loop around it (`rejectImplicitLoop`).
 
 void NirTracer::initConstructScope(NirTracer& parent, uint32_t entry, uint32_t exit, TagRecorder& recorder,
                                    ScopeKind kind) {
@@ -284,9 +276,6 @@ void NirTracer::initConstructScope(NirTracer& parent, uint32_t entry, uint32_t e
 	session_ = parent.session_;
 	entryBlock_ = entry;
 	kind_ = kind;
-	optimistic_ = true;
-	restart_ = false;
-	checkpoint_.reset();
 	lastBranchTag_ = nullptr; // of the scope before, maybe of another compilation, whose tags are gone
 	paused_ = false;
 	staticVars.clear();
@@ -319,65 +308,20 @@ void NirTracer::runConstructScope(std::function<void()>& scopeBody, uint32_t ent
 	child.state.reset();
 }
 
-void NirTracer::requestRestart() {
-	restart_ = true;
-	pauseAndUnwind();
-}
-
-void NirTracer::restartScope() {
-	state->trace.rollback(*checkpoint_);
-	checkpoint_.reset();
-	optimistic_ = false;
-	restart_ = false;
-	auto& region = regionState();
-	region.exitSnapshot.reset();
-	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_);
-	// the restarting pass is paused, and not an explored path
-	--session_->stats_.iterations;
-	++session_->stats_.constructRestarts;
-}
-
-bool NirTracer::enterConstruct(Snapshot& key, const char* what, uint32_t operands) {
+void NirTracer::traceIf(const TypedValueRef& condition, double probability, std::function<void()>& thenArm,
+                        std::function<void()>& elseArm) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		countPaused();
-		return false;
-	}
-	if (!isFollowing()) {
-		// the construct is an operation to its enclosing scope: the one snapshot it takes is the memo key
-		key = recordSnapshot(true);
-		rejectImplicitLoop(key);
-		if (!state->trace.checkTag(key) && !continueAfterMerge()) {
-			return false;
-		}
-	}
-	if (isFollowing()) {
-		if (!skipRecordedScope(operands)) {
-			if (state->explorer.mode() == PathExplorer::Mode::Continue) {
-				// every path through the construct left it, so the recording ends in it and the pass does too
-				throw finishPass();
-			}
-			throw RuntimeException(fmt::format("Invalid {}{}: replaying a recorded path reached a construct that was "
-			                                   "not recorded there.",
-			                                   what, describeCurrentFunction()));
-		}
-		return false;
-	}
-	++session_->stats_.constructs;
-	return true;
-}
-
-void NirTracer::traceIf(const TypedValueRef& condition, double probability, std::function<void()>& thenArm,
-                        std::function<void()>& elseArm) {
-	if (check_ != nullptr && !paused_) [[unlikely]] {
-		return checkIf(condition, thenArm, elseArm);
-	}
-	const auto operands = operandsOf(JMP, condition);
-	Snapshot key;
-	if (!enterConstruct(key, "If()", operands)) {
 		return;
 	}
+	if (check_ != nullptr) [[unlikely]] {
+		return checkIf(condition, thenArm, elseArm);
+	}
 	auto& trace = state->trace;
+	enterExplicit();
+	const Snapshot key = recordSnapshot(true);
+	++session_->stats_.constructs;
 	const auto entry = trace.createBlock();
 	const auto exit = trace.createBlock();
 	const auto thenBlock = trace.createBlock();
@@ -386,8 +330,7 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
 	trace.addJump(entry, &key);
 	trace.blocks[entry].scope = FlatBlock::Scope::If;
 	trace.setCurrentBlock(entry);
-	emitBranch(condition, probability, thenBlock, elseBlock, nullptr);
-	trace.meta[trace.blocks[entry].ops.back()].operands = operands;
+	emitBranch(condition, probability, thenBlock, elseBlock);
 
 	runConstructScope(thenArm, thenBlock, exit, ScopeKind::Arm);
 	runConstructScope(elseArm, elseBlock, exit, ScopeKind::Arm);
@@ -409,19 +352,22 @@ static_assert(nir::validLoopAttributes(LoopAttributes {LoopAttributes::Vectorize
 
 void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step,
                           const LoopAttributes& attributes) {
-	if (check_ != nullptr && !paused_) [[unlikely]] {
-		return checkLoop(header, body, step);
-	}
-	Snapshot key;
-	if (!enterConstruct(key, "loop")) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		countPaused();
 		return;
 	}
+	if (check_ != nullptr) [[unlikely]] {
+		return checkLoop(header, body, step);
+	}
 	auto& trace = state->trace;
+	enterExplicit();
+	const Snapshot key = recordSnapshot(true);
+	++session_->stats_.constructs;
 	const auto headerBlock = trace.createBlock();
 	const auto bodyBlock = trace.createBlock();
 	const auto exitBlock = trace.createBlock();
 	const auto stepBlock = step != nullptr ? trace.createBlock() : headerBlock;
-	// with the block that the back edges enter; a scope that starts over keeps the blocks that were there before it
 	trace.blocks[headerBlock].loop = attributes.word();
 	trace.blocks[headerBlock].scope = FlatBlock::Scope::Loop;
 	if (step != nullptr) {
@@ -456,14 +402,18 @@ void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& 
 
 void NirTracer::traceUnrolledLoop(std::function<bool()>& condition, std::function<void()>& body,
                                   std::function<void()>& step) {
-	if (check_ != nullptr && !paused_) [[unlikely]] {
-		return checkUnrolledLoop(condition, body, step);
-	}
-	Snapshot key;
-	if (!enterConstruct(key, "unrolled loop")) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		countPaused();
 		return;
 	}
+	if (check_ != nullptr) [[unlikely]] {
+		return checkUnrolledLoop(condition, body, step);
+	}
 	auto& trace = state->trace;
+	enterExplicit();
+	const Snapshot key = recordSnapshot(true);
+	++session_->stats_.constructs;
 	const auto entry = trace.createBlock();
 	const auto exit = trace.createBlock();
 	trace.addPred(entry, trace.currentBlock());
@@ -517,17 +467,7 @@ void NirTracer::traceLoopCondition(const TypedValueRef& condition, double probab
 		throw RuntimeException("The condition of a loop was reported outside the loop's header" +
 		                       describeCurrentFunction());
 	}
-	if (isFollowing()) {
-		return; // only a pass that goes on after a merge gets here, and it ends with the header
-	}
-	const auto frame = frames.back();
-	auto& trace = state->trace;
-	auto tag = recordSnapshot();
-	if (!trace.checkTag(tag)) {
-		pauseAndUnwind();
-		return;
-	}
-	emitBranch(condition, probability, frame.bodyBlock, frame.exitBlock, &tag);
+	emitBranch(condition, probability, frames.back().bodyBlock, frames.back().exitBlock);
 }
 
 uint32_t NirTracer::destructorCallee(void* destructor) {
@@ -584,9 +524,6 @@ void NirTracer::recordLoopExit(bool isBreak) {
 		fail(makeDiagnostic("NAUT-T005", "invalid exit", fmt::format("{} in the condition of a loop", what),
 		                    "leave the loop from its body"));
 	}
-	if (isFollowing()) {
-		return; // a pass that goes on after a merge: the exit is recorded
-	}
 	requireNoRegionBetween(frame.bodyScope, what);
 	emitExitDestructors(frame.destructorDepth);
 	jumpTo(isBreak ? frame.exitBlock : frame.continueBlock);
@@ -620,12 +557,11 @@ void NirTracer::recordReturn(Type resultType, const TypedValueRef& ref) {
 			                    "return after the region, or use a val<bool> flag"));
 		}
 	}
-	if (isFollowing()) {
-		if (check_ != nullptr) {
-			checkReturn(ref);
-		}
+	if (check_ != nullptr) {
+		checkReturn(ref);
 		return;
 	}
+	enterExplicit();
 	auto& trace = state->trace;
 	emitExitDestructors(0);
 	const auto first = trace.nextId();

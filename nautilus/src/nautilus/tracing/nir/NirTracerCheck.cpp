@@ -67,7 +67,6 @@ void NirTracer::runChecked(std::function<void()>& body, ScopeKind kind) {
 	child.parent_ = this;
 	child.session_ = session_;
 	child.kind_ = kind;
-	child.optimistic_ = false;
 	child.paused_ = false;
 	child.staticVars.clear();
 	child.aliveVars.reset();

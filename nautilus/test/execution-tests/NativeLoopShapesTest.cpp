@@ -23,15 +23,13 @@ template <size_t N>
 using Names = std::array<const char*, N>;
 
 constexpr Names<6> FORMS {{"while", "do", "for", "whileCond", "doCond", "staticFor"}};
-constexpr Names<4> EXITS {{"break", "return", "goto", "Return"}};
+constexpr Names<3> EXITS {{"break", "return", "goto"}};
 constexpr Names<10> CONDITIONS {
     {"if", "ifif", "and", "or", "two", "else", "elseif", "diamondThenExit", "opThenExit", "continue"}};
 constexpr Names<3> POSITIONS {{"start", "middle", "end"}};
-constexpr Names<10> WORK {
-    {"plain", "if", "ifelse", "twoIfs", "innerBreakLoop", "innerFor", "If", "region", "While", "staticFor"}};
-constexpr Names<17> CONTEXTS {{"top", "IfThen", "IfElse", "IfBoth", "WhileBody", "ForBody", "region", "outerBreakLoop",
-                               "outerFor", "afterIf", "beforeIf", "nativeIf", "WhileCond", "nativeIfElse", "twice",
-                               "IfRegion", "NautilusFunction"}};
+constexpr Names<8> WORK {{"plain", "if", "ifelse", "twoIfs", "innerBreakLoop", "innerFor", "region", "staticFor"}};
+constexpr Names<12> CONTEXTS {{"top", "region", "outerBreakLoop", "outerFor", "afterIf", "beforeIf", "if", "ifElse",
+                               "twice", "regionInIf", "NautilusFunction", "explicitCaller"}};
 
 /// Indexes of the tables above.
 struct LoopShape {
@@ -60,11 +58,6 @@ struct LoopShape {
 		return std::string(FORMS[form]) + "/" + EXITS[exit] + "/" + CONDITIONS[condition] + "/" + POSITIONS[position] +
 		       "/" + WORK[work] + "/" + CONTEXTS[context];
 	}
-
-	bool isValid() const {
-		// a Return may not leave a region or the condition of a loop (NAUT-T005)
-		return exit != 3 || (context != 6 && context != 12 && context != 15);
-	}
 };
 
 LoopShape shape {};
@@ -73,29 +66,17 @@ LoopShape shape {};
 // clang-format off
 #define LEAVE { if (shape.exit == 0) { break; } if (shape.exit == 1) { return s + 1000; } goto left; }
 #define TEST(P) if (shape.position == P) { \
-	if (shape.exit == 3) { \
-		if (shape.condition == 0) { If(i >= n, [&] { Return(s + 7); }); } \
-		if (shape.condition == 1) { If(i >= n, [&] { If(i % 2 == 0, [&] { Return(s + 7); }); }); } \
-		if (shape.condition == 2) { If(i >= n && i % 2 == 0, [&] { Return(s + 7); }); } \
-		if (shape.condition == 3) { If(i >= n || s > 200, [&] { Return(s + 7); }); } \
-		if (shape.condition == 4) { If(s > 50, [&] { Return(s + 8); }); If(i >= n, [&] { Return(s + 7); }); } \
-		if (shape.condition == 5) { If(i < n, [&] { s = s + 3; }, [&] { Return(s + 7); }); } \
-		if (shape.condition == 6) { If(i % 3 == 1, [&] { s = s + 2; }, [&] { If(i >= n, [&] { Return(s + 7); }, [&] { s = s + 1; }); }); } \
-		if (shape.condition == 7) { If(i >= n, [&] { if (s % 2 == 0) { s = s + 1; } else { s = s + 2; } Return(s + 7); }); } \
-		if (shape.condition == 8) { If(i >= n, [&] { s = s * 3; Return(s + 7); }); } \
-		if (shape.condition == 9) { if (i < n) { i = i + 1; continue; } If(i >= n, [&] { Return(s + 7); }); } \
-	} else { \
-		if (shape.condition == 0) { if (i >= n) LEAVE } \
-		if (shape.condition == 1) { if (i >= n) { if (i % 2 == 0) LEAVE } } \
-		if (shape.condition == 2) { if (i >= n && i % 2 == 0) LEAVE } \
-		if (shape.condition == 3) { if (i >= n || s > 200) LEAVE } \
-		if (shape.condition == 4) { if (s > 50) LEAVE if (i >= n) LEAVE } \
-		if (shape.condition == 5) { if (i < n) { s = s + 3; } else LEAVE } \
-		if (shape.condition == 6) { if (i % 3 == 1) { s = s + 2; } else if (i >= n) LEAVE else { s = s + 1; } } \
-		if (shape.condition == 7) { if (i >= n) { if (s % 2 == 0) { s = s + 1; } else { s = s + 2; } LEAVE } } \
-		if (shape.condition == 8) { if (i >= n) { s = s * 3; LEAVE } } \
-		if (shape.condition == 9) { if (i < n) { i = i + 1; continue; } LEAVE } \
-	} }
+	if (shape.condition == 0) { if (i >= n) LEAVE } \
+	if (shape.condition == 1) { if (i >= n) { if (i % 2 == 0) LEAVE } } \
+	if (shape.condition == 2) { if (i >= n && i % 2 == 0) LEAVE } \
+	if (shape.condition == 3) { if (i >= n || s > 200) LEAVE } \
+	if (shape.condition == 4) { if (s > 50) LEAVE if (i >= n) LEAVE } \
+	if (shape.condition == 5) { if (i < n) { s = s + 3; } else LEAVE } \
+	if (shape.condition == 6) { if (i % 3 == 1) { s = s + 2; } else if (i >= n) LEAVE else { s = s + 1; } } \
+	if (shape.condition == 7) { if (i >= n) { if (s % 2 == 0) { s = s + 1; } else { s = s + 2; } LEAVE } } \
+	if (shape.condition == 8) { if (i >= n) { s = s * 3; LEAVE } } \
+	if (shape.condition == 9) { if (i < n) { i = i + 1; continue; } LEAVE } \
+	}
 __attribute__((noinline)) void work(V& s, V& i) {
 	if (shape.work == 0) { s = s + i; }
 	if (shape.work == 1) { if (i % 2 == 0) { s = s + 3; } }
@@ -103,10 +84,8 @@ __attribute__((noinline)) void work(V& s, V& i) {
 	if (shape.work == 3) { if (i % 2 == 0) { s = s + 3; } s = s + 1; if (s % 3 == 0) { s = s + 5; } }
 	if (shape.work == 4) { V j = 0; while (true) { if (j >= i) { break; } j = j + 1; s = s + j; } }
 	if (shape.work == 5) { for (V j = 0; j < i; j = j + 1) { s = s + j; } }
-	if (shape.work == 6) { If(i % 2 == 0, [&] { s = s + 3; }, [&] { s = s - 1; }); }
-	if (shape.work == 7) { region([&] { if (i % 2 == 0) { s = s + 3; } }); }
-	if (shape.work == 8) { V j = 0; While([&] { return j < i; }, [&] { s = s + 2; j = j + 1; }); }
-	if (shape.work == 9) { for (static_val<int> j = 0; j < 2; ++j) { if (s % 2 == 0) { s = s + 3; } s = s + 1; } }
+	if (shape.work == 6) { region([&] { if (i % 2 == 0) { s = s + 3; } }); }
+	if (shape.work == 7) { for (static_val<int> j = 0; j < 2; ++j) { if (s % 2 == 0) { s = s + 3; } s = s + 1; } }
 }
 #define BODY TEST(0) work(s, i); TEST(1) s = s + 1; i = i + 1; TEST(2)
 __attribute__((noinline)) V loop(V n, V s) {
@@ -122,26 +101,27 @@ left:
 	return s + i;
 }
 NautilusFunction loopFunction {"native_loop_shape", [](V n, V s) { return loop(n, s); }};
+// a function with explicit control flow, which cannot have a native loop of its own (NAUT-T010)
+NautilusFunction explicitCaller {"explicit_caller", [](V n) {
+	V r = n;
+	For(V(0), V(3), [&](V& k) { If(r > 4, [&] { r = r + loopFunction(k, r % 5); }, [&] { r = r + k + 1; }); });
+	return r;
+}};
 V loopInContext(V n) {
 	V r = n;
 	switch (shape.context) {
 	case 0: return loop(n, 0);
-	case 1: If(n > 3, [&] { r = loop(n, 0); }); return r;
-	case 2: If(n > 3, [&] { r = r + 1; }, [&] { r = loop(n, 0); }); return r;
-	case 3: If(n > 3, [&] { r = loop(n, 0); }, [&] { r = loop(n + 2, 1); }); return r;
-	case 4: { V k = 0; While([&] { return k < 3; }, [&] { r = r + loop(n, k); k = k + 1; }); return r; }
-	case 5: For(V(0), V(3), [&](V& k) { r = r + loop(k, r % 5); }); return r;
-	case 6: region([&] { r = loop(n, 0); }); return r + 1;
-	case 7: { V k = 0; while (true) { r = r + loop(k, 0); if (k >= 3) { break; } k = k + 1; } return r; }
-	case 8: for (V k = 0; k < 3; k = k + 1) { r = r + loop(k, 0); } return r;
-	case 9: if (n > 4) { r = r + 1; } else { r = r * 2; } return loop(n, r % 7);
-	case 10: r = loop(n, 0); if (r > 20) { r = r - 5; } return r * 2;
-	case 11: if (n > 4) { r = loop(n, 0); } return r + 1;
-	case 12: { V k = 0; While([&] { V m = loop(k, 0); return m < 1200 && k < 4; }, [&] { r = r + k; k = k + 1; }); return r; }
-	case 13: if (n > 4) { r = loop(n, 0); } else { r = loop(n + 1, 2); } return r + 1;
-	case 14: r = loop(n, 0); r = r + loop(n + 1, 1); return r;
-	case 15: If(n > 3, [&] { region([&] { r = loop(n, 0); }); r = r + 1; }); return r;
-	default: return loopFunction(n, V(0)) + 1;
+	case 1: region([&] { r = loop(n, 0); }); return r + 1;
+	case 2: { V k = 0; while (true) { r = r + loop(k, 0); if (k >= 3) { break; } k = k + 1; } return r; }
+	case 3: for (V k = 0; k < 3; k = k + 1) { r = r + loop(k, 0); } return r;
+	case 4: if (n > 4) { r = r + 1; } else { r = r * 2; } return loop(n, r % 7);
+	case 5: r = loop(n, 0); if (r > 20) { r = r - 5; } return r * 2;
+	case 6: if (n > 4) { r = loop(n, 0); } return r + 1;
+	case 7: if (n > 4) { r = loop(n, 0); } else { r = loop(n + 1, 2); } return r + 1;
+	case 8: r = loop(n, 0); r = r + loop(n + 1, 1); return r;
+	case 9: if (n > 3) { region([&] { r = loop(n, 0); }); r = r + 1; } return r;
+	case 10: return loopFunction(n, V(0)) + 1;
+	default: return explicitCaller(n) + loop(n, 0);
 	}
 }
 // clang-format on
@@ -149,7 +129,7 @@ V loopInContext(V n) {
 // ---- C++ state that a static_val tracks ----------------------------------------------------------------------------
 
 constexpr Names<8> WRITTEN {"ifArm", "elseArm", "bothArms", "nestedIf", "loopBody", "forBody", "helper", "earlyBreak"};
-constexpr Names<6> BETWEEN {{"nothing", "op", "ifMerge", "breakLoop", "region", "If"}};
+constexpr Names<5> BETWEEN {{"nothing", "op", "ifMerge", "breakLoop", "region"}};
 constexpr Names<13> USES {{"unused", "extraOp", "otherOp", "constant", "assignConstant", "operand", "tripCount",
                            "extraIf", "extraRegion", "extraReturn", "extraLoop", "condition", "opThenIf"}};
 
@@ -181,7 +161,6 @@ V trackedState(V x) {
 	case 2: r = r + 5; if (r % 2 == 0) { r = r + 1; } break;
 	case 3: { V i = 0; while (true) { if (i >= x) { break; } i = i + 1; r = r + 1; } break; }
 	case 4: region([&] { r = r * 2; }); break;
-	case 5: If(r > 8, [&] { r = r - 2; }); break;
 	default: break;
 	}
 	const bool s = d;
@@ -226,10 +205,10 @@ void checkAgainst(const NautilusEngine& interpreter, const NautilusEngine& compi
 } // namespace
 
 TEST_CASE("Native loop shapes: every way to leave a loop") {
-	// 47 is prime to the size of every dimension, so the 2,500 shapes have every pair of values of two dimensions.
-	// NAUTILUS_LOOP_SHAPES_STEP=1 runs all 117,000, in some minutes.
+	// 23 is prime to the size of every dimension, and the 2,300 shapes have every pair of values of two dimensions.
+	// NAUTILUS_LOOP_SHAPES_STEP=1 runs all 52,000, in some minutes.
 	const char* chosen = std::getenv("NAUTILUS_LOOP_SHAPES_STEP");
-	const size_t step = chosen != nullptr ? std::strtoul(chosen, nullptr, 10) : 47;
+	const size_t step = chosen != nullptr ? std::strtoul(chosen, nullptr, 10) : 23;
 	REQUIRE(step > 0);
 	const bool continueAfterMerge = GENERATE(true, false);
 	CAPTURE(continueAfterMerge);
@@ -237,9 +216,6 @@ TEST_CASE("Native loop shapes: every way to leave a loop") {
 	const auto compiler = compilingEngine(continueAfterMerge);
 	for (size_t index = 0; index < LoopShape::COUNT; index += step) {
 		shape = LoopShape::at(index);
-		if (!shape.isValid()) {
-			continue;
-		}
 		INFO(shape.name());
 		checkAgainst(interpreter, compiler, loopInContext);
 	}

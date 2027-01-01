@@ -10,10 +10,10 @@
 
 namespace nautilus::tracing::nirtrace {
 
-/// Answers the branches of a pass that has no recording to follow and still has to bring its body to an end: one that
-/// is thrown away (`NirTracer::requestRestart`), or one that left its recording. It remembers which branch came after
-/// each side of a branch, and goes to the nearest side that it did not take yet. So it takes every side that it can
-/// get to, also the one that ends the body, after a number of branches that is polynomial in those of the body.
+/// Answers the branches of a pass that left its recording, which has nothing to follow and still has to bring its body
+/// to an end. It remembers which branch came after each side of a branch, and goes to the nearest side that it did not
+/// take yet. So it takes every side that it can get to, also the one that ends the body, after a number of branches
+/// that is polynomial in those of the body.
 class BranchWalk {
 public:
 	void reset() {

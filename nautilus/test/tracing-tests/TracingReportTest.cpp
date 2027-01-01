@@ -81,14 +81,31 @@ namespace {
 
 uint32_t loopLine = 0, regionLine = 0, armLine = 0;
 
-/// One operation per line that the test looks for: in a native loop, in a region, and in the arm of an explicit
-/// construct, whose scope records without snapshots.
-val<int32_t> knownLines(val<int32_t> n) {
+/// One operation per line that the test looks for: in a loop, in a region and under a condition.
+val<int32_t> knownLinesNative(val<int32_t> n) {
 	val<int32_t> sum = 0;
 	for (val<int32_t> i = 0; i < n; i = i + 1) {
 		loopLine = __LINE__ + 1;
 		sum = sum * 3;
 	}
+	region([&]() {
+		regionLine = __LINE__ + 1;
+		sum = sum - n;
+	});
+	if (sum > 7) {
+		armLine = __LINE__ + 1;
+		sum = sum ^ 5;
+	}
+	return sum;
+}
+
+/// The same with the explicit constructs, whose operations are recorded without snapshots.
+val<int32_t> knownLinesExplicit(val<int32_t> n) {
+	val<int32_t> sum = 0;
+	For(val<int32_t>(0), n, [&](val<int32_t>) {
+		loopLine = __LINE__ + 1;
+		sum = sum * 3;
+	});
 	region([&]() {
 		regionLine = __LINE__ + 1;
 		sum = sum - n;
@@ -110,7 +127,7 @@ __attribute__((noinline)) bool hasLineTables() {
 
 // tracing.sourceLocations gives every operation the line of C++ it comes from, and the conversion to SSA keeps it.
 TEST_CASE("Operations have source locations") {
-	const auto wrapper = details::createFunctionWrapper(knownLines);
+	const auto wrapper = details::createFunctionWrapper(GENERATE(knownLinesNative, knownLinesExplicit));
 	common::Arena arena;
 	const auto plain = traceFunction(wrapper, arena);
 	CHECK(plain.sourceStacks.empty());
@@ -118,7 +135,6 @@ TEST_CASE("Operations have source locations") {
 
 	engine::Options options;
 	options.setOption("tracing.sourceLocations", true);
-	options.setOption("tracing.forceConstructRestarts", GENERATE(false, true));
 	auto traced = traceFunction(wrapper, arena, options);
 	CHECK_FALSE(traced.sourceStacks.empty());
 	tracing::resolveSourceLocations(traced.module, traced.sourceStacks);

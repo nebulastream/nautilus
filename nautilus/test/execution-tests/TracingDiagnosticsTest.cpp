@@ -439,16 +439,6 @@ int implicitBranchLine = 0;
 	return r;
 }
 
-[[maybe_unused]] val<int64_t> implicitIfInArm(val<int64_t> x) {
-	val<int64_t> r = 0;
-	If(x > 0, [&] {
-		if (x > 5) {
-			r = 1;
-		}
-	});
-	return r;
-}
-
 [[maybe_unused]] val<int64_t> implicitIfInRegion(val<int64_t> x) {
 	val<int64_t> r = 0;
 	region([&] {
@@ -486,6 +476,18 @@ int implicitBranchLine = 0;
 [[maybe_unused]] val<int64_t> endlessOperationsInArm(val<int64_t> x) {
 	If(x > 10, [&] { x = endlessOperations(x); });
 	return x;
+}
+
+/// The exit leaves the loop of the construct, and the native one around it only for the tracer.
+[[maybe_unused]] val<int64_t> implicitLoopInBody(val<int64_t> n) {
+	val<int64_t> i = 0;
+	For(val<int64_t>(0), val<int64_t>(3), [&](val<int64_t>) {
+		while (true) {
+			i = i + 1;
+			If(i > n, [&] { Break(); });
+		}
+	});
+	return i;
 }
 
 /// The same construct several times, without a static_val that tells the iterations apart.
@@ -526,6 +528,146 @@ int implicitBranchLine = 0;
 	region([&] { sum = sum + select(n > 0, 100, 200); });
 	If(n > 50, [&] { Return(val<int64_t>(-1)); });
 	return sum;
+}
+
+// ---- native and explicit control flow in one function ----
+
+int constructLine = 0;
+int nativeLine = 0;
+
+[[maybe_unused]] val<int64_t> nativeIfInArm(val<int64_t> x) {
+	val<int64_t> r = 0;
+	constructLine = __LINE__ + 1;
+	If(x > 0, [&] {
+		nativeLine = __LINE__ + 1;
+		if (x > 5) {
+			r = 1;
+		}
+	});
+	return r;
+}
+
+[[maybe_unused]] val<int64_t> nativeIfAfterConstruct(val<int64_t> x) {
+	val<int64_t> r = 0;
+	constructLine = __LINE__ + 1;
+	If(x > 0, [&] { r = 1; });
+	nativeLine = __LINE__ + 1;
+	if (x > 5) {
+		r = r + 1;
+	}
+	return r;
+}
+
+[[maybe_unused]] val<int64_t> nativeLoopInBody(val<int64_t> n) {
+	val<int64_t> sum = 0;
+	constructLine = __LINE__ + 1;
+	For(val<int64_t>(0), n, [&](val<int64_t> i) {
+		nativeLine = __LINE__ + 1;
+		for (val<int64_t> j = 0; j < i; j = j + 1) {
+			sum = sum + 1;
+		}
+	});
+	return sum;
+}
+
+[[maybe_unused]] val<int64_t> nativeIfInRegionAfterConstruct(val<int64_t> x) {
+	val<int64_t> r = 0;
+	constructLine = __LINE__ + 1;
+	If(x > 0, [&] { r = 1; });
+	region([&] {
+		nativeLine = __LINE__ + 1;
+		if (x > 5) {
+			r = r + 1;
+		}
+	});
+	return r;
+}
+
+[[maybe_unused]] val<int64_t> constructAfterNativeIf(val<int64_t> x) {
+	val<int64_t> r = 0;
+	nativeLine = __LINE__ + 1;
+	if (x > 5) {
+		r = 1;
+	}
+	constructLine = __LINE__ + 1;
+	If(x > 0, [&] { r = r + 1; });
+	return r;
+}
+
+[[maybe_unused]] val<int64_t> constructInNativeLoop(val<int64_t> n) {
+	val<int64_t> sum = 0;
+	nativeLine = __LINE__ + 1;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		constructLine = __LINE__ + 1;
+		While([&] { return sum < i; }, [&] { sum = sum + 1; });
+	}
+	return sum;
+}
+
+[[maybe_unused]] val<int64_t> returnInNativeIf(val<int64_t> x) {
+	nativeLine = __LINE__ + 1;
+	if (x < 0) {
+		constructLine = __LINE__ + 1;
+		Return(val<int64_t>(-1));
+	}
+	return x;
+}
+
+[[maybe_unused]] val<int64_t> constructInRegionAfterNativeIf(val<int64_t> x) {
+	val<int64_t> r = 0;
+	nativeLine = __LINE__ + 1;
+	if (x > 5) {
+		r = 1;
+	}
+	region([&] {
+		constructLine = __LINE__ + 1;
+		If(x > 0, [&] { r = r + 1; });
+	});
+	return r;
+}
+
+/// An operator that skips its right operand branches in the trace, and decides nothing: the native `if` does.
+[[maybe_unused]] val<int64_t> constructAfterSkippedOperand(val<int64_t> x) {
+	val<int64_t> r = 0;
+	val<bool> guarded = x != 0 && 100 / x > 3;
+	nativeLine = __LINE__ + 1;
+	if (guarded) {
+		r = 1;
+	}
+	constructLine = __LINE__ + 1;
+	If(x > 0, [&] { r = r + 1; });
+	return r;
+}
+
+/// A loop that no branch and no construct is part of, in a function that has neither.
+[[maybe_unused]] val<int64_t> hostLoopAroundRegion(val<int64_t> x) {
+	val<int64_t> r = 0;
+#pragma GCC unroll 1
+	for (int i = 0; i < constantLoopCount; i++) {
+		region([&] { r = r + x; });
+	}
+	return r;
+}
+
+[[maybe_unused]] val<int64_t> explicitCallee(val<int64_t> x) {
+	val<int64_t> r = 1;
+	If(x > 5, [&] { r = 2; });
+	return r;
+}
+
+[[maybe_unused]] val<int64_t> nativeCallsExplicit(val<int64_t> x) {
+	static auto callee = NautilusFunction {"explicitCallee", explicitCallee};
+	if (x > 100) {
+		return val<int64_t>(-1);
+	}
+	return callee(x) * 10;
+}
+
+[[maybe_unused]] val<int64_t> explicitCallsNative(val<int64_t> x) {
+	static auto callee = NautilusFunction {"nativeCallee", implicitIf};
+	val<int64_t> r = 0;
+	If(x > 100, [&] { r = -1; }, [&] { r = callee(x) * 10; });
+	return r;
 }
 
 } // namespace
@@ -638,9 +780,7 @@ namespace {
 	});
 	If(r > 100, [&] { Return(r); });
 	val<int64_t> factor = 2;
-	if (x > 3) {
-		factor = 5;
-	}
+	If(x > 3, [&] { factor = 5; });
 	return r * factor;
 }
 
@@ -684,6 +824,76 @@ TEST_CASE("Diagnostics: tracing.checkPaths finds the C++ state that the other ch
 	CHECK(compileError(hundredsOfBranches, checked).empty());
 }
 
+TEST_CASE("Diagnostics: NAUT-T010 native and explicit control flow in one function", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	tracing::SourceLocationResolver resolver;
+	const bool hasLines = resolver.resolve(reinterpret_cast<uint64_t>(__builtin_return_address(0)) - 1).line != 0;
+	const auto check = [&](auto* function, const int& where, const int& other) {
+		const auto message = compileError(function);
+		INFO(message);
+		CHECK(message.find("NAUT-T010 mixed control flow at ") == 0);
+		CHECK(message.find("NautilusFunction") != std::string::npos);
+		if (hasLines) {
+			// the place that is rejected, and after it the place that decided for the other kind
+			const auto at = message.find("TracingDiagnosticsTest.cpp:" + std::to_string(where) + ":");
+			CHECK(at != std::string::npos);
+			CHECK(message.find("TracingDiagnosticsTest.cpp:" + std::to_string(other) + ";", at) != std::string::npos);
+		}
+	};
+	SECTION("a native branch in a function with constructs") {
+		for (auto* function :
+		     {nativeIfInArm, nativeIfAfterConstruct, nativeLoopInBody, nativeIfInRegionAfterConstruct}) {
+			check(function, nativeLine, constructLine);
+		}
+	}
+	SECTION("a construct in a function with native branches") {
+		for (auto* function : {constructAfterNativeIf, constructInNativeLoop, returnInNativeIf,
+		                       constructInRegionAfterNativeIf, constructAfterSkippedOperand}) {
+			check(function, constructLine, nativeLine);
+		}
+	}
+	SECTION("a native loop around a construct is rejected without a branch") {
+		for (auto* function : {implicitEndlessLoop, implicitLoopInBody, implicitHostLoop}) {
+			const auto message = compileError(function);
+			INFO(message);
+			CHECK(message.find("NAUT-T010 implicit loop at ") == 0);
+			CHECK(message.find("static_val") != std::string::npos);
+		}
+	}
+	SECTION("a native loop around operations is a constant loop") {
+		// nothing sees that it repeats until the recording is very long
+		const auto message = compileError(endlessOperationsInArm);
+		INFO(message);
+		CHECK(message.find("NAUT-T001 constant loop at ") == 0);
+	}
+	SECTION("a native loop around a region is a constant loop") {
+		const auto message = compileError(hostLoopAroundRegion);
+		INFO(message);
+		CHECK(message.find("NAUT-T001 constant loop at ") == 0);
+	}
+	SECTION("a function that is called chooses for itself") {
+		auto engine = testing::makeEngine(nirBackend());
+		for (auto* function : {nativeCallsExplicit, explicitCallsNative}) {
+			auto compiled = engine.registerFunction(function);
+			CHECK(compiled(101) == -1);
+		}
+		auto native = engine.registerFunction(nativeCallsExplicit);
+		CHECK(native(5) == 10);
+		CHECK(native(6) == 20);
+		auto constructs = engine.registerFunction(explicitCallsNative);
+		CHECK(constructs(0) == 0);
+		CHECK(constructs(6) == 70);
+	}
+	SECTION("the engine works on after the error") {
+		auto engine = testing::makeEngine(nirBackend());
+		CHECK_THROWS_AS(engine.registerFunction(nativeIfInArm)(1), RuntimeException);
+		CHECK(engine.registerFunction(implicitIf)(1) == 2);
+		CHECK(engine.registerFunction(explicitOnly)(3) == 131);
+	}
+}
+
 TEST_CASE("Diagnostics: NAUT-T010 an implicit branch where only explicit control flow is allowed", "[diagnostics]") {
 	if (nirBackend().empty()) {
 		SKIP("No compilation backend available");
@@ -692,8 +902,7 @@ TEST_CASE("Diagnostics: NAUT-T010 an implicit branch where only explicit control
 		options.setOption("tracing.requireExplicitControlFlow", true);
 	};
 	SECTION("every native branch is rejected, wherever it is") {
-		for (auto* function :
-		     {implicitIf, implicitLoop, implicitConditional, implicitIfInArm, implicitIfInRegion, implicitIfInCallee}) {
+		for (auto* function : {implicitIf, implicitLoop, implicitConditional, implicitIfInRegion, implicitIfInCallee}) {
 			CHECK(compileError(function).empty());
 			const auto message = compileError(function, strict);
 			INFO(message);
@@ -1038,16 +1247,6 @@ TEST_CASE("Diagnostics: NAUT-T006 operands that differ per path", "[diagnostics]
 			if ((c ? x : y) < 15) {
 				z = 1;
 			}
-			return z;
-		});
-	}
-	// the value is the condition of an explicit construct
-	{
-		checkRejectedOrRight([](auto c, auto x, auto y) {
-			const auto a = x > 15;
-			const auto b = y > 15;
-			decltype(x) z = 2;
-			If(c ? a : b, [&] { z = 1; });
 			return z;
 		});
 	}

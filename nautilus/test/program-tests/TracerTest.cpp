@@ -171,25 +171,6 @@ val<int64_t> explicitReturn(val<int64_t> x) {
 	return x * 2;
 }
 
-val<int64_t> explicitMixed(val<int64_t> x) {
-	val<int64_t> r = 0;
-	if (x > 3) {
-		r = 1;
-	}
-	If(
-	    x > 0,
-	    [&] {
-		    if (x > 10) {
-			    r = r + 10;
-		    }
-	    },
-	    [&] { r = r - 1; });
-	if (x == 5) {
-		r = r + 100;
-	}
-	return r;
-}
-
 } // namespace
 
 PROGRAM_TEST("nir-trace/linearSum", linearSum) {
@@ -280,12 +261,6 @@ PROGRAM_TEST("nir-trace/explicitFor", explicitFor) {
 PROGRAM_TEST("nir-trace/explicitReturn", explicitReturn) {
 	REQUIRE(f(-5) == -1);
 	REQUIRE(f(5) == 10);
-}
-PROGRAM_TEST("nir-trace/explicitMixed", explicitMixed) {
-	REQUIRE(f(11) == 11);
-	REQUIRE(f(5) == 101);
-	REQUIRE(f(2) == 0);
-	REQUIRE(f(-1) == -1);
 }
 
 } // namespace nautilus::testing

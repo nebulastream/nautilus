@@ -101,6 +101,10 @@ inline bool NirTracer::isFollowing() {
 }
 
 inline bool NirTracer::continueAfterMerge() {
+	if (session_->controlFlow_ != ControlFlow::Implicit) [[unlikely]] {
+		// no branch was recorded, so the one path there is came back to itself
+		throw ConstantLoopError();
+	}
 	if (!state->explorer.continueAfterMerge(state->trace.recs.size()) && pauseOnWayOut()) {
 		return false;
 	}
@@ -201,7 +205,7 @@ inline void NirTracer::noteSource(uint32_t first) {
 	if (!session_->recordSources_) [[likely]] {
 		return;
 	}
-	// not the tag of the snapshot, which an optimistic scope does not take
+	// not the tag of the snapshot, which a function with explicit control flow does not take
 	auto& tags = session_->operationTags_;
 	if (tags.size() <= first) {
 		tags.resize(first + 1, nullptr);

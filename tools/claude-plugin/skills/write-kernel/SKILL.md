@@ -19,10 +19,11 @@ then and is gone from the compiled code. Decide for each value which of the two 
 
 1. **Loops.** `for (val<int> i = 0; i < n; i = i + 1)` is a loop in the compiled code. `for (static_val<int> i = 0; i < 4; ++i)`
    is unrolled. A plain `int` counter around `val` operations fails with `NAUT-T001`.
-2. **Many branches.** Each native `if` on a `val<bool>` makes the tracer run the function again. With more than a few
-   independent branches use `If(c, [&] { ... }, [&] { ... })`, `While` and `For` from `nautilus/control_flow.hpp`. They are
-   traced once. Leave them with `Break()`, `Continue()`, `Return(v)`, not with `break` or `return`. `StaticFor` and
-   `StaticForEach` are their unrolled loops.
+2. **One kind of control flow.** Native `if`, `for` and `while` on `val`s make the tracer run the function again. For more
+   than a few branches use `If(c, [&] { ... }, [&] { ... })`, `While` and `For` from `nautilus/control_flow.hpp`, which are
+   traced once. A function uses one or the other: both in one function, its helpers and regions included, fail with
+   `NAUT-T010`. A `NautilusFunction` that it calls decides for itself. Leave them with `Break()`, `Continue()`, `Return(v)`, not with
+   `break` or `return`. `StaticFor` and `StaticForEach` are their unrolled loops.
 3. **Small choices.** `select(c, a, b)` has no branch, and evaluates both sides.
 4. **Native calls.** `invoke(fn, args...)`. If `fn` cannot throw, make it `noexcept` or use `invoke<no_throw>(fn, ...)`; the
    call gets cheaper. `invoke<pure, no_throw>` lets the compiler merge and hoist it. A wrong declaration is undefined

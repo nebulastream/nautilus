@@ -78,15 +78,11 @@ val<int64_t> everySecond(val<int64_t*> data, val<int64_t> size) {
 	return sum * 100 + start.position;
 }
 
-val<int64_t> nativeBranchInBody(val<int64_t*> data, val<int64_t> size) {
+val<int64_t> branchInBody(val<int64_t*> data, val<int64_t> size) {
 	val<int64_t> negative = 0;
 	val<int64_t> other = 0;
 	ForEach(Column(data, size), [&](val<int64_t> element) {
-		if (element < 0) {
-			negative = negative + 1;
-		} else {
-			other = other + 1;
-		}
+		If(element < 0, [&] { negative = negative + 1; }, [&] { other = other + 1; });
 	});
 	return negative * 100 + other;
 }
@@ -148,7 +144,7 @@ PROGRAM_TEST("for-each-tests/everySecond", everySecond) {
 	CHECK(f(numbers.data(), 6) == 600); // 4 + 7 - 5, and `start` is where it was
 }
 
-PROGRAM_TEST("for-each-tests/nativeBranchInBody", nativeBranchInBody) {
+PROGRAM_TEST("for-each-tests/branchInBody", branchInBody) {
 	CHECK(f(numbers.data(), 6) == 204);
 	CHECK(f(numbers.data(), 0) == 0);
 }

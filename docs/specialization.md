@@ -208,8 +208,10 @@ for (val<int64_t> i = 0; i < n; i = i + 1) {
 }
 ```
 
-Inside a [`region()`](region.md) or an arm of an explicit construct ([control-flow.md](control-flow.md)) a failed guard makes
-only its own branch generic, unless the body opens a scope itself.
+Inside a [`region()`](region.md) a failed guard makes only its own branch generic, unless the body opens a scope itself.
+
+The guards are native branches, so a function that speculates cannot use `If`, `While` or `For`
+([control-flow.md](control-flow.md#one-kind-of-control-flow-per-function)).
 
 ## Several functions
 

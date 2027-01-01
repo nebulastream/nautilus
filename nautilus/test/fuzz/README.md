@@ -70,11 +70,11 @@ address of the buffer, and `f64` outside programs over `f64`.
 
 ## Explicit and implicit control flow
 
-The traced kernel writes the `If`, `Loop` and `While` nodes either with native control flow or with the explicit
-constructs of `nautilus/control_flow.hpp` (`If`, `For`, `While`, `Break`; docs/plans/nautilus-0.4/01-tracing-frontend.md §5).
-The choice is made per program from its shape (`TracedEvalContext::explicitMode`): none, all, or the nodes with an odd
-index, so explicit and native nodes nest in each other. The oracle is unchanged, and the `force-construct-restarts` peer starts every construct scope over once
-(`tracing.forceConstructRestarts`), which exercises the rollback of optimistic recording in every program.
+A traced function writes its control flow either with native C++ or with the explicit constructs of
+`nautilus/control_flow.hpp` (`If`, `For`, `While`, `Break`), and the tracer rejects one that uses both (`NAUT-T010`). The
+choice follows from the shape of the program (`ControlFlowScope` in `EvalNautilus.hpp`): about half of the kernels are
+explicit. Every internal function chooses for itself, so explicit functions call native ones and the other way around.
+The oracle is unchanged. A new node with a branch has to ask `explicitControlFlow()` and write both forms.
 
 ## Internal functions
 
@@ -557,7 +557,6 @@ fuzzer). Each compiling backend runs:
 |--------------|-------|-----|
 | `default`              | *(none)* | the backend's shipping defaults, on the NIR pipeline — the baseline peer |
 | `nir-passes`           | `ir.inline`, `ir.enableLICM`, `ir.enableStrengthReduction` and `simd.vectorize` `=true` | the optional passes of the NIR pipeline, all default-**off**, flipped **on** |
-| `force-construct-restarts` | `tracing.forceConstructRestarts=true` | the rollback of the NIR tracer (see "Explicit and implicit control flow") |
 | `one-branch-per-pass`  | `tracing.continueAfterMerge=false` | the recording may not depend on how many branches a pass explores |
 
 Some backends run more:

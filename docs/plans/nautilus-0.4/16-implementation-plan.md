@@ -396,7 +396,8 @@ M2.7 (lazy copies) was an investigation; it is not adopted (below).
   exit), `engine.diagnostics`, `docs/diagnostics.md`, the `debug-trace` skill. The plan's "state differs at the end" check of a
   region is folded into `T004`: with `val`s alive at the end already rejected, only a `static_val` that outlives its
   scope could trigger a separate code, and a region's scope sees none of the outer ones.
-- **M2.5.** As in 01 §5: construct scopes are memoized by entry block, optimistic, restarted after `FlatTrace::rollback`;
+- **M2.5.** As 01 §5 was at the time. (Mixing was removed later, and with it the restarts, the rollback, the peer and the
+  fuzzer's odd-node mode: a function has one kind of control flow, 01 §5.2.) Construct scopes are memoized by entry block, optimistic, restarted after `FlatTrace::rollback`;
   one difference: the table-by-table truncation of the plan lists the callee queue, data objects and `extra`; those stay
   (nothing refers to them after the restart, and the canonical form drops what is unused). Tests:
   `ExplicitControlFlowTest.cpp`, `NirTracerFrontendTest.cpp`; the corpus twins `chainedIfExplicit` and `loopBodyExplicit`; the fuzzer
@@ -1030,6 +1031,8 @@ flow mixable with implicit. Exit criteria: [01 §7](01-tracing-frontend.md).
 - **Done when:** each code has a test that triggers it.
 
 #### M2.5 Explicit control flow on region scopes · L · deps: M4.2
+- **Superseded in part:** mixing with implicit control flow, and the
+  restarts it needed, were removed again ([01 §5.2](01-tracing-frontend.md)).
 - **Builds:** port of #300 ([01 §5](01-tracing-frontend.md)): `If` (both
   forms), `While`, `For`, `Break`, `Continue`, `Return`; region-scope arms
   and bodies; memoized like a region; optimistic recording with bounded
@@ -1060,7 +1063,7 @@ flow mixable with implicit. Exit criteria: [01 §7](01-tracing-frontend.md).
   restart after a nested `Break` and after a nested `region()`.
 - **Done when:** explicit `chainedIf` traces in one pass with zero replayed
   ops at every corpus size, and `tracing.snapshots` on an all-explicit
-  corpus function equals the count of [01 §5.2](01-tracing-frontend.md);
+  corpus function equals the count of [01 §5](01-tracing-frontend.md);
   mixed functions clean under the fuzzer.
 
 #### M2.6 Constant data · S · deps: M4.2

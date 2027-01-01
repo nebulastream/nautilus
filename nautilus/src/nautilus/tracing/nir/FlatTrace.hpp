@@ -39,8 +39,8 @@ public:
 	~TagMap();
 	/// The record id, or `nir::NONE`.
 	[[nodiscard]] uint32_t find(const Snapshot& key) const {
-		// a key without a tag (an operation recorded optimistically) is never in the table: the probe ends at a free
-		// slot
+		// a key without a tag (an operation of a function with explicit control flow) is never in the table: the probe
+		// ends at a free slot
 		size_t slot = hashOf(key) & mask_;
 		while (table_[slot].epoch == epoch_) {
 			if (table_[slot].key == key) {
@@ -64,8 +64,6 @@ public:
 	}
 	/// The key of the operation @p op, or an empty one. Searches the table: for the text of an error.
 	[[nodiscard]] Snapshot keyOf(uint32_t op) const;
-	/// Removes @p key (backward-shift deletion, which keeps the probe sequences of linear probing intact).
-	void erase(const Snapshot& key);
 	/// Empties the map in constant time (the entries of an earlier epoch count as free); a table that grew beyond
 	/// @p keepCapacity slots is replaced by a small one, so the next trace of a thread starts with the table the last
 	/// one needed and does not grow it again.
@@ -133,7 +131,7 @@ struct FlatBlock {
 	RecordList preds;
 	FlatRegion region = NO_FLAT_REGION;
 	/// For the entry block of a region or construct that was recorded to its end: the block after it. A replay finds
-	/// the scope it re-enters by the block its recorded path enters, and goes on at its exit.
+	/// the region it re-enters by the block its recorded path enters, and goes on at its exit.
 	uint32_t scopeExit = nir::NONE;
 	/// For the header of an explicit loop: the attributes its author gave it, as the block record holds them
 	/// (13 §4.3.1).
@@ -190,12 +188,16 @@ public:
 	/// @p type is void. @p operands is the hash of its operands, 0 if it is not known. A leaf function: every traced
 	/// operation gets here.
 	uint32_t recordOperation(const nir::Inst& inst, const Snapshot& snapshot, Type type, uint32_t operands);
-	/// The same if a table has no room, a checkpoint is open or `find` was not asked for @p snapshot last.
+	/// The same if a table has no room or `find` was not asked for @p snapshot last.
 	uint32_t recordOperationSlow(const nir::Inst& inst, const Snapshot& snapshot, Type type, uint32_t operands);
 
 	// ---- blocks and the replay cursor -----------------------------------------------------------------------
 
 	uint32_t createBlock();
+	/// Adds @p pred to the predecessors of @p block.
+	void addPred(uint32_t block, uint32_t pred) {
+		blocks[block].preds.push_back(pred);
+	}
 	void setCurrentBlock(uint32_t index) {
 		if (index >= blocks.size()) [[unlikely]] {
 			blockOutOfBounds(index);
@@ -243,7 +245,7 @@ public:
 	enum class Goal : uint8_t {
 		End,        ///< the end of the scope, which a paused pass can get to
 		OpenBranch, ///< a branch whose false side is missing (`PathExplorer`)
-		Any,        ///< one of them, or a construct that every path left, where a pass that follows ends
+		Any,        ///< one of them
 	};
 	/// Searches the recording from the start of @p block for the goal that the fewest branches lead to, and leaves the
 	/// decisions that lead there in `way`: the branch and its side (`cond << 1 | side`), the first one last. @p end is
@@ -289,26 +291,6 @@ public:
 	/// The marker of a branch whose right operand makes a value that a record behind the join uses, 0 if there is none.
 	/// Where the operand is skipped that value does not exist. For a finished trace.
 	[[nodiscard]] uint32_t operandThatIsUsedLater();
-
-	// ---- checkpoints (optimistic recording of explicit constructs, 01 §5.2) ------------------------------------
-
-	/// The sizes of the tables when a scope started recording without tags, and the marks of the undo logs.
-	struct Checkpoint {
-		uint32_t records = 0, blocks = 0, conds = 0, allocas = 0, returns = 0, regions = 0, entryBlock = 0;
-		size_t predLog = 0, tagLog = 0, regionLogSize = 0;
-		FlatRegion currentRegion = NO_FLAT_REGION;
-	};
-	/// Opens a checkpoint. @p entryBlock is the block the scope records into, which exists before the checkpoint; every
-	/// other block the scope appends records to is newer, or has its predecessor appends logged (`addPred`).
-	Checkpoint checkpoint(uint32_t entryBlock);
-	/// Truncates every table back to @p cp, undoes the logged appends to older blocks and the tag-map insertions, and
-	/// closes the checkpoint. The constant pool, the pointers, callees, extra words and data objects stay: nothing
-	/// refers to them any more, and the canonical form drops what is unused.
-	void rollback(const Checkpoint& cp);
-	/// Closes @p cp and keeps what was recorded.
-	void release(const Checkpoint& cp);
-	/// Adds @p pred to the predecessors of @p block, remembering it while a checkpoint is open.
-	void addPred(uint32_t block, uint32_t pred);
 
 	// ---- regions ----------------------------------------------------------------------------------------------
 
@@ -389,7 +371,7 @@ private:
 	/// The record vectors of blocks that a previous trace used, to be handed out again by `createBlock`.
 	std::vector<RecordList> spareLists_;
 	void recycleBlocks();
-	enum class Stop : uint8_t { Branch, End, LeftConstruct, None };
+	enum class Stop : uint8_t { Branch, End, None };
 	/// Follows the blocks from @p block, which it updates, to the first one that does not lead on by itself.
 	Stop walk(uint32_t& block, uint32_t end) const;
 	struct SearchNode {
@@ -403,10 +385,7 @@ private:
 	void recycle(RecordList& ops);
 	uint32_t currentBlock_ = 0;
 	uint32_t cursor_ = 0;
-	uint32_t openCheckpoints_ = 0;
 	Snapshot lastMerge_;
-	std::vector<uint32_t> predLog_; // blocks whose predecessor list got an entry while a checkpoint was open
-	std::vector<Snapshot> tagLog_;  // the keys that got into the tag map while a checkpoint was open
 	void passConstants() {
 		const auto& ops = blocks[currentBlock_].ops;
 		while (cursor_ < ops.size() && (meta[ops[cursor_]].flags & RecConstant) != 0) {
@@ -462,11 +441,8 @@ inline void FlatTrace::markOperation(uint32_t first, const Snapshot* snapshot, T
 	record.flags |= RecGroup;
 	record.result = result.ref;
 	record.type = result.type;
-	// a snapshot without a tag is the one of an operation recorded optimistically: it has no entry
+	// a snapshot without a tag is one that no path can reach again: it has no entry
 	if (snapshot != nullptr && snapshot->getTag() != nullptr) {
-		if (openCheckpoints_ > 0) [[unlikely]] {
-			tagLog_.push_back(*snapshot);
-		}
 		tags.set(*snapshot, first);
 	}
 }
@@ -475,8 +451,8 @@ inline uint32_t FlatTrace::recordOperation(const nir::Inst& inst, const Snapshot
                                            uint32_t operands) {
 	auto& ops = blocks[currentBlock_].ops;
 	const bool tagged = snapshot.getTag() != nullptr;
-	if (recs.size() == recs.capacity() || ops.size() == ops.capacity() || openCheckpoints_ > 0 ||
-	    (tagged && !tags.isFree(snapshot))) [[unlikely]] {
+	if (recs.size() == recs.capacity() || ops.size() == ops.capacity() || (tagged && !tags.isFree(snapshot)))
+	    [[unlikely]] {
 		return recordOperationSlow(inst, snapshot, type, operands);
 	}
 	const auto id = static_cast<uint32_t>(recs.size());

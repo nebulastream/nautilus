@@ -163,8 +163,8 @@ val<int64_t> scaled(val<bool> c, val<int64_t> x) {
 }
 ```
 
-The check does not see a reference such as `const auto& r = c ? x : y` that is used only in the body of a `region()` or an
-explicit construct, because that body is traced once.
+The check does not see a reference such as `const auto& r = c ? x : y` that is used only in the body of a `region()`,
+because that body is traced once.
 
 ## How It Works
 
@@ -196,6 +196,9 @@ val<int64_t> clampedSum(val<int64_t*> data, val<int64_t> n, val<int64_t> limit) 
     return sum;
 }
 ```
+
+A function uses either these constructs or native control flow on `val`s, never both: see
+[One kind of control flow per function](#one-kind-of-control-flow-per-function).
 
 | Construct | Meaning |
 |---|---|
@@ -284,10 +287,10 @@ They differ in this:
 
 - `Break()` and `Continue()` leave the unrolled loop or the iteration. In a native loop they belong to the explicit loop
   around it, and C++ `break` and `continue` cannot be used in the arm of an `If`.
-- An iteration is a scope of its own. A native `if` in the body replays only its iteration, and a native `if` outside the
-  loop skips all of them.
-- So a `val` that is created in the body cannot outlive it (`NAUT-T004`), and the body runs again for every path through
-  it. To collect `val`s in a container, use the native loop.
+- They are explicit control flow, so a native `if` on a `val` in the same function is an error. With native control flow,
+  use the native loop.
+- An iteration is a scope of its own, so a `val` that is created in the body cannot outlive it (`NAUT-T004`). To collect
+  `val`s in a container, use the native loop.
 
 They take no `LoopAttributes`: there is no loop left that these could speak about.
 
@@ -348,12 +351,9 @@ is true, the `If` is one on `null`. This holds for every condition that is const
 in a `val<bool>`. Both arms are traced first, so an arm that cannot be traced, or a large one that is rarely needed, is
 still worth an `if` on the `bool`.
 
-**Mixing with native control flow.** Every arm, loop header, body and step is a scope of its own, as a `region()` body
-is. A native `if` inside an arm replays only that arm, and a native `if` outside a construct skips the construct when
-the enclosing function runs again; it is never recorded twice. A function written entirely with explicit constructs
-traces in one pass (`tracing.iterations` counts one pass for the function and one per arm), takes one snapshot per
-construct and one per operation outside the constructs (`tracing.snapshots`), and replays nothing
-(`tracing.replayedOperations` is 0).
+**Tracing.** A function with explicit constructs is run once, whatever its branches are. `tracing.iterations` counts one
+pass for the function and one per arm, header and body, and `tracing.replayedOperations` is 0. From the first construct on
+the tracer takes a snapshot per construct and region (`tracing.snapshots`) and none per operation.
 
 **Early exits are function calls.** C++ `break` and `return` cannot leave the function or a loop from inside a lambda:
 
@@ -386,16 +386,68 @@ let the vector grow outside it.
 **Generating constructs in a host loop.** Make the loop variable a `static_val`, so the operations of different
 iterations get different snapshots (as for any unrolled code).
 
-**Optimistic recording.** The operations of an arm or body are recorded without snapshots. If the scope meets a native
-branch it starts over with snapshots, after rolling back everything it recorded (`tracing.constructRestarts` counts
-these). As for a `region()` replay, C++ state that the lambda changed is not rolled back, so keep lambdas free of side
-effects on the host. `tracing.forceConstructRestarts=true` starts every scope over once, which the tests use.
+### One kind of control flow per function
+
+The first native branch on a `val`, or the first `If`, `While`, `For` or `Return`, decides for the whole function. One of
+the other kind fails the compilation with a `RuntimeException`, whose message has the code `NAUT-T010` and, with debug
+information, the lines of both:
+
+<!-- example: given engine::NautilusEngine& engine -->
+```cpp
+auto mixed = engine.registerFunction(+[](val<int64_t> x) -> val<int64_t> {
+    val<int64_t> r = 0;
+    If(x > 0, [&] { r = 1; });
+    if (x > 100) { // NAUT-T010: the function uses If, so write If(x > 100, ...)
+        r = 2;
+    }
+    return r;
+});
+```
+
+The two are traced in different ways. Native branches are explored by running the function again, and constructs are
+recorded as they run. In one function neither of them keeps what it is good for, and how often which part of the code runs
+is hard to tell.
+
+- `if`, `while`, `for`, `?:` and `static_cast<bool>` on a `val` are native branches. `&&`, `||` and `!` of `val`s and
+  `select` are not: they work in both kinds of functions, and so do `region()`, loops over a `static_val` and branches on
+  plain C++ values.
+- The body of a `region()`, the lambdas of a construct and every plain C++ function that is called are part of the function
+  that is traced. This includes library code. The value profiles of the specialization plugin and the parallel loops of
+  the GPU plugin branch natively, so they cannot be used in a function with constructs.
+- A `NautilusFunction` is traced on its own and decides for itself. It is the way to call code of the other kind, and the
+  inlining passes can remove the call:
+
+```cpp
+#include "nautilus/nautilus_function.hpp"
+
+val<int64_t> countBits(val<int64_t> x) { // native
+    val<int64_t> bits = 0;
+    while (x != 0) {
+        x = x & (x - 1);
+        bits = bits + 1;
+    }
+    return bits;
+}
+
+val<int64_t> sumOfBits(val<int64_t*> data, val<int64_t> n) { // explicit
+    static auto count = NautilusFunction {"countBits", countBits};
+    val<int64_t> sum = 0;
+    For(val<int64_t>(0), n, [&](val<int64_t> i) { sum = sum + count(data[i]); });
+    return sum;
+}
+```
+
+- A native loop around a construct is an error too, although it need not convert anything: `while (true) { If(done, [&] {
+  Return(x); }); }`, or a plain `int` loop. Use `While` or `For`, or a `static_val` as the loop variable to unroll.
+- The tracer finds a plain C++ loop that repeats operations (`NAUT-T001`) by their snapshots. Behind the first construct
+  there are none: such a loop is unrolled, and only one that goes on for about a million operations is found.
+- The check is part of tracing. An interpreted function (`engine.compilation=false`) and a module that the cache finds by
+  its `engine.cache.key` are not traced and not checked.
 
 ### Requiring explicit control flow
 
-The option `tracing.requireExplicitControlFlow=true` makes sure that a module uses nothing but the constructs above. The
-first native branch on a `val` that is traced fails the compilation with a `RuntimeException`, whose message has the code
-`NAUT-T010` and, with debug information, the line of the branch:
+The option `tracing.requireExplicitControlFlow=true` decides for every function of a module before it is traced: the first
+native branch fails the compilation with `NAUT-T010`, also in a function that has no construct.
 
 <!-- example: given engine::NautilusEngine& engine -->
 ```cpp
@@ -410,20 +462,5 @@ module.registerFunction<val<int64_t>(val<int64_t>)>("f", [](val<int64_t> x) {
 auto compiled = module.compile(); // throws
 ```
 
-- Every conversion of a `val<bool>` to `bool` counts: `if`, `while`, `for`, `?:` and `static_cast<bool>`. `&&`, `||` and
-  `!` of `val`s do not convert and are allowed, also where `tracing.shortCircuit` makes them skip their right operand.
-- A native loop around a construct or a `region()` is rejected too, although it converts nothing: `while (true) { If(done,
-  [&] { Return(x); }); }`, or a plain `int` loop. Use `While` or `For`; or `StaticFor`, or a `static_val` as the loop variable, to unroll.
-- Branches on plain C++ values and `static_val`s are decided while tracing and are allowed.
-- The functions that the module calls (`NautilusFunction`) and library code are traced with it and checked too. The value
-  profiles of the specialization plugin and the parallel loops of the GPU plugin branch natively, so they cannot be used
-  with the option.
-- The check is part of tracing. An interpreted function (`engine.compilation=false`) and a module that the cache finds by
-  its `engine.cache.key` are not traced and not checked.
-
-It also makes tracing cheaper. The tracer identifies every operation by its call stack to find out where the paths of
-native branches meet again. Without such branches every body runs once and there is nothing to find, so with the option
-the operations of the function and of `region()` bodies are recorded as those in an arm are: without a snapshot.
-`tracing.snapshots` is then the number of constructs and regions. The recorded code is the same. One check is gone with it: a
-plain C++ loop that repeats operations and contains no construct (`NAUT-T001`) is unrolled, and one that never ends
-does not end while tracing either.
+The functions that the module calls (`NautilusFunction`) are traced with it and checked too. The operations in front of the
+first construct, and functions without any control flow, are then recorded without snapshots as well.

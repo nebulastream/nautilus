@@ -14,8 +14,6 @@ FunctionRecorder::FunctionRecorder(NirTracer& session, nir::Module& module, comm
     : trace_(module), tagRecorder_(arena) {
 	trace_.reset(module);
 	tracer_.session_ = &session;
-	// Without snapshots no operation is ever taken for another one, so the scope runs in one pass by construction.
-	tracer_.optimistic_ = true;
 	tracer_.state.emplace(NirTracer::TraceScope {tagRecorder_, trace_, explorer_, options});
 	parameters_.reserve(parameters.size());
 	for (uint32_t i = 0; i < parameters.size(); ++i) {
@@ -50,7 +48,7 @@ void FunctionRecorder::beginIf(const TypedValueRef& condition, double probabilit
 		construct.exitBlock = trace().createBlock();
 		const auto thenBlock = trace().createBlock();
 		construct.secondBlock = trace().createBlock();
-		tracer_.emitBranch(condition, probability, thenBlock, construct.secondBlock, nullptr);
+		tracer_.emitBranch(condition, probability, thenBlock, construct.secondBlock);
 		enter(thenBlock);
 	}
 	open_.push_back(construct);
@@ -97,7 +95,7 @@ void FunctionRecorder::loopWhile(const TypedValueRef& condition, double probabil
 	construct.part = Construct::Part::LoopBody;
 	if (reachable()) {
 		const auto bodyBlock = trace().createBlock();
-		tracer_.emitBranch(condition, probability, bodyBlock, construct.exitBlock, nullptr);
+		tracer_.emitBranch(condition, probability, bodyBlock, construct.exitBlock);
 		enter(bodyBlock);
 	}
 }
@@ -166,6 +164,9 @@ void FunctionRecorder::ret(const TypedValueRef& value) {
 ModuleRecorder::ModuleRecorder() {
 	session_.sessionState_ = std::make_unique<NirTracer::SessionState>();
 	session_.arena_ = &arena_;
+	// without snapshots no operation is ever taken for another one
+	session_.controlFlow_ = NirTracer::ControlFlow::Explicit;
+	session_.untaggedEnd_ = nir::NONE; // the operations come from calls: their stacks say nothing about loops
 }
 
 ModuleRecorder::~ModuleRecorder() = default;

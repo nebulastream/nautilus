@@ -126,35 +126,25 @@ val<int64_t> everyPathReturns(val<int64_t> x) {
 	return 0;
 }
 
-val<int64_t> nativeBranches(val<int64_t*> row) {
+val<int64_t> branches(val<int64_t*> row) {
 	val<int64_t> negative = 0;
 	val<int64_t> other = 0;
-	StaticFor(0, 6, [&](int i) {
-		if (row[i] < 0) {
-			negative = negative + 1;
-		} else {
-			other = other + 1;
-		}
-	});
-	if (other > 4) { // replays what is in front of it
-		other = other * 2;
-	}
+	StaticFor(0, 6, [&](int i) { If(row[i] < 0, [&] { negative = negative + 1; }, [&] { other = other + 1; }); });
+	If(other > 4, [&] { other = other * 2; });
 	return negative * 100 + other;
 }
 
-val<int64_t> staticInNativeLoop(val<int64_t> n) {
+val<int64_t> staticInLoop(val<int64_t> n) {
 	val<int64_t> sum = 0;
-	for (val<int64_t> i = 0; i < n; i = i + 1) {
+	For(0, n, [&](val<int64_t> i) {
 		StaticFor(0, 3, [&](int j) {
-			if (i == j) {
-				Continue();
-			}
+			If(i == j, [&] { Continue(); });
 			sum = sum + j;
 		});
-	}
+	});
 	return sum;
 }
-int64_t staticInNativeLoopExpected(int64_t n) {
+int64_t staticInLoopExpected(int64_t n) {
 	int64_t sum = 0;
 	for (int64_t i = 0; i < n; ++i) {
 		sum += i < 3 ? 3 - i : 3;
@@ -249,15 +239,15 @@ PROGRAM_TEST("static-for-tests/everyPathReturns", everyPathReturns) {
 	CHECK(f(3) == 2);
 }
 
-PROGRAM_TEST("static-for-tests/nativeBranches", nativeBranches) {
+PROGRAM_TEST("static-for-tests/branches", branches) {
 	CHECK(f(numbers.data()) == 204);
 	std::array<int64_t, 6> positive {1, 2, 3, 4, 5, 6};
 	CHECK(f(positive.data()) == 12);
 }
 
-PROGRAM_TEST("static-for-tests/staticInNativeLoop", staticInNativeLoop) {
+PROGRAM_TEST("static-for-tests/staticInLoop", staticInLoop) {
 	for (const int64_t n : {0, 1, 2, 5}) {
-		CHECK(f(n) == staticInNativeLoopExpected(n));
+		CHECK(f(n) == staticInLoopExpected(n));
 	}
 }
 
@@ -274,12 +264,6 @@ PROGRAM_TEST("static-for-tests/elementsAreReferences", elementsAreReferences) {
 
 PROGRAM_TEST("static-for-tests/rangesOfTheHost", rangesOfTheHost) {
 	CHECK(f(0) == 12345 + 8);
-}
-
-TEST_CASE("Unrolled loops whose iterations start over compute the same") {
-	testing::checkProgramsWith("static-for-tests", [](engine::Options& options) {
-		options.setOption("tracing.forceConstructRestarts", true);
-	});
 }
 
 TEST_CASE("StaticFor rejects a step that does not count up") {

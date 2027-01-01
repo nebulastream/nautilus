@@ -178,9 +178,8 @@ private:
 	/// The pass reached recorded operations (`FlatTrace::checkTag` merged). True if it follows them from here to the
 	/// next open branch (`PathExplorer`); otherwise the pass is over, and paused.
 	bool continueAfterMerge();
-	/// Skips the region or construct that the recording enters next; false if there is none. @p operands is the hash of
-	/// the operands of the branch that it begins with (`checkOperands`), 0 if it begins with none.
-	bool skipRecordedScope(uint32_t operands = 0);
+	/// Skips the region that the recording enters next; false if there is none.
+	bool skipRecordedRegion();
 	/// Whether `traceBool` takes a snapshot: to record a branch, or to flip an open one after a merge. The two are
 	/// functions of their own so that the snapshots of both have the same return addresses, see `traceBool`.
 	bool needsBranchSnapshot();
@@ -191,11 +190,13 @@ private:
 	template <typename Operands, typename OnCreation>
 	__attribute__((always_inline)) inline TypedValueRef& traceOperation(Operands&& operands, OnCreation&& onCreation,
 	                                                                    const OperandConstants& constants = {});
-	/// The snapshot of the operation being recorded: a frame walk and a hash of the static and alive values. An
-	/// optimistic scope (explicit constructs, 01 §5.2) records its operations without one, which is a snapshot with no
-	/// tag; @p force takes it anyway, for the constructs and regions that are memo keys.
+	/// The snapshot of the operation being recorded: a frame walk and a hash of the static and alive values. A
+	/// function with explicit control flow runs once, so nothing looks for its operations and they have none, which is
+	/// a snapshot with no tag; @p force takes it anyway, for the keys of the constructs and regions
+	/// (`rejectImplicitLoop`).
 	Snapshot recordSnapshot(bool force = false);
-	/// The rare cases of an optimistic scope: an operation behind `untaggedEnd_`, and a construct.
+	/// The rare cases in an explicit function: an operation behind `untaggedEnd_`, and a construct or region, whose key
+	/// must not repeat (`rejectImplicitLoop`).
 	Snapshot operationWithoutSnapshot();
 	Snapshot constructSnapshot();
 	void runScope(std::function<void()>& body);
@@ -209,11 +210,8 @@ private:
 	/// Runs @p scopeBody as a scope of kind @p kind of this scope, between @p entry and @p exit, and takes the
 	/// destructor list it ends with back.
 	void runConstructScope(std::function<void()>& scopeBody, uint32_t entry, uint32_t exit, ScopeKind kind);
-	/// Ends the pass of an arm, loop body or step: the jump to the construct's continuation.
-	void constructExit();
-	/// Ends the current block with a branch to one of two blocks; with @p tag null nothing merges with it.
-	void emitBranch(const TypedValueRef& condition, double probability, uint32_t trueBlock, uint32_t falseBlock,
-	                const Snapshot* tag);
+	/// Ends the current block with a branch of an explicit construct to one of two blocks.
+	void emitBranch(const TypedValueRef& condition, double probability, uint32_t trueBlock, uint32_t falseBlock);
 	/// Ends the current block with a jump to @p target.
 	void jumpTo(uint32_t target);
 	/// Records the destructor calls of the owned values above @p depth of the destructor list, last registered first.
@@ -239,19 +237,10 @@ private:
 	void recordLoopExit(bool isBreak);
 	void recordReturn(Type resultType, const TypedValueRef& ref);
 	uint32_t destructorCallee(void* destructor);
-	/// Called when the scope that was recording optimistically meets an implicit branch.
-	void requestRestart();
-	/// The same, but leaves the body: called when the pass goes round a native loop, which it might never leave.
-	[[noreturn]] void recordAgainWithTags();
-	/// The records after which a scope without tags is taken for an endless loop.
+	/// The records after which a function without snapshots is taken for an endless loop.
 	static constexpr uint32_t MAX_UNTAGGED = 1u << 20;
-	/// Takes back everything the optimistic pass recorded and records again with snapshots.
-	void restartScope();
+	uint32_t untaggedEnd_ = MAX_UNTAGGED; // on the session's tracer
 	NirTracer& acquireChildScope();
-	/// Starts an explicit construct, which @p key identifies. False if this pass has nothing to record for it: it is
-	/// paused, or went to the exit of the construct, which is recorded. @p what names the construct in errors, and
-	/// @p operands is that of `skipRecordedScope`.
-	bool enterConstruct(Snapshot& key, const char* what, uint32_t operands = 0);
 	std::string describeCurrentFunction() const;
 
 	/// The instruction of a binary operation; records the conversion it needs of an operand before.
@@ -321,14 +310,20 @@ private:
 	std::unique_ptr<RegionScopeState> regionState_;
 
 	ScopeKind kind_ = ScopeKind::Function;
-	/// Optimistic recording: no snapshots, no tag-map entries, until an implicit branch restarts the scope. Valid
-	/// between the checkpoint and the end of the scope's first pass.
-	bool optimistic_ = false;
-	bool restart_ = false;
-	bool forcedRestartDone_ = false;
-	std::optional<FlatTrace::Checkpoint> checkpoint_;
-	/// The record behind which an operation of an optimistic scope asks `operationWithoutSnapshot`.
-	uint32_t untaggedEnd_ = MAX_UNTAGGED;
+	/// How the function that is traced states its control flow (on the session's tracer): with native C++, whose
+	/// branches are explored by running it again, or with the constructs of `nautilus/control_flow.hpp`, which record
+	/// every side in one run. The first branch or construct decides for the whole function, its regions included, and
+	/// one of the other kind fails (NAUT-T010).
+	enum class ControlFlow : uint8_t { Undecided, Implicit, Explicit };
+	ControlFlow controlFlow_ = ControlFlow::Undecided;
+	/// The construct that made the function explicit; null if `tracing.requireExplicitControlFlow` did.
+	const Tag* firstConstruct_ = nullptr;
+	[[nodiscard]] bool isExplicit() const {
+		return session_->controlFlow_ == ControlFlow::Explicit;
+	}
+	/// The function has a native branch or a construct here. Fails if it has one of the other kind already.
+	void enterImplicit();
+	void enterExplicit();
 	/// The loops that are being traced, innermost last (on the session's tracer): where `Break` and `Continue` go. An
 	/// unrolled loop has a frame per iteration, whose `continueBlock` starts the next one.
 	struct LoopFrame {
@@ -340,8 +335,6 @@ private:
 		bool inHeader;
 	};
 	std::vector<LoopFrame> loops_;
-	/// `tracing.forceConstructRestarts` (on the session's tracer).
-	bool forceRestarts_ = false;
 
 	enum class Phase : uint8_t { None, Follow, Record, Paused };
 	TracingStatistics stats_;
@@ -372,9 +365,6 @@ private:
 	TypedValueRef& followNoFurther(uint32_t operation);
 	/// The pass followed as many operations as there are. True if it is paused now, false if it has to follow on.
 	bool stopFollowing();
-	/// Every path from here is recorded and none ends the body. Only an exception can, such as that of a `Return()` in
-	/// an arm of the endless loop, which its own scope caught when it was recorded. Leaves the body like that.
-	[[noreturn]] void leaveEndlessLoop();
 	/// The block that the recording of this scope ends in; `NONE` for a function, which ends in its returns.
 	[[nodiscard]] uint32_t endBlock() const;
 	/// The direction of a branch for a paused pass: that of the way out if the pass is on one, otherwise false, and
@@ -400,8 +390,7 @@ private:
 	bool recordCopySites_ = false;
 	std::vector<const Tag*> copyTags_;
 	/// `tracing.sourceLocations` (on the session's tracer): the tag of the operation that starts at each record of the
-	/// function that is traced. A restart of a construct reuses the ids of the records it takes back, and so the
-	/// entries.
+	/// function that is traced.
 	bool recordSources_ = false;
 	std::vector<const Tag*> operationTags_;
 	void noteSource(uint32_t first);
@@ -434,10 +423,8 @@ private:
 	/// Fails with NAUT-T011: the right operand of the `&&` or `||` with the marker @p marker makes a value that is used
 	/// behind the operator (FlatTrace::operandThatIsUsedLater).
 	[[noreturn]] void failUseAfterOperand(uint32_t marker, const FlatTrace& trace) const;
-	/// Fails with NAUT-T010: `traceBool` was reached although `tracing.requireExplicitControlFlow` is set.
-	[[noreturn]] void failImplicitBranch();
-	/// With the option every scope runs once and is recorded without snapshots, except for the keys of the constructs
-	/// and regions. Fails with NAUT-T010 if @p key is recorded: only a native loop gets to one twice.
+	/// Fails with NAUT-T010 if the function is explicit and @p key, the one of a construct or region, is recorded: it
+	/// runs once, so only a native loop gets to one twice.
 	void rejectImplicitLoop(const Snapshot& key) const;
 	/// Fails (NAUT-T001) for a native loop whose condition is no `val`: the operation of @p tag repeats.
 	[[noreturn]] void failConstantLoop(const Tag* tag) const;

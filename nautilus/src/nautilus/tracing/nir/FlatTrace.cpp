@@ -49,37 +49,6 @@ Snapshot TagMap::keyOf(uint32_t op) const {
 	return {};
 }
 
-void TagMap::erase(const Snapshot& key) {
-	size_t hole = hashOf(key) & mask_;
-	while (table_[hole].epoch == epoch_) {
-		if (table_[hole].key == key) {
-			break;
-		}
-		hole = (hole + 1) & mask_;
-	}
-	if (table_[hole].epoch != epoch_) {
-		return;
-	}
-	--size_;
-	freeKey_ = {};
-	// shift back the entries of the probe sequence that would not be found past the hole
-	size_t next = hole;
-	for (;;) {
-		next = (next + 1) & mask_;
-		if (table_[next].epoch != epoch_) {
-			break;
-		}
-		const size_t home = hashOf(table_[next].key) & mask_;
-		// the entry may move into the hole if its home is not in the cyclic range (hole, next]
-		const bool between = hole <= next ? (hole < home && home <= next) : (hole < home || home <= next);
-		if (!between) {
-			table_[hole] = table_[next];
-			hole = next;
-		}
-	}
-	table_[hole].epoch = 0;
-}
-
 void TagMap::grow() {
 	Entry* old = table_;
 	const size_t oldCapacity = capacity_;
@@ -203,9 +172,6 @@ void FlatTrace::reset(nir::Module& module) {
 	currentRegion = NO_FLAT_REGION;
 	currentBlock_ = 0;
 	cursor_ = 0;
-	openCheckpoints_ = 0;
-	predLog_.clear();
-	tagLog_.clear();
 	tags.clear();
 	recs.push_back(nir::Inst {});
 	meta.push_back({});
@@ -296,9 +262,11 @@ FlatTrace::Stop FlatTrace::walk(uint32_t& block, uint32_t end) const {
 	// a cycle without a branch does not stop
 	for (auto steps = blocks.size(); steps != 0; --steps) {
 		const auto& at = blocks[block];
-		if (block == end || at.ops.size() == 0) {
-			// a block that is not recorded yet is where `Break()` or `Continue()` goes
+		if (block == end) {
 			return Stop::End;
+		}
+		if (at.ops.size() == 0) {
+			return Stop::None; // the block that is being recorded
 		}
 		if (at.scopeExit != nir::NONE) {
 			block = at.scopeExit; // the branches in between are those of another scope
@@ -321,11 +289,7 @@ FlatTrace::Stop FlatTrace::walk(uint32_t& block, uint32_t end) const {
 			block = cond.shortCircuit == SHORT_CIRCUIT_AND ? last.b : cond.falseBlock;
 			continue;
 		}
-		if (cond.pass != 0) {
-			return Stop::Branch;
-		}
-		// no pass decided it: the end of a loop header, or a construct that every path left
-		return last.b == end ? Stop::End : Stop::LeftConstruct;
+		return Stop::Branch;
 	}
 	return Stop::None;
 }
@@ -346,7 +310,7 @@ bool FlatTrace::findWay(uint32_t block, uint32_t end, Goal goal) {
 	const auto reach = [&](uint32_t at, uint32_t parent, uint32_t link) {
 		const auto stop = walk(at, end);
 		if (stop != Stop::Branch) {
-			return stop == Stop::End ? goal != Goal::OpenBranch : stop == Stop::LeftConstruct && goal == Goal::Any;
+			return stop == Stop::End && goal != Goal::OpenBranch;
 		}
 		const auto cond = recs[blocks[at].ops.back()].c;
 		if (goal == Goal::End ? conds[cond].leadsOut : !conds[cond].falseExplored) {
@@ -670,72 +634,6 @@ uint32_t FlatTrace::operandThatIsUsedLater() {
 		}
 	}
 	return 0;
-}
-
-FlatTrace::Checkpoint FlatTrace::checkpoint(uint32_t entryBlock) {
-	Checkpoint cp;
-	cp.records = static_cast<uint32_t>(recs.size());
-	cp.blocks = static_cast<uint32_t>(blocks.size());
-	cp.conds = static_cast<uint32_t>(conds.size());
-	cp.allocas = static_cast<uint32_t>(allocas.size());
-	cp.returns = static_cast<uint32_t>(returns.size());
-	cp.regions = static_cast<uint32_t>(regions.size());
-	cp.entryBlock = entryBlock;
-	cp.currentRegion = currentRegion;
-	cp.predLog = predLog_.size();
-	cp.tagLog = tagLog_.size();
-	cp.regionLogSize = regionLog.size();
-	++openCheckpoints_;
-	return cp;
-}
-
-void FlatTrace::addPred(uint32_t block, uint32_t pred) {
-	blocks[block].preds.push_back(pred);
-	if (openCheckpoints_ > 0) {
-		predLog_.push_back(block);
-	}
-}
-
-void FlatTrace::release(const Checkpoint&) {
-	--openCheckpoints_;
-	if (openCheckpoints_ == 0) {
-		predLog_.clear();
-		tagLog_.clear();
-	}
-}
-
-void FlatTrace::rollback(const Checkpoint& cp) {
-	// only the tag-map entries the scope added: an arm that restarts at a native branch usually added none, and a walk
-	// of the table per restart would make a chain of such arms quadratic
-	while (tagLog_.size() > cp.tagLog) {
-		tags.erase(tagLog_.back());
-		tagLog_.pop_back();
-	}
-	// the predecessors added to blocks that existed before the checkpoint (the others are dropped below)
-	while (predLog_.size() > cp.predLog) {
-		const auto block = predLog_.back();
-		predLog_.pop_back();
-		if (block < cp.blocks) {
-			blocks[block].preds.pop_back();
-		}
-	}
-	// the entry block of the scope keeps the records it had; every other older block got none
-	auto& entry = blocks[cp.entryBlock].ops;
-	entry.truncate(static_cast<size_t>(std::lower_bound(entry.begin(), entry.end(), cp.records) - entry.begin()));
-	while (blocks.size() > cp.blocks) {
-		recycle(blocks.back().ops);
-		blocks.pop_back();
-	}
-	recs.truncate(cp.records);
-	meta.truncate(cp.records);
-	conds.resize(cp.conds);
-	allocas.resize(cp.allocas);
-	returns.resize(cp.returns);
-	regions.resize(cp.regions);
-	regionLog.resize(cp.regionLogSize);
-	currentRegion = cp.currentRegion;
-	cursor_ = 0;
-	release(cp);
 }
 
 FlatRegion FlatTrace::addRegion(const RegionAttributes& attributes, uint32_t entryBlock) {

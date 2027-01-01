@@ -1,8 +1,7 @@
-// Native loops that end by `break`, `return` or `Return()` instead of their condition. The tracer runs the body of a
+// Native loops that end by `break` or `return` instead of their condition. The tracer runs the body of a
 // function again for every path that is missing, and each time the C++ loops in it have to come to an end: what the
 // branches of a pass answer must lead out of them, also where everything is recorded already (`PathExplorer`).
 #include "ProgramTest.hpp"
-#include "nautilus/control_flow.hpp"
 #include "nautilus/region.hpp"
 #include "nautilus/static.hpp"
 #include <array>
@@ -150,42 +149,44 @@ val<int32_t> loopInRegion(val<int32_t> n) {
 /// An arm is recorded without snapshots until it meets a native branch, and then starts over.
 val<int32_t> loopInIf(val<int32_t> n) {
 	val<int32_t> i = 0;
-	If(n > 2, [&] {
+	if (n > 2) {
 		i = i + 1;
 		while (true) {
 			if (i >= n) {
 				break;
 			}
-			// the pass that is thrown away does not trace these
-			If(i % 2 == 0, [&] { i = i + 1; });
+			if (i % 2 == 0) {
+				i = i + 1;
+			}
 			region([&] { i = i + 1; });
 		}
-	});
+	}
 	return i;
 }
 
 val<int32_t> loopInWhile(val<int32_t> n) {
 	val<int32_t> i = 0;
 	val<int32_t> sum = 0;
-	While([&] { return i < n; },
-	      [&] {
-		      i = i + 1;
-		      while (true) {
-			      if ((i + n) % 3 == 0) {
-				      break;
-			      }
-			      i = i + 1;
-			      sum = sum + i;
-		      }
-		      If(sum > 40, [&] { Break(); });
-	      });
+	while (i < n) {
+		i = i + 1;
+		while (true) {
+			if ((i + n) % 3 == 0) {
+				break;
+			}
+			i = i + 1;
+			sum = sum + i;
+		}
+		if (sum > 40) {
+			break;
+		}
+	}
 	return sum;
 }
 
-/// The arm is recorded without snapshots up to the first branch, and the way out of the loop is a chain of true sides.
+/// The way out of the loop is a chain of true sides.
 val<int32_t> deepBreakInIf(val<int32_t> n) {
 	val<int32_t> i = 0;
-	If(n > 2, [&] {
+	if (n > 2) {
 		while (true) {
 			bool found = true;
 			for (static_val<int> bit = 0; bit < 5; ++bit) {
@@ -200,7 +201,7 @@ val<int32_t> deepBreakInIf(val<int32_t> n) {
 				break;
 			}
 		}
-	});
+	}
 	return i;
 }
 
@@ -223,22 +224,6 @@ val<int32_t> branchesInLoops(val<int32_t> n) {
 		}
 	}
 	return sum;
-}
-
-val<int32_t> loopInCondition(val<int32_t> n) {
-	val<int32_t> i = 0;
-	While(
-	    [&] {
-		    while (true) {
-			    if (i % 3 == 1) {
-				    break;
-			    }
-			    i = i + 1;
-		    }
-		    return i < n;
-	    },
-	    [&] { i = i + 1; });
-	return i;
 }
 
 /// The flag that ends the loop is a val, behind the merge of a loop with a branch.
@@ -304,107 +289,42 @@ val<int32_t> loopInNativeCondition(val<int32_t> n) {
 	return sum;
 }
 
-#ifdef ENABLE_TRACING
-/// No branch ends the C++ loop: only the exception of `Return()` does, which the arm catches while it is traced.
-val<int32_t> explicitReturn(val<int32_t> n) {
-	val<int32_t> i = 0;
-	while (true) {
-		i = i + 1;
-		If(i > n, [&] { Return(i * 2); });
-	}
-}
-
-val<int32_t> explicitReturnBehindBranch(val<int32_t> n) {
-	val<int32_t> i = 0;
-	while (true) {
-		if (i % 3 == 0) {
-			i = i + 2;
-		} else {
-			i = i + 1;
-		}
-		If(i > n, [&] { Return(i * 2); });
-	}
-}
-
-/// Every path through the construct leaves the function, so the body ends there.
+/// Every path returns, so the body ends there, and the loop has no second round.
 val<int32_t> everyArmReturns(val<int32_t> n) {
 	val<int32_t> i = n;
 	while (true) {
 		if (i % 3 == 0) {
 			i = i + 2;
 		}
-		If(i > 5, [&] { Return(i * 2); }, [&] { Return(i); });
+		if (i > 5) {
+			return i * 2;
+		} else {
+			return i;
+		}
 	}
 }
 
-/// The same loop in an arm that starts over: no branch ends the pass that is thrown away.
-val<int32_t> explicitReturnInArm(val<int32_t> n) {
-	val<int32_t> i = 0;
-	If(n < 50, [&] {
-		if (n > 3) {
-			i = i + 1;
-		}
-		while (true) {
-			i = i + 1;
-			If(i > n, [&] { Return(i * 2); });
-		}
-	});
-	return i;
-}
-
-/// No native branch: the arm is recorded without tags until the tracer meets the inner `If` a second time.
-val<int32_t> onlyExplicitReturnInArm(val<int32_t> n) {
-	val<int32_t> i = 0;
-	If(n < 50, [&] {
-		while (true) {
-			i = i + 1;
-			If(i > n, [&] { Return(i * 2); });
-		}
-	});
-	return i;
-}
-
-val<int32_t> onlyExplicitBreakInBody(val<int32_t> n) {
-	val<int32_t> i = 0;
-	For(val<int32_t>(0), val<int32_t>(3), [&](val<int32_t>&) {
-		while (true) {
-			i = i + 1;
-			If(i > n, [&] { Break(); });
-		}
-	});
-	return i;
-}
-
-val<int32_t> onlyExplicitContinueInBody(val<int32_t> n) {
-	val<int32_t> i = 0;
-	val<int32_t> round = 0;
-	While([&] { return round < 3; },
-	      [&] {
-		      round = round + 1;
-		      while (true) {
-			      i = i + 1;
-			      If(i > n, [&] { Continue(); });
-		      }
-	      });
-	return i;
-}
-
-/// The construct that repeats is not the one that leaves the loop.
-val<int32_t> otherConstructsInLoop(val<int32_t> n) {
+/// A loop that only its `return` ends, behind branches and with other loops in it.
+val<int32_t> returnBehindBranches(val<int32_t> n) {
 	val<int32_t> i = 0;
 	val<int32_t> sum = 0;
-	If(n < 50, [&] {
-		while (true) {
-			region([&] { sum = sum + i; });
-			val<int32_t> j = 0;
-			While([&] { return j < 2; }, [&] { j = j + 1; });
-			i = i + j;
-			If(i > n, [&] { Return(sum); });
+	while (true) {
+		if (i % 3 == 0) {
+			i = i + 2;
+		} else {
+			i = i + 1;
 		}
-	});
-	return i;
+		region([&] { sum = sum + i; });
+		val<int32_t> j = 0;
+		while (j < 2) {
+			j = j + 1;
+		}
+		i = i + j;
+		if (i > n) {
+			return sum;
+		}
+	}
 }
-#endif
 
 } // namespace
 
@@ -445,9 +365,6 @@ PROGRAM_TEST("native-loop-exit-tests/deepBreakInIf", deepBreakInIf) {
 PROGRAM_TEST("native-loop-exit-tests/branchesInLoops", branchesInLoops) {
 	f.matchesInterpreter(someInts);
 }
-PROGRAM_TEST("native-loop-exit-tests/loopInCondition", loopInCondition) {
-	f.matchesInterpreter(someInts);
-}
 PROGRAM_TEST("native-loop-exit-tests/bubbleSort", bubbleSort) {
 	std::array<int32_t, 6> values {5, 1, 4, 1, 9, 2};
 	REQUIRE(f(values.data(), 6) == 4); // three rounds that swap, and one that does not
@@ -461,33 +378,14 @@ PROGRAM_TEST("native-loop-exit-tests/gotoOutOfTwoLoops", gotoOutOfTwoLoops) {
 PROGRAM_TEST("native-loop-exit-tests/loopInNativeCondition", loopInNativeCondition) {
 	f.matchesInterpreter(someInts);
 }
-#ifdef ENABLE_TRACING
 PROGRAM_TEST("native-loop-exit-tests/everyArmReturns", everyArmReturns) {
 	f.matchesInterpreter(someInts);
 }
-PROGRAM_TEST("native-loop-exit-tests/explicitReturnInArm", explicitReturnInArm) {
-	f.matchesInterpreter(someInts);
-}
-PROGRAM_TEST("native-loop-exit-tests/onlyExplicitReturnInArm", onlyExplicitReturnInArm) {
-	f.matchesInterpreter(someInts);
-}
-PROGRAM_TEST("native-loop-exit-tests/onlyExplicitBreakInBody", onlyExplicitBreakInBody) {
-	f.matchesInterpreter(someInts);
-}
-PROGRAM_TEST("native-loop-exit-tests/onlyExplicitContinueInBody", onlyExplicitContinueInBody) {
-	f.matchesInterpreter(someInts);
-}
-PROGRAM_TEST("native-loop-exit-tests/otherConstructsInLoop", otherConstructsInLoop) {
-	f.matchesInterpreter(someInts);
-}
-PROGRAM_TEST("native-loop-exit-tests/explicitReturn", explicitReturn) {
-	REQUIRE(f(9) == 20);
-	f.matchesInterpreter(someInts);
-}
-PROGRAM_TEST("native-loop-exit-tests/explicitReturnBehindBranch", explicitReturnBehindBranch) {
+PROGRAM_TEST("native-loop-exit-tests/returnBehindBranches", returnBehindBranches) {
 	f.matchesInterpreter(someInts);
 }
 
+#ifdef ENABLE_TRACING
 TEST_CASE("Native loops end whatever the passes of the tracer do after a merge") {
 	for (const char* option : {"tracing.continueAfterMerge", "tracing.checkOperands"}) {
 		DYNAMIC_SECTION(option << "=false") {
@@ -495,12 +393,8 @@ TEST_CASE("Native loops end whatever the passes of the tracer do after a merge")
 			                  [&](engine::Options& options) { options.setOption(option, false); });
 		}
 	}
-	for (const char* option : {"tracing.unwindPausedPasses", "tracing.forceConstructRestarts"}) {
-		DYNAMIC_SECTION(option << "=true") {
-			checkProgramsWith("native-loop-exit-tests",
-			                  [&](engine::Options& options) { options.setOption(option, true); });
-		}
-	}
+	checkProgramsWith("native-loop-exit-tests",
+	                  [](engine::Options& options) { options.setOption("tracing.unwindPausedPasses", true); });
 }
 #endif
 
