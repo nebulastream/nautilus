@@ -13,16 +13,15 @@
 #include "nautilus/tracing/TracingUtil.hpp"
 #include "nautilus/tracing/nir/BranchWalk.hpp"
 #include "nautilus/tracing/nir/FlatTrace.hpp"
+#include "nautilus/tracing/nir/PassTimer.hpp"
 #include "nautilus/tracing/nir/PathExplorer.hpp"
+#include "nautilus/tracing/nir/TracingSession.hpp"
 #include "nautilus/tracing/tag/TagRecorder.hpp"
 #include <array>
-#include <chrono>
-#include <deque>
 #include <list>
 #include <memory>
 #include <optional>
 #include <string>
-#include <unordered_set>
 #include <vector>
 
 namespace nautilus::tracing::nirtrace {
@@ -43,7 +42,7 @@ struct NirTraceResult {
 /// Thrown to leave the body of a scope when its pass is finished: by an explicit exit (`Break`, `Continue`, `Return`),
 /// and by a merge with `tracing.unwindPausedPasses`. It derives from nothing, so a `catch (const std::exception&)` of
 /// the traced code does not see it.
-struct PausedPass {};
+struct LeaveBody {};
 struct PathCheck;
 
 /**
@@ -136,14 +135,14 @@ public:
 	                            common::Arena& arena);
 
 private:
-	struct SessionState;
-	struct ScopeState;
 	/// Drive the recording half of the tracer without a function to run: the foundation of the C API.
 	friend class FunctionRecorder;
 	friend class ModuleRecorder;
 
 	NirTraceResult traceSession(std::list<compiler::CompilableFunction>& functions, const engine::Options& options,
 	                            common::Arena& arena);
+	/// Traces @p function into the module of the session, unless it was traced already.
+	void traceFunction(const compiler::CompilableFunction& function, bool exported);
 
 	/// Whether the pass steps through recorded operations: a replay, or a pass that goes on after a merge.
 	bool isFollowing();
@@ -186,30 +185,71 @@ private:
 	Snapshot branchSnapshot(bool needed);
 	/// The direction of the branch that a followed path reached; none if the pass ended there.
 	std::optional<bool> followBranch(const Snapshot& tag);
+	/// The same for a pass that goes on after a merge, and for a branch that it took to both sides.
+	std::optional<bool> followBranchAfterMerge(const Snapshot& tag);
+	std::optional<bool> followBranchAgain(uint32_t cond);
 	/// @p operands returns the hash of the operands (`checkOperands`).
 	template <typename Operands, typename OnCreation>
 	__attribute__((always_inline)) inline TypedValueRef& traceOperation(Operands&& operands, OnCreation&& onCreation,
 	                                                                    const OperandConstants& constants = {});
 	/// The snapshot of the operation being recorded: a frame walk and a hash of the static and alive values. A
 	/// function with explicit control flow runs once, so nothing looks for its operations and they have none, which is
-	/// a snapshot with no tag; @p force takes it anyway, for the keys of the constructs and regions
-	/// (`rejectImplicitLoop`).
-	Snapshot recordSnapshot(bool force = false);
-	/// The rare cases in an explicit function: an operation behind `untaggedEnd_`, and a construct or region, whose key
-	/// must not repeat (`rejectImplicitLoop`).
+	/// a snapshot with no tag.
+	Snapshot recordSnapshot();
+	/// The rare case of an operation behind `TracingSession::untaggedEnd` in such a function.
 	Snapshot operationWithoutSnapshot();
+	/// The snapshot of a construct or region in a function with explicit control flow. Fails (NAUT-T010) if it is
+	/// recorded: the function runs once, so only a native loop gets to one twice.
 	Snapshot constructSnapshot();
 	void runScope(std::function<void()>& body);
 	void traceScopeExit();
-	void initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit, TagRecorder& recorder,
-	                     const RegionAttributes& attributes);
+	/// Fails (NAUT-T004) if a value that was created in this scope is alive: it may not outlive a region
+	/// (docs/region.md), the arms and bodies of the constructs included.
+	void requireNothingEscapes();
+	/// Enters the block @p entry, which starts a construct of the kind @p kind.
+	void startConstruct(FlatBlock::Scope kind, uint32_t entry, const Snapshot& key);
+	/// Goes on behind the construct, in the block @p exit, or ends the pass if no path gets there.
+	void endConstruct(uint32_t entry, uint32_t exit);
 	/// What a scope is: the traced function, a `region()` body, or one of the scopes of an explicit construct. They
 	/// differ in how a pass ends (`traceScopeExit`) and in what may leave them (`Break`, `Continue`, `Return`).
 	enum class ScopeKind : uint8_t { Function, Region, Arm, LoopHeader, LoopBody, LoopStep };
-	void initConstructScope(NirTracer& parent, uint32_t entry, uint32_t exit, TagRecorder& recorder, ScopeKind kind);
-	/// Runs @p scopeBody as a scope of kind @p kind of this scope, between @p entry and @p exit, and takes the
-	/// destructor list it ends with back.
-	void runConstructScope(std::function<void()>& scopeBody, uint32_t entry, uint32_t exit, ScopeKind kind);
+	/// What this tracer records: one scope of the traced function.
+	struct Scope {
+		ScopeKind kind = ScopeKind::Function;
+		TagRecorder& tagRecorder;
+		FlatTrace& trace;
+		PathExplorer& explorer;
+		/// The blocks that it starts and ends in. A function ends in its returns and the header of a loop in the branch
+		/// on the condition, so they have no exit block.
+		uint32_t entryBlock = 0;
+		uint32_t exitBlock = ::nautilus::nir::NONE;
+		/// The attributes of a `region()`.
+		const RegionAttributes* region = nullptr;
+		/// The state at the end of a body with implicit control flow, which is the same on every path.
+		std::optional<Snapshot> exitSnapshot {};
+	};
+	/// The tracer of a scope within this one, which is the active one as long as this object exists.
+	class ChildScope {
+	public:
+		ChildScope(NirTracer& parent, const Scope& scope);
+		ChildScope(const ChildScope&) = delete;
+		ChildScope& operator=(const ChildScope&) = delete;
+		~ChildScope();
+		NirTracer* operator->() const {
+			return &child_;
+		}
+		/// The scope came to its end: the destructors that it released or registered anew are those of the parent.
+		void takeDestructors();
+
+	private:
+		NirTracer& parent_;
+		NirTracer& child_;
+	};
+	/// The tracer for the scopes within this one.
+	NirTracer& childTracer();
+	/// Records @p body as a scope of the kind @p kind within this one, between the blocks @p entry and @p exit.
+	void runChildScope(std::function<void()>& body, ScopeKind kind, uint32_t entry, uint32_t exit,
+	                   const RegionAttributes* region = nullptr);
 	/// Ends the current block with a branch of an explicit construct to one of two blocks.
 	void emitBranch(const TypedValueRef& condition, double probability, uint32_t trueBlock, uint32_t falseBlock);
 	/// Ends the current block with a jump to @p target.
@@ -217,31 +257,17 @@ private:
 	/// Records the destructor calls of the owned values above @p depth of the destructor list, last registered first.
 	void emitExitDestructors(size_t depth);
 	/// The scopes between this one and @p target (exclusive): an exit must not cross a `region()`.
-	void requireNoRegionBetween(const NirTracer* target, const char* what) const;
-	/// A diagnostic at @p at (a place the user wrote down) or at the innermost user frame of @p tag, or at the place
-	/// the traced function was registered at.
-	TracingDiagnostic makeDiagnostic(const char* code, std::string title, std::string message, std::string hint,
-	                                 const SourceLocation* at = nullptr, const Tag* tag = nullptr) const;
-	/// Reports @p diagnostic as `engine.diagnostics` says and fails the compilation with its text.
-	[[noreturn]] void fail(const TracingDiagnostic& diagnostic) const;
-	/// The place of the scope with the most passes, resolved before its tag recorder goes away.
-	void locateHot(TracingDiagnostic& diagnostic) const;
-	std::string hotFile_;
-	uint32_t hotLine_ = 0;
-	uint64_t maxPasses_ = 256, maxReplayed_ = 100000;
+	void requireNoRegionBetween(const NirTracer* target, const char* what);
+	/// Reports a diagnostic (`TracingSession::makeDiagnostic`) as `engine.diagnostics` says and fails the compilation
+	/// with its text.
+	[[noreturn]] void fail(const char* code, std::string title, std::string message, std::string hint,
+	                       const SourceLocation* at = nullptr, const Tag* tag = nullptr);
+	/// The last branch that this scope recorded.
 	const Tag* lastBranchTag_ = nullptr;
-	const Tag* hotTag_ = nullptr;
-	const Tag* lastTag_ = nullptr;
-	DiagnosticsMode diagnosticsMode_ = DiagnosticsMode::Off;
 	/// `Break` (@p isBreak) and `Continue`: the destructor calls, the jump, and the pause.
 	void recordLoopExit(bool isBreak);
 	void recordReturn(Type resultType, const TypedValueRef& ref);
 	uint32_t destructorCallee(void* destructor);
-	/// The records after which a function without snapshots is taken for an endless loop.
-	static constexpr uint32_t MAX_UNTAGGED = 1u << 20;
-	uint32_t untaggedEnd_ = MAX_UNTAGGED; // on the session's tracer
-	NirTracer& acquireChildScope();
-	std::string describeCurrentFunction() const;
 
 	/// The instruction of a binary operation; records the conversion it needs of an operand before.
 	::nautilus::nir::Inst binaryInst(Op op, Type resultType, TypedValueRef left, TypedValueRef right);
@@ -255,14 +281,36 @@ private:
 	TypedValueRef& finish(uint32_t first, const Snapshot& tag, uint32_t resultRecord, Type resultType);
 	::nautilus::nir::Ref emit(::nautilus::nir::Op op, ::nautilus::nir::TypeId type, uint8_t flags, uint32_t a = 0,
 	                          uint32_t b = 0, uint32_t c = 0);
-	::nautilus::nir::Ref emitCast(::nautilus::nir::Ref value, uint8_t kind, ::nautilus::nir::TypeId to);
+	::nautilus::nir::Ref emitCast(::nautilus::nir::Ref value, ::nautilus::nir::CastKind kind,
+	                              ::nautilus::nir::TypeId to);
 	::nautilus::nir::Ref emitConversion(const TypedValueRef& source, Type target);
-	TypedValueRef& recordCallRecord(uint32_t first, const Snapshot& tag, uint32_t callee, bool exceptionHandling,
-	                                Type resultType, const std::vector<TypedValueRef>& arguments,
-	                                FunctionAttributes fnAttrs, bool external, void* captureFunc);
-	TypedValueRef& recordIndirectCall(const Snapshot& tag, bool exceptionHandling, const TypedValueRef& fnPtrRef,
-	                                  Type resultType, const std::vector<TypedValueRef>& arguments,
-	                                  FunctionAttributes fnAttrs, void* captureFunc);
+	/// What a call says about exceptions: whether one may come out of the callee, and for a native callee the function
+	/// that calls it and captures what it throws.
+	struct CallUnwinding {
+		bool mayThrow = false;
+		bool isNative = false;
+		void* captureThunk = nullptr;
+	};
+	/// Records a call of @p callee as the operation that starts at the record @p first.
+	TypedValueRef& recordCall(uint32_t first, const Snapshot& tag, uint32_t callee, Type resultType,
+	                          const std::vector<TypedValueRef>& arguments, const CallUnwinding& unwinding);
+	/// The list of a call in `extra`: [argument count, arguments, cleanup list or NO_UNWIND, capture thunk], and
+	/// @p attributes after it if the call is indirect.
+	inline uint32_t callList(const std::vector<TypedValueRef>& arguments, const CallUnwinding& unwinding,
+	                         std::optional<uint32_t> attributes = {});
+	/// What the traced calls share, by what they call. Inlined: a frame more would be in every tag.
+	__attribute__((always_inline)) inline TypedValueRef& traceNativeCall(void* fptn, Type resultType,
+	                                                                     const std::vector<TypedValueRef>& arguments,
+	                                                                     FunctionAttributes fnAttrs,
+	                                                                     const CallUnwinding& unwinding);
+	__attribute__((always_inline)) inline TypedValueRef&
+	traceNativePointerCall(const TypedValueRef& fnPtrRef, Type resultType, const std::vector<TypedValueRef>& arguments,
+	                       FunctionAttributes fnAttrs, const CallUnwinding& unwinding);
+	__attribute__((always_inline)) inline TypedValueRef& traceInternalCall(const NautilusFunctionDefinition* definition,
+	                                                                       const std::function<void()>& fwrapper,
+	                                                                       Type resultType,
+	                                                                       const std::vector<TypedValueRef>& arguments,
+	                                                                       FunctionAttributes fnAttrs, bool mayThrow);
 	uint32_t externalCallee(void* fptn, Type resultType, const std::vector<TypedValueRef>& arguments,
 	                        FunctionAttributes fnAttrs);
 	uint32_t internalCallee(uint32_t functionIndex);
@@ -275,77 +323,48 @@ private:
 	uint32_t cleanupList();
 	uint32_t nautilusFunctionIndex(const NautilusFunctionDefinition* definition, const std::function<void()>& fwrapper,
 	                               FunctionAttributes fnAttrs, bool takesAddress);
-	const TypedValueRef& valueOf(const TypedValueRef& ref) const {
-		return ref;
-	}
 
-	/// The state of the scope being traced: the function's (or region's) recording and the objects it explores with.
-	struct TraceScope {
-		TagRecorder& tagRecorder;
-		FlatTrace& trace;
-		PathExplorer& explorer;
-		const engine::Options& options;
-	};
-	std::optional<TraceScope> state;
+	std::optional<Scope> scope_;
 
 	struct Destructor {
 		TypedValueRef address;
 		void* ptr;
 	};
-	std::vector<Destructor> activeDestructors;
+	std::vector<Destructor> activeDestructors_;
 
-	uint32_t entryBlock_ = 0;
+	/// The tracer of the scope around this one, null for a function.
 	NirTracer* parent_ = nullptr;
-	NirTracer* session_ = this;
+	/// See `childTracer`: made for the first scope within this one and kept, as they run one after the other.
+	std::unique_ptr<NirTracer> child_;
+	/// Of this scope. A check of whole paths uses the one of the function in every scope.
+	PathExplorer explorer_;
+	TracingSession* session_ = nullptr;
 
-	struct RegionScopeState {
-		uint32_t exitBlock = 0;
-		RegionAttributes attributes;
-		std::optional<Snapshot> exitSnapshot;
-		PathExplorer explorer;
-		std::deque<TagRecorder> tagRecorders;
-		std::unique_ptr<NirTracer> childScope;
-	};
-	RegionScopeState& regionState();
-	std::unique_ptr<RegionScopeState> regionState_;
-
-	ScopeKind kind_ = ScopeKind::Function;
-	/// How the function that is traced states its control flow (on the session's tracer): with native C++, whose
-	/// branches are explored by running it again, or with the constructs of `nautilus/control_flow.hpp`, which record
-	/// every side in one run. The first branch or construct decides for the whole function, its regions included, and
-	/// one of the other kind fails (NAUT-T010).
-	enum class ControlFlow : uint8_t { Undecided, Implicit, Explicit };
-	ControlFlow controlFlow_ = ControlFlow::Undecided;
-	/// The construct that made the function explicit; null if `tracing.requireExplicitControlFlow` did.
-	const Tag* firstConstruct_ = nullptr;
 	[[nodiscard]] bool isExplicit() const {
-		return session_->controlFlow_ == ControlFlow::Explicit;
+		return session_->controlFlow == ControlFlow::Explicit;
 	}
 	/// The function has a native branch or a construct here. Fails if it has one of the other kind already.
 	void enterImplicit();
 	void enterExplicit();
-	/// The loops that are being traced, innermost last (on the session's tracer): where `Break` and `Continue` go. An
-	/// unrolled loop has a frame per iteration, whose `continueBlock` starts the next one.
-	struct LoopFrame {
-		uint32_t exitBlock;
-		uint32_t continueBlock;
-		uint32_t bodyBlock;
-		const NirTracer* bodyScope;
-		size_t destructorDepth;
-		bool inHeader;
-	};
-	std::vector<LoopFrame> loops_;
-
-	enum class Phase : uint8_t { None, Follow, Record, Paused };
-	TracingStatistics stats_;
-	Phase phase_ = Phase::None;
-	bool rerunPass_ = false;
+	/// The copy that is traced next is one that the library makes on purpose.
 	bool nextCopyExplicit_ = false;
-	std::chrono::steady_clock::time_point phaseStart_, passStart_;
-	void beginPass(bool rerun);
-	void enterPhase(Phase phase);
-	void endPass();
-	void accountPhase(std::chrono::steady_clock::time_point now);
+	/// Of the passes, in the tracer of the function.
+	PassTimer timer_;
+	using Phase = PassTimer::Phase;
+	void enterPhase(Phase phase) {
+		timer_.enter(phase, session_->statistics);
+	}
+	// A finished pass is *paused*: it records nothing while it runs the body to its end.
+	bool paused_ = false;
+	/// The start of what is left of the way out of a paused pass.
+	uint32_t wayOut_ = ::nautilus::nir::NONE;
+	/// How often the pass was at a branch without a direction or at a construct, and how it answers the branches then.
+	uint32_t pausedSteps_ = 0;
+	BranchWalk walk_;
+	/// Whether this scope still unwinds its paused passes (`tracing.unwindPausedPasses`), and whether it threw for the
+	/// pass it is in.
+	bool unwindEnabled_ = false;
+	bool unwindThrown_ = false;
 	void pause() {
 		paused_ = true;
 		syncAlive();
@@ -354,7 +373,7 @@ private:
 	/// Publishes this scope's reference counts for the inline updates of `val<T>` while it is the active one and not
 	/// paused (a paused scope ignores them, which the slow path does).
 	void syncAlive() {
-		publishAliveVariables(paused_ ? nullptr : &aliveVars, paused_);
+		publishAliveVariables(paused_ ? nullptr : &aliveVars_, paused_);
 	}
 	/// Finishes the pass like `pause`, and, with `tracing.unwindPausedPasses`, leaves the body of the scope (R4).
 	void pauseAndUnwind();
@@ -365,41 +384,31 @@ private:
 	TypedValueRef& followNoFurther(uint32_t operation);
 	/// The pass followed as many operations as there are. True if it is paused now, false if it has to follow on.
 	bool stopFollowing();
-	/// The block that the recording of this scope ends in; `NONE` for a function, which ends in its returns.
-	[[nodiscard]] uint32_t endBlock() const;
 	/// The direction of a branch for a paused pass: that of the way out if the pass is on one, otherwise false, and
 	/// what a `BranchWalk` says once that did not end the body.
 	bool pausedBranch();
 	/// A paused pass meets a region or construct, or a branch it has no direction for: ends one that goes on for ever.
 	void countPaused();
-	/// Leaves the body of a pass that is thrown away, and fails (NAUT-T007) for any other.
+	/// Fails with NAUT-T007: a paused pass does not get to the end of the body.
 	[[noreturn]] void endPausedPass();
-	/// The start of what is left of the way out of a paused pass.
-	uint32_t wayOut_ = ::nautilus::nir::NONE;
-	uint32_t pausedSteps_ = 0;
-	BranchWalk walk_;
+	/// What a traced operation does in a paused pass: nothing but hand back a reference that nobody reads.
+	TypedValueRef& skipPaused() {
+		++session_->statistics.pausedOperations;
+		return dummyRef_;
+	}
+	/// The same for a region or construct, which may be all that is in an endless loop.
+	void skipPausedScope() {
+		skipPaused();
+		countPaused();
+	}
 	/// Ends the pass at an explicit exit, or after a construct that every path leaves with one. The caller throws the
 	/// result, which unwinds to `runScope` of this scope; it throws it itself because the unwinder pays for every
 	/// frame.
-	[[nodiscard]] PausedPass finishPass();
+	[[nodiscard]] LeaveBody finishPass();
 	void resume();
-	/// `tracing.unwindPausedPasses` of the session (on the session's tracer), whether this scope still unwinds, and
-	/// whether it threw for the pass it is in.
-	bool unwindPaused_ = false;
-	/// `dump.copySites` (on the session's tracer): the tags of the copies in the function that is traced.
-	bool recordCopySites_ = false;
-	std::vector<const Tag*> copyTags_;
-	/// `tracing.sourceLocations` (on the session's tracer): the tag of the operation that starts at each record of the
-	/// function that is traced.
-	bool recordSources_ = false;
-	std::vector<const Tag*> operationTags_;
+	/// With `tracing.sourceLocations`: keeps the call stack of the operation that starts at the record @p first.
 	void noteSource(uint32_t first);
-	/// `tracing.continueAfterMerge` (on the session's tracer).
-	bool continueAfterMerge_ = true;
-	/// `tracing.checkOperands` (on the session's tracer).
-	bool checkOperands_ = true;
-	/// `tracing.checkPaths` (on the session's tracer), and the check while it runs the function (NirTracerCheck.cpp).
-	bool checkPaths_ = false;
+	/// The check of `tracing.checkPaths` while it runs the function (NirTracerCheck.cpp).
 	PathCheck* check_ = nullptr;
 	void checkPaths(std::function<void()>& body);
 	/// Runs the body of a construct or region on the path.
@@ -416,36 +425,25 @@ private:
 	void checkLoopCondition(const TypedValueRef& condition);
 	[[noreturn]] void checkLoopExit(bool isBreak);
 	void checkReturn(const TypedValueRef& ref);
-	/// `tracing.shortCircuit` (on the session's tracer).
-	bool shortCircuit_ = true;
-	/// `tracing.requireExplicitControlFlow` (on the session's tracer).
-	bool requireExplicit_ = false;
 	/// Fails with NAUT-T011: the right operand of the `&&` or `||` with the marker @p marker makes a value that is used
 	/// behind the operator (FlatTrace::operandThatIsUsedLater).
-	[[noreturn]] void failUseAfterOperand(uint32_t marker, const FlatTrace& trace) const;
-	/// Fails with NAUT-T010 if the function is explicit and @p key, the one of a construct or region, is recorded: it
-	/// runs once, so only a native loop gets to one twice.
-	void rejectImplicitLoop(const Snapshot& key) const;
+	[[noreturn]] void failUseAfterOperand(uint32_t marker, const FlatTrace& trace);
+	/// Fails (NAUT-T010): the construct or region of @p tag is in a native loop.
+	[[noreturn]] void failImplicitLoop(const Tag* tag);
 	/// Fails (NAUT-T001) for a native loop whose condition is no `val`: the operation of @p tag repeats.
-	[[noreturn]] void failConstantLoop(const Tag* tag) const;
+	[[noreturn]] void failConstantLoop(const Tag* tag);
 	/// Whether the `&&` or `||` of the marker @p marker evaluates its right operand whatever the left one is: what was
 	/// recorded since the marker is short, cannot fault and has no effect.
 	[[nodiscard]] bool speculatesShortCircuit(uint32_t marker) const;
-	bool unwindEnabled_ = false;
-	bool unwindThrown_ = false;
 
-	std::vector<StaticVarHolder> staticVars;
-	AliveVariableHash aliveVars;
-	bool paused_ = false;
-	/// The arena of the tags; set on the session's tracer and read through `session_`.
-	common::Arena* arena_ = nullptr;
-	/// The id of the last tag recorder (on the session's tracer).
-	uint32_t lastRecorder_ = 0;
+	std::vector<StaticVarHolder> staticVars_;
+	AliveVariableHash aliveVars_;
 	TypedValueRef dummyRef_ = {0, Type::v};
 	/// What a traced operation hands back; the `val<T>` copies it before the next call.
 	TypedValueRef result_ = {0, Type::v};
 
-	std::unique_ptr<SessionState> sessionState_;
+	/// Of `Trace`, on the tracer of the function.
+	std::unique_ptr<TracingSession> ownedSession_;
 };
 
 } // namespace nautilus::tracing::nirtrace

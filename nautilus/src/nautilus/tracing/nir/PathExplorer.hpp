@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -99,8 +100,7 @@ public:
 		assert(cond == path_.back() >> 1);
 		const bool direction = (path_.back() & 1) != 0;
 		path_.pop_back();
-		take(conds[cond], direction);
-		return direction;
+		return take(conds[cond], direction);
 	}
 
 	/// Takes the open branch @p cond to its false side, which nothing recorded yet.
@@ -154,26 +154,23 @@ public:
 		route_ = way;
 	}
 	/// A pass that goes on reached the branch @p cond, both sides of which are recorded: a direction that this pass did
-	/// not take yet. False if it took both. A loop runs its body once, then ends; any other branch goes to its false
+	/// not take yet, none if it took both. A loop runs its body once, then ends; any other branch goes to its false
 	/// side if a branch is open in there, as the pass does not come back. A pass on a route (`setRoute`) keeps to it.
-	bool pass(std::vector<CondInfo>& conds, uint32_t cond, bool& direction) {
+	std::optional<bool> pass(std::vector<CondInfo>& conds, uint32_t cond) {
 		auto& info = conds[cond];
 		if (!route_.empty()) {
-			if (route_.back() >> 1 == cond) {
-				direction = (route_.back() & 1) != 0;
+			const auto decision = route_.back();
+			if (decision >> 1 == cond) {
 				route_.pop_back();
-				take(info, direction);
-				return true;
+				return take(info, (decision & 1) != 0);
 			}
 			route_.clear();
 		}
 		const auto taken = info.pass == pass_ ? info.taken : 0;
 		if (taken == (TOOK_TRUE | TOOK_FALSE)) {
-			return false;
+			return std::nullopt;
 		}
-		direction = taken == 0 ? info.loops || arms_[info.falseArm].open == 0 : taken == TOOK_FALSE;
-		take(info, direction);
-		return true;
+		return take(info, taken == 0 ? info.loops || arms_[info.falseArm].open == 0 : taken == TOOK_FALSE);
 	}
 
 private:
@@ -188,12 +185,14 @@ private:
 	static uint32_t link(uint32_t cond, bool direction) {
 		return cond << 1 | static_cast<uint32_t>(direction);
 	}
-	void take(CondInfo& cond, bool direction) const {
+	/// Notes that the pass takes the branch @p cond to the side @p direction, and returns that.
+	bool take(CondInfo& cond, bool direction) const {
 		if (cond.pass != pass_) {
 			cond.pass = pass_;
 			cond.taken = 0;
 		}
 		cond.taken |= direction ? TOOK_TRUE : TOOK_FALSE;
+		return direction;
 	}
 
 	Mode mode_ = Mode::Record;

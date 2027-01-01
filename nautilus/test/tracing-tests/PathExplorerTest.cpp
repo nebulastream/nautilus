@@ -138,16 +138,12 @@ TEST_CASE("PathExplorer: a pass on a route takes its decisions", "[path-explorer
 	REQUIRE_FALSE(s.flip(b));
 	REQUIRE_FALSE(s.explorer.seeksOpenBranch());
 	s.explorer.continueAfterMerge(10);
-	bool direction = false;
-	REQUIRE(s.explorer.pass(s.conds, a, direction));
-	REQUIRE(direction);
-	REQUIRE_FALSE(s.explorer.pass(s.conds, a, direction)); // it took both sides
-	s.explorer.setRoute({b << 1, a << 1 | 1});             // the next decision is the last one
-	REQUIRE(s.explorer.pass(s.conds, a, direction));
-	REQUIRE(direction);
-	REQUIRE(s.explorer.pass(s.conds, b, direction));
-	REQUIRE_FALSE(direction);
-	REQUIRE_FALSE(s.explorer.pass(s.conds, a, direction)); // the route is at its end
+	REQUIRE(s.explorer.pass(s.conds, a) == true);
+	REQUIRE_FALSE(s.explorer.pass(s.conds, a).has_value()); // it took both sides
+	s.explorer.setRoute({b << 1, a << 1 | 1});              // the next decision is the last one
+	REQUIRE(s.explorer.pass(s.conds, a) == true);
+	REQUIRE(s.explorer.pass(s.conds, b) == false);
+	REQUIRE_FALSE(s.explorer.pass(s.conds, a).has_value()); // the route is at its end
 }
 
 TEST_CASE("PathExplorer: a pass that cannot be paused follows on once", "[path-explorer]") {
@@ -239,12 +235,9 @@ TEST_CASE("PathExplorer: a pass takes each side of a recorded branch once", "[pa
 		REQUIRE(s.startPass());
 		REQUIRE_FALSE(s.replay(a));
 		REQUIRE(s.startPass());
-		bool direction = false;
-		REQUIRE(s.explorer.pass(s.conds, a, direction));
-		REQUIRE(direction);
-		REQUIRE(s.explorer.pass(s.conds, a, direction));
-		REQUIRE_FALSE(direction);
-		REQUIRE_FALSE(s.explorer.pass(s.conds, a, direction));
+		REQUIRE(s.explorer.pass(s.conds, a) == true);
+		REQUIRE(s.explorer.pass(s.conds, a) == false);
+		REQUIRE_FALSE(s.explorer.pass(s.conds, a).has_value());
 	}
 	SECTION("the false side first if a branch is open in there: the pass does not come back") {
 		Scope s;
@@ -255,9 +248,7 @@ TEST_CASE("PathExplorer: a pass takes each side of a recorded branch once", "[pa
 		REQUIRE_FALSE(s.replay(a));
 		s.record(); // open, in the false side of a
 		REQUIRE(s.startPass());
-		bool direction = true;
-		REQUIRE(s.explorer.pass(s.conds, a, direction));
-		REQUIRE_FALSE(direction);
+		REQUIRE(s.explorer.pass(s.conds, a) == false);
 	}
 	SECTION("a loop runs its body, then ends") {
 		Scope s(true);
@@ -267,11 +258,8 @@ TEST_CASE("PathExplorer: a pass takes each side of a recorded branch once", "[pa
 		REQUIRE(s.explorer.continueAfterMerge(10));
 		REQUIRE_FALSE(s.flip(condition));
 		REQUIRE(s.startPass());
-		bool direction = false;
-		REQUIRE(s.explorer.pass(s.conds, condition, direction));
-		REQUIRE(direction);
-		REQUIRE(s.explorer.pass(s.conds, condition, direction));
-		REQUIRE_FALSE(direction);
-		REQUIRE_FALSE(s.explorer.pass(s.conds, condition, direction));
+		REQUIRE(s.explorer.pass(s.conds, condition) == true);
+		REQUIRE(s.explorer.pass(s.conds, condition) == false);
+		REQUIRE_FALSE(s.explorer.pass(s.conds, condition).has_value());
 	}
 }

@@ -3,18 +3,16 @@
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/ExtensionIds.hpp"
 #include "nautilus/tracing/nir/NirTracerParts.hpp"
-#include "nautilus/tracing/nir/SessionState.hpp"
 #include <cassert>
 #include <utility>
 
 namespace nautilus::tracing::nirtrace {
 
-FunctionRecorder::FunctionRecorder(NirTracer& session, nir::Module& module, common::Arena& arena,
-                                   const engine::Options& options, std::span<const Type> parameters)
-    : trace_(module), tagRecorder_(arena) {
-	trace_.reset(module);
+FunctionRecorder::FunctionRecorder(TracingSession& session, std::span<const Type> parameters)
+    : trace_(session.module), tagRecorder_(*session.arena) {
+	trace_.reset(session.module);
 	tracer_.session_ = &session;
-	tracer_.state.emplace(NirTracer::TraceScope {tagRecorder_, trace_, explorer_, options});
+	tracer_.scope_.emplace(NirTracer::Scope {NirTracer::ScopeKind::Function, tagRecorder_, trace_, tracer_.explorer_});
 	parameters_.reserve(parameters.size());
 	for (uint32_t i = 0; i < parameters.size(); ++i) {
 		parameters_.push_back(tracer_.registerFunctionArgument(parameters[i], i));
@@ -162,20 +160,17 @@ void FunctionRecorder::ret(const TypedValueRef& value) {
 // ---- the module --------------------------------------------------------------------------------------------------
 
 ModuleRecorder::ModuleRecorder() {
-	session_.sessionState_ = std::make_unique<NirTracer::SessionState>();
-	session_.arena_ = &arena_;
 	// without snapshots no operation is ever taken for another one
-	session_.controlFlow_ = NirTracer::ControlFlow::Explicit;
-	session_.untaggedEnd_ = nir::NONE; // the operations come from calls: their stacks say nothing about loops
+	session_.controlFlow = ControlFlow::Explicit;
+	session_.untaggedEnd = nir::NONE; // the operations come from calls: their stacks say nothing about loops
 }
 
 ModuleRecorder::~ModuleRecorder() = default;
 
 FunctionRecorder& ModuleRecorder::addFunction(const std::string& name, std::span<const Type> parameters,
                                               bool exported) {
-	auto& session = *session_.sessionState_;
-	auto& entry = functions_.emplace_back(name, exported, session_, session.module, arena_, options_, parameters);
-	const auto index = session.indexOf(name);
+	auto& entry = functions_.emplace_back(name, exported, session_, parameters);
+	const auto index = session_.indexOf(name);
 	if (index != functions_.size() - 1) {
 		functions_.pop_back();
 		throw RuntimeException("ModuleRecorder: the function '" + name + "' is declared twice");
@@ -193,8 +188,8 @@ TypedValueRef ModuleRecorder::call(FunctionRecorder& caller, const FunctionRecor
 	const auto index = indexOf_.at(&callee);
 	const auto first = caller.trace().nextId();
 	// the callee may throw until `inferNoUnwind` has seen it
-	const TypedValueRef result = tracer.recordCallRecord(first, {}, tracer.internalCallee(index), true, resultType,
-	                                                     arguments, {}, false, nullptr);
+	const TypedValueRef result =
+	    tracer.recordCall(first, {}, tracer.internalCallee(index), resultType, arguments, {.mayThrow = true});
 	caller.calls_.push_back({index, caller.trace().recs[first].c + 1 + static_cast<uint32_t>(arguments.size())});
 	return result;
 }
@@ -214,11 +209,11 @@ TypedValueRef ModuleRecorder::recordCall(FunctionRecorder& caller, uint32_t call
                                          const std::vector<TypedValueRef>& arguments) {
 	const auto first = caller.trace().nextId();
 	const TypedValueRef result =
-	    caller.tracer_.recordCallRecord(first, {}, callee, mayThrow, resultType, arguments, {}, false, nullptr);
+	    caller.tracer_.recordCall(first, {}, callee, resultType, arguments, {.mayThrow = mayThrow});
 	if (mayThrow) {
 		caller.mayThrow_ = true;
 		// [argument count, arguments, cleanup list, capture thunk]
-		session_.sessionState_->module.extra[caller.trace().recs[first].c + 2 + arguments.size()] = captureThunk;
+		session_.module.extra[caller.trace().recs[first].c + 2 + arguments.size()] = captureThunk;
 	}
 	return result;
 }
@@ -239,7 +234,7 @@ TypedValueRef ModuleRecorder::callNative(FunctionRecorder& caller, const NativeS
 	record.signature = tracer.signatureOf(resultType, arguments);
 	record.attrs = captureThunk ? 0u : static_cast<uint32_t>(nir::AttrNoUnwind);
 	record.target = entryOf(nir::PointerKind::Callee, target);
-	const auto callee = session_.sessionState_->module.internCallee(record);
+	const auto callee = session_.module.internCallee(record);
 	const auto thunk = captureThunk ? entryOf(nir::PointerKind::CaptureThunk, *captureThunk) : nir::NONE;
 	return recordCall(caller, callee, captureThunk.has_value(), thunk, resultType, arguments);
 }
@@ -269,7 +264,7 @@ TypedValueRef ModuleRecorder::callIntrinsic(FunctionRecorder& caller, uint32_t i
 		return {0, resultType};
 	}
 	const auto* info = ext::ExtensionRegistry::instance().intrinsic(id);
-	auto& module = session_.sessionState_->module;
+	auto& module = session_.module;
 	nir::CalleeRecord record {};
 	record.kind = static_cast<uint8_t>(nir::CalleeKind::Intrinsic);
 	record.target = nir::internIntrinsic(module, id);
@@ -291,12 +286,11 @@ TypedValueRef ModuleRecorder::symbol(FunctionRecorder& function, std::string_vie
 }
 
 void ModuleRecorder::setModuleName(std::string_view name) {
-	auto& module = session_.sessionState_->module;
+	auto& module = session_.module;
 	module.module.nameId = module.internName(name);
 }
 
 void ModuleRecorder::inferNoUnwind() {
-	auto& session = *session_.sessionState_;
 	// What throws in a recorded function by itself is a checked division or a call out of the module. Unlike the
 	// inference of the conversion, which sees the calls of a cycle as throwing, this one starts from there: a recursive
 	// function without one of them does not throw, and neither does a call of it.
@@ -336,28 +330,27 @@ void ModuleRecorder::inferNoUnwind() {
 	}
 	for (uint32_t index = 0; index < functions_.size(); ++index) {
 		if (!throws[index]) {
-			session.functionStates[index].attrs = nir::AttrNoUnwind;
+			session_.functionStates[index].attrs = nir::AttrNoUnwind;
 		}
 		for (const auto& call : functions_[index].recorder.calls_) {
 			if (!throws[call.callee]) {
-				session.module.extra[call.unwindWord] = nir::NO_UNWIND;
+				session_.module.extra[call.unwindWord] = nir::NO_UNWIND;
 			}
 		}
 	}
 }
 
 nir::Module ModuleRecorder::finish() {
-	auto& session = *session_.sessionState_;
 	inferNoUnwind();
 	for (uint32_t index = 0; index < functions_.size(); ++index) {
 		auto& entry = functions_[index];
 		if (!entry.recorder.open_.empty() || entry.recorder.reachable()) {
 			throw RuntimeException("ModuleRecorder: the function '" + entry.name + "' is not complete");
 		}
-		session.emitFunction(index, entry.name, entry.recorder.trace_, entry.exported);
+		session_.emitFunction(index, entry.name, entry.recorder.trace_, entry.exported);
 	}
-	session.finish();
-	return std::move(session.module);
+	session_.finish();
+	return std::move(session_.module);
 }
 
 } // namespace nautilus::tracing::nirtrace

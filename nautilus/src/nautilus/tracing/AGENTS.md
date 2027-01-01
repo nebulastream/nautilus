@@ -3,13 +3,18 @@
 The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `../conversion/` converts to SSA. Read
 `docs/tracing.md` and `docs/region.md` first.
 
-- **Entry point:** `NirTracer` (`nir/NirTracer.hpp`; `NirTracer.cpp` has the session, the passes and the operations,
-  `NirTracerCalls.cpp` callees and calls, `NirTracerScopes.cpp` regions and explicit control flow,
+- **Entry point:** `NirTracer` (`nir/NirTracer.hpp`; `NirTracer.cpp` has the session, the passes and native branches,
+  `NirTracerOperations.cpp` the operations, `NirTracerCalls.cpp` callees and calls, `NirTracerShortCircuit.cpp` `&&` and
+  `||`, `NirTracerScopes.cpp` regions and explicit control flow,
   `NirTracerEmission.cpp` the trace as a function of the module, `NirTracerDiagnostics.cpp` the diagnostics,
   `NirTracerCheck.cpp` the check of whole paths;
   `NirTracerParts.hpp` is what they share and holds, inline, the members that run once per operation), which records into a `FlatTrace` (16-byte records, tag map,
   replay cursor). `runScope` executes a scope body once per pass: a pass *follows* the recording up to the first open
   branch, *records* from there, and after a control-flow merge goes on through the recording or runs *paused*.
+- **A `NirTracer` is one scope** (`ScopeKind`): a function, a region, or an arm, header, body or step of a construct. A
+  scope within another one runs on a `childTracer()`, which a `ChildScope` opens and closes. What all scopes and functions
+  of a compilation share (module, options, statistics, function tables) is the `TracingSession`; the order in which a
+  scope takes its branches is the `PathExplorer`'s, the timing of the passes the `PassTimer`'s.
 - **Tags** (`tag/`): every recorded operation is identified by a frame-pointer
   walk (`TagRecorder`) up to the frame of `runScope` plus static values, as a
   `Snapshot`. Equal snapshots mean a control-flow merge. One stack has many `Tag`s, a new one per operation: compare
@@ -66,7 +71,7 @@ path), `emitFunction` hoists the declaration to the entry block and leaves an as
 constant, its `ptr.const` and the assign).
 
 **Debug sections (D14).** With `debug`, `perf` or `perf.sample` the tracer writes the optional debug sections of the
-module (13 §4.9) in `SessionState::emitDebugData`, once per function: the region table (`debugRegions`: name, call-site
+module (13 §4.9) in `TracingSession::emitDebugData`, once per function: the region table (`debugRegions`: name, call-site
 location, parent; the flat trace already keeps it for `region()`), the location of the function (`debugFunctions`) and the
 region of every instruction, which is that of its block (`debugInstRegions`); `debugInstLocations` is `NONE` (DWARF
 points at the NIR text). `tracing.sourceLocations` fills it, and only it: `noteSource` keeps the tag of every operation,
@@ -140,21 +145,21 @@ operand. Everything recorded in between is the right operand.
 
 - **Paused passes (R3, R4, R2).** A paused scope publishes `detail::pausedFast` (`syncAlive`), so the holders of `val<T>`
   skip the reference counting; any new code that relies on `allocateValRef` while paused must say so there.
-  `tracing.unwindPausedPasses` makes `pauseAndUnwind` throw `PausedPass` (derived from nothing), which `runScope`
+  `tracing.unwindPausedPasses` makes `pauseAndUnwind` throw `LeaveBody` (derived from nothing), which `runScope`
   catches; a body that returns after the throw swallowed it (`tracing.unwindFallbacks`). Every place that finishes a pass
   calls `pauseAndUnwind`, except `traceScopeExit`, which runs after the body. A region or construct in a replay is found
   by its entry block (`FlatTrace::seekBlock`, `FlatBlock::scopeExit`), not by a snapshot.
-- **One kind of control flow per function** (`NirTracer::ControlFlow`, on the session's tracer, reset per function). A
+- **One kind of control flow per function** (`TracingSession::controlFlow`, reset per function). A
   function starts `Undecided`; `traceBool` makes it `Implicit` (`enterImplicit`), `traceIf`, `traceLoop` and a `Return`
   make it `Explicit` (`enterExplicit`), and the other kind then fails with `NAUT-T010`. Regions are part of their function.
   `tracing.requireExplicitControlFlow` starts every function as `Explicit`. So the two mechanisms never meet: only an
   implicit function is run again, and only an explicit one has construct scopes. Keep it that way: nothing in the
   constructs has to handle a replay, and nothing that was recorded is ever taken back.
 - **Explicit constructs (`control_flow.hpp`).** `traceIf`/`traceLoop` run the arms, header, body and step as child scopes
-  (`runConstructScope`, kinds in `ScopeKind`) between blocks the construct creates, once each. `recordSnapshot()` returns
+  (`runChildScope`, kinds in `ScopeKind`) between blocks the construct creates, once each. `recordSnapshot()` returns
   the tag-less snapshot, which `TagMap` ignores, from the first construct on. Only constructs and regions take a snapshot,
   their key: call stack and static values, without the alive values. A key that is met twice is a native loop around the
-  construct and fails (`rejectImplicitLoop`); without this check `while (true) { If(c, Return) }` would be traced forever.
+  construct and fails (`constructSnapshot`); without this check `while (true) { If(c, Return) }` would be traced forever.
   In a function that is not implicit every pass is the first, so a merge can only be a constant loop (`NAUT-T001`).
   Without tags a native loop over operations alone is not seen to repeat, so after `MAX_UNTAGGED` records every operation
   takes a tag again (`operationWithoutSnapshot`), and one that repeats fails with `NAUT-T001`. The C API has no such limit.
