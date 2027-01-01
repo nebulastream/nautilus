@@ -34,8 +34,18 @@ namespace nautilus { namespace {
 thread_local uint32_t destructorCalls = 0;
 thread_local int32_t destructorValues[4] = {};
 
+/// Holds the negated value after it was moved from, so that the destructor calls show which object is which.
 struct ExceptionResult {
 	int32_t value = 0;
+	ExceptionResult() = default;
+	ExceptionResult(ExceptionResult&& other) noexcept : value(other.value) {
+		other.value = -value;
+	}
+	ExceptionResult& operator=(ExceptionResult&& other) noexcept {
+		value = other.value;
+		other.value = -value;
+		return *this;
+	}
 	~ExceptionResult() noexcept {
 		destructorValues[destructorCalls++] = value;
 	}
@@ -110,16 +120,8 @@ val<int32_t> invokeThrowingInLoopWithOuterStruct(val<int32_t> iterations) {
 	return result.get(&ExceptionResult::value);
 }
 
-// Move-constructs a val<Struct> while a sibling val<Struct> is already live,
-// then throws. Regression coverage for the move constructor's destructor
-// bookkeeping: val<T>'s move ctor must not remove-then-re-append the moved
-// value's landing-pad registration (same address, same destructor, so the
-// existing registration from the original -- pre-move -- construction already
-// covers it), or the destructor of the moved-into object would run out of
-// its correct reverse-construction-order position relative to a sibling
-// that's still alive. `first` moves into `movedInto` while `second` stays
-// where it was constructed; the throw must still run `second` before the
-// moved value, matching the order they were originally constructed in.
+// Moves a val<Struct> and then throws. The object that was moved from is still destroyed, and all of them in the
+// reverse order of their construction.
 val<int32_t> invokeThrowingAfterMove() {
 	val<ExceptionResult> first;
 	invoke(writeResult, &first, val<int32_t> {1});
@@ -130,11 +132,8 @@ val<int32_t> invokeThrowingAfterMove() {
 	return 0;
 }
 
-// Move-assigns a val<Struct> and lets the destination leave scope normally
-// before a later throw (#484). Move assignment stores into the destination's
-// existing pointer slot, so the cleanup registered for `source` must be handed
-// over to `destination`; otherwise it outlives `destination`'s normal
-// destruction and the throw destructs the moved value a second time.
+// Move-assigns a val<Struct> and lets both objects leave their scope normally before a later throw (#484), which must
+// not destroy them again.
 val<int32_t> invokeThrowingAfterMoveAssignedScope() {
 	{
 		val<ExceptionResult> destination;
@@ -147,9 +146,8 @@ val<int32_t> invokeThrowingAfterMoveAssignedScope() {
 	return 0;
 }
 
-// Move-assigns a val<Struct> while a sibling constructed after the source is
-// still live, then throws. The handed-over cleanup must keep the source's
-// original position: `sibling` is destroyed before the moved value.
+// Move-assigns a val<Struct> while a sibling constructed after the source is still live, then throws. The assignment
+// does not change the order in which the objects are destroyed.
 val<int32_t> invokeThrowingAfterMoveAssign() {
 	val<ExceptionResult> destination;
 	invoke(writeResult, &destination, val<int32_t> {1});
@@ -663,35 +661,25 @@ TEST_CASE("four-level nested chain unwinds without the MLIR inliner", "[program]
 #endif
 
 // ---------------------------------------------------------------------------
-// val<Struct> move construction must not disturb landing-pad destructor
-// order relative to still-live siblings (see invokeThrowingAfterMove above).
+// Moves of a val<Struct> and the landing-pad cleanups, see invokeThrowingAfterMove* above. The order is the one of the
+// interpreter, which is that of C++.
 // ---------------------------------------------------------------------------
-// Moving a live struct preserves reverse construction order. (In the interpreter C++ destroys `movedInto` first, which
-// is the variable that was constructed last.)
-PROGRAM_TEST_WITH("invoke-exception-tests/invokeThrowingAfterMove", ({.interpreter = false}), invokeThrowingAfterMove) {
+PROGRAM_TEST("invoke-exception-tests/invokeThrowingAfterMove", invokeThrowingAfterMove) {
 	destructorCalls = 0;
 	REQUIRE_THROWS_AS(f(), std::runtime_error);
-	REQUIRE(destructorCalls == 2);
-	// `second` was constructed after `first`/`movedInto`'s storage, so
-	// it must be destroyed first; `movedInto` (== first's original
-	// storage) destructs second, in its original construction-order slot.
-	REQUIRE(destructorValues[0] == 2);
-	REQUIRE(destructorValues[1] == 1);
+	REQUIRE(destructorCalls == 3);
+	REQUIRE(destructorValues[0] == 1);  // movedInto
+	REQUIRE(destructorValues[1] == 2);  // second
+	REQUIRE(destructorValues[2] == -1); // first
 }
 
-// ---------------------------------------------------------------------------
-// val<Struct> move assignment must hand the source's landing-pad cleanup over
-// to the destination (#484), see invokeThrowingAfterMoveAssign* above.
-// ---------------------------------------------------------------------------
 // Move assignment does not leave a stale cleanup.
 PROGRAM_TEST("invoke-exception-tests/invokeThrowingAfterMoveAssignedScope", invokeThrowingAfterMoveAssignedScope) {
 	destructorCalls = 0;
 	REQUIRE_THROWS_AS(f(), std::runtime_error);
-	// The assignment destroys destination's old value (1); the moved
-	// value (2) is destroyed once at scope exit, not again by the throw.
 	REQUIRE(destructorCalls == 2);
-	REQUIRE(destructorValues[0] == 1);
-	REQUIRE(destructorValues[1] == 2);
+	REQUIRE(destructorValues[0] == -2); // source
+	REQUIRE(destructorValues[1] == 2);  // destination
 }
 
 // Move assignment preserves reverse construction order.
@@ -699,9 +687,9 @@ PROGRAM_TEST("invoke-exception-tests/invokeThrowingAfterMoveAssign", invokeThrow
 	destructorCalls = 0;
 	REQUIRE_THROWS_AS(f(), std::runtime_error);
 	REQUIRE(destructorCalls == 3);
-	REQUIRE(destructorValues[0] == 1);
-	REQUIRE(destructorValues[1] == 3);
-	REQUIRE(destructorValues[2] == 2);
+	REQUIRE(destructorValues[0] == 3);  // sibling
+	REQUIRE(destructorValues[1] == -2); // source
+	REQUIRE(destructorValues[2] == 2);  // destination
 }
 
 // ---------------------------------------------------------------------------
@@ -950,11 +938,8 @@ PROGRAM_TEST("invoke-exception-tests/regionMaybeThrowWithOuterStruct", regionMay
 }
 
 // ---------------------------------------------------------------------------
-// A region body can also release or re-key a destructor the enclosing scope
-// registered: a move-assignment between two vals declared outside the region
-// destroys the target's old value and hands the source's cleanup over to the
-// target. Calls after the region must see that, or a throw there destroys the
-// moved value twice (once through each slot).
+// A region body can move between two vals declared outside of it. Both are still destroyed once each, by a throw inside
+// the region, by one behind it, and on the normal path.
 // ---------------------------------------------------------------------------
 val<int32_t> regionMoveAssignThenThrowInside() {
 	val<ExceptionResult> a;
@@ -1001,9 +986,8 @@ val<int32_t> regionMoveAssignWithoutThrow() {
 PROGRAM_TEST("invoke-exception-tests/regionMoveAssignThenThrowInside", regionMoveAssignThenThrowInside) {
 	destructorCalls = 0;
 	REQUIRE_THROWS_AS(f(), std::runtime_error);
-	// a's old value is destroyed by the assignment, the moved value by the unwind.
 	REQUIRE(destructorCalls == 2);
-	REQUIRE(destructorValues[0] == 1);
+	REQUIRE(destructorValues[0] == -2);
 	REQUIRE(destructorValues[1] == 2);
 }
 
@@ -1012,7 +996,7 @@ PROGRAM_TEST("invoke-exception-tests/regionMoveAssignThenThrowAfter", regionMove
 	destructorCalls = 0;
 	REQUIRE_THROWS_AS(f(), std::runtime_error);
 	REQUIRE(destructorCalls == 2);
-	REQUIRE(destructorValues[0] == 1);
+	REQUIRE(destructorValues[0] == -2);
 	REQUIRE(destructorValues[1] == 2);
 }
 
@@ -1021,16 +1005,16 @@ PROGRAM_TEST("invoke-exception-tests/nestedRegionMoveAssignThenThrowAfter", nest
 	destructorCalls = 0;
 	REQUIRE_THROWS_AS(f(), std::runtime_error);
 	REQUIRE(destructorCalls == 2);
-	REQUIRE(destructorValues[0] == 1);
+	REQUIRE(destructorValues[0] == -2);
 	REQUIRE(destructorValues[1] == 2);
 }
 
-// A move-assignment inside a region destroys each value once on the normal path.
+// A move-assignment inside a region destroys each object once on the normal path.
 PROGRAM_TEST("invoke-exception-tests/regionMoveAssignWithoutThrow", regionMoveAssignWithoutThrow) {
 	destructorCalls = 0;
 	REQUIRE(f() == 2);
 	REQUIRE(destructorCalls == 2);
-	REQUIRE(destructorValues[0] == 1);
+	REQUIRE(destructorValues[0] == -2);
 	REQUIRE(destructorValues[1] == 2);
 }
 
