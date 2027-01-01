@@ -109,6 +109,8 @@ public:
 	             std::function<void()>& elseArm) override;
 	void traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step,
 	               const LoopAttributes& attributes) override;
+	void traceUnrolledLoop(std::function<bool()>& condition, std::function<void()>& body,
+	                       std::function<void()>& step) override;
 	void traceLoopAttributes(const LoopAttributes& attributes) override;
 	void traceLoopCondition(const TypedValueRef& condition, double probability) override;
 	[[noreturn]] void traceBreak() override;
@@ -246,6 +248,10 @@ private:
 	/// Takes back everything the optimistic pass recorded and records again with snapshots.
 	void restartScope();
 	NirTracer& acquireChildScope();
+	/// Starts an explicit construct, which @p key identifies. False if this pass has nothing to record for it: it is
+	/// paused, or went to the exit of the construct, which is recorded. @p what names the construct in errors, and
+	/// @p operands is that of `skipRecordedScope`.
+	bool enterConstruct(Snapshot& key, const char* what, uint32_t operands = 0);
 	std::string describeCurrentFunction() const;
 
 	/// The instruction of a binary operation; records the conversion it needs of an operand before.
@@ -323,7 +329,8 @@ private:
 	std::optional<FlatTrace::Checkpoint> checkpoint_;
 	/// The record behind which an operation of an optimistic scope asks `operationWithoutSnapshot`.
 	uint32_t untaggedEnd_ = MAX_UNTAGGED;
-	/// The loops that are being traced, innermost last (on the session's tracer): where `Break` and `Continue` go.
+	/// The loops that are being traced, innermost last (on the session's tracer): where `Break` and `Continue` go. An
+	/// unrolled loop has a frame per iteration, whose `continueBlock` starts the next one.
 	struct LoopFrame {
 		uint32_t exitBlock;
 		uint32_t continueBlock;
@@ -416,6 +423,7 @@ private:
 	void checkIf(const TypedValueRef& condition, std::function<void()>& thenArm, std::function<void()>& elseArm);
 	void checkRegion(std::function<void()>& body);
 	void checkLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step);
+	void checkUnrolledLoop(std::function<bool()>& condition, std::function<void()>& body, std::function<void()>& step);
 	void checkLoopCondition(const TypedValueRef& condition);
 	[[noreturn]] void checkLoopExit(bool isBreak);
 	void checkReturn(const TypedValueRef& ref);

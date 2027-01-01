@@ -147,4 +147,4 @@ val<int32_t> ifElseSumLoop() {
 
 ## Static Loops
 
-Loops that use a `static_val` counter are fully unrolled at trace time. This means the tracer expands every iteration inline rather than emitting a loop in the generated code. See [static-val.md](static-val.md) for details.
+Loops that use a `static_val` counter are fully unrolled at trace time. This means the tracer expands every iteration inline rather than emitting a loop in the generated code. See [static-val.md](static-val.md) for details, and [control-flow.md](control-flow.md#explicit-control-flow) for `StaticFor` and `StaticForEach`, the same as explicit constructs.

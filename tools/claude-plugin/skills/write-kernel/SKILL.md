@@ -21,7 +21,8 @@ then and is gone from the compiled code. Decide for each value which of the two 
    is unrolled. A plain `int` counter around `val` operations fails with `NAUT-T001`.
 2. **Many branches.** Each native `if` on a `val<bool>` makes the tracer run the function again. With more than a few
    independent branches use `If(c, [&] { ... }, [&] { ... })`, `While` and `For` from `nautilus/control_flow.hpp`. They are
-   traced once. Leave them with `Break()`, `Continue()`, `Return(v)`, not with `break` or `return`.
+   traced once. Leave them with `Break()`, `Continue()`, `Return(v)`, not with `break` or `return`. `StaticFor` and
+   `StaticForEach` are their unrolled loops.
 3. **Small choices.** `select(c, a, b)` has no branch, and evaluates both sides.
 4. **Native calls.** `invoke(fn, args...)`. If `fn` cannot throw, make it `noexcept` or use `invoke<no_throw>(fn, ...)`; the
    call gets cheaper. `invoke<pure, no_throw>` lets the compiler merge and hoist it. A wrong declaration is undefined
@@ -43,7 +44,7 @@ using namespace nautilus;
 
 val<int64_t> sumPositive(val<int64_t*> values, val<int64_t> count) {
 	val<int64_t> sum = 0;
-	For(val<int64_t>(0), count, [&](val<int64_t> i) {
+	For(0, count, [&](val<int64_t> i) {
 		val<int64_t> v = values[i];
 		If(v > 0, [&] { sum = sum + v; });
 	});

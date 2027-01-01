@@ -199,6 +199,12 @@ public:
 	virtual void traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step,
 	                       const LoopAttributes& attributes) = 0;
 
+	/// Trace a loop that is unrolled: the compiled code has the iterations one after the other. @p condition and
+	/// @p step run while tracing, once per iteration, and must not trace anything. @p body is a scope of its own in
+	/// every iteration, which `Continue` leaves for the next iteration and `Break` for the exit of the loop.
+	virtual void traceUnrolledLoop(std::function<bool()>& condition, std::function<void()>& body,
+	                               std::function<void()>& step) = 0;
+
 	/// What the body of a native loop says about that loop: @p attributes go to the innermost loop around the call,
 	/// which is known when its back edge is recorded.
 	virtual void traceLoopAttributes(const LoopAttributes& attributes) = 0;

@@ -131,6 +131,9 @@ public:
 	               const LoopAttributes&) override {
 		decide();
 	}
+	void traceUnrolledLoop(std::function<bool()>&, std::function<void()>&, std::function<void()>&) override {
+		decide();
+	}
 	void traceLoopAttributes(const LoopAttributes&) override {
 	}
 	void traceLoopCondition(const TypedValueRef&, double) override {

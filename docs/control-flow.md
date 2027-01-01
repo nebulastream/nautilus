@@ -208,7 +208,8 @@ val<int64_t> clampedSum(val<int64_t*> data, val<int64_t> n, val<int64_t> limit) 
 | `For(init, cond, step, body)` | the three-clause loop |
 | `ForEach(range, body)` | a loop over the elements of a range; `body` gets the element, see below |
 | `ForEach(first, last, body)` | the same over iterators; `body` gets the iterator |
-| `Break()`, `Continue()` | leave the innermost explicit loop, or start its next iteration (`For` and `ForEach` run the step first) |
+| `StaticFor(begin, end, body)`, `StaticFor(begin, end, step, body)`, `StaticForEach(range, body)` | loops that are unrolled while tracing, see below |
+| `Break()`, `Continue()` | leave the innermost explicit loop, or start its next iteration (all but `While` run the step first) |
 | `Return(v)` | return `v` from the traced function; the function still needs its own `return` for C++ |
 
 **The type of the index.** The bounds and the step of a counted loop are numbers of C++, `val`s, elements `p[i]` or
@@ -252,7 +253,43 @@ ForEach(values.begin(), values.end(), [&](auto& first) {
 ```
 
 A range whose `!=` returns a `bool`, such as a `std::vector<val<T>>`, has a length that is known while tracing. `ForEach`
-does not compile for it: a C++ loop over a [`static_val` or `static_iterable`](static-val.md) unrolls it.
+does not compile for it: use `StaticForEach`.
+
+**Unrolled loops.** `StaticFor` and `StaticForEach` are for a number of iterations that C++ knows while the function is
+traced, such as the columns of a schema. The compiled code has the iterations one after the other, without a loop:
+
+<!-- example: given val<int64_t*> row, val<int64_t> sum -->
+```cpp
+struct Field {
+    int64_t offset;
+    bool nullable;
+};
+std::vector<Field> fields {{0, false}, {2, true}};
+
+StaticForEach(fields, [&](const Field& field) {
+    val<int64_t> value = row[field.offset];
+    if (field.nullable) {                     // decided while tracing
+        If(value < 0, [&] { Continue(); });   // goes on with the next field
+    }
+    sum = sum + value;
+});
+StaticFor(0, fields.size(), [&](size_t i) { sum = sum + row[i]; });
+```
+
+The body of `StaticFor` gets the index as an integer of C++. Its bounds and step are such integers or `static_val`s, and
+the step is greater than 0. The body of `StaticForEach` gets the element, as in `for (auto&& element : range)`.
+
+They compute what a native loop over a [`static_val` or `static_iterable`](static-val.md) computes, which needs no lambda.
+They differ in this:
+
+- `Break()` and `Continue()` leave the unrolled loop or the iteration. In a native loop they belong to the explicit loop
+  around it, and C++ `break` and `continue` cannot be used in the arm of an `If`.
+- An iteration is a scope of its own. A native `if` in the body replays only its iteration, and a native `if` outside the
+  loop skips all of them.
+- So a `val` that is created in the body cannot outlive it (`NAUT-T004`), and the body runs again for every path through
+  it. To collect `val`s in a container, use the native loop.
+
+They take no `LoopAttributes`: there is no loop left that these could speak about.
 
 **Loop attributes.** `While`, `ForEach` and every `For` take a `LoopAttributes` as their last argument: what you know about the
 loop, or want for it, that the compiler cannot find in the loop itself. Without it only the options of the engine say
@@ -376,7 +413,7 @@ auto compiled = module.compile(); // throws
 - Every conversion of a `val<bool>` to `bool` counts: `if`, `while`, `for`, `?:` and `static_cast<bool>`. `&&`, `||` and
   `!` of `val`s do not convert and are allowed, also where `tracing.shortCircuit` makes them skip their right operand.
 - A native loop around a construct or a `region()` is rejected too, although it converts nothing: `while (true) { If(done,
-  [&] { Return(x); }); }`, or a plain `int` loop. Use `While` or `For`, or a `static_val` as the loop variable to unroll.
+  [&] { Return(x); }); }`, or a plain `int` loop. Use `While` or `For`; or `StaticFor`, or a `static_val` as the loop variable, to unroll.
 - Branches on plain C++ values and `static_val`s are decided while tracing and are allowed.
 - The functions that the module calls (`NautilusFunction`) and library code are traced with it and checked too. The value
   profiles of the specialization plugin and the parallel loops of the GPU plugin branch natively, so they cannot be used

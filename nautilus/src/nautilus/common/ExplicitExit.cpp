@@ -70,7 +70,7 @@ void exitThroughRegion(const ExitSignal& signal, const SourceLocation& region) {
 void requireReturn(const ExitSignal& signal) {
 	if (signal.kind != ExitKind::Return) {
 		invalidExit(std::string(nameOf(signal.kind)) + " outside of an explicit loop",
-		            "Break and Continue need an enclosing While or For");
+		            "Break and Continue need an enclosing loop of nautilus/control_flow.hpp, such as While or For");
 	}
 }
 

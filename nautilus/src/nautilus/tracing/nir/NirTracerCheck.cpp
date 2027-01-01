@@ -175,6 +175,26 @@ void NirTracer::checkLoop(std::function<void()>& header, std::function<void()>& 
 	}
 }
 
+void NirTracer::checkUnrolledLoop(std::function<bool()>& condition, std::function<void()>& body,
+                                  std::function<void()>& step) {
+	const auto entry = enterChecked(FlatBlock::Scope::UnrolledLoop, "an unrolled loop");
+	const auto exit = state->trace.blocks[entry].scopeExit;
+	for (; condition(); step()) {
+		try {
+			runChecked(body, ScopeKind::LoopBody);
+		} catch (const CheckedLoopExit& left) {
+			paused_ = false;
+			syncAlive();
+			if (left.isBreak) {
+				arriveAt(exit, "a Break()");
+				return;
+			}
+		}
+		enterChecked(FlatBlock::Scope::Step, "the next iteration of an unrolled loop");
+	}
+	arriveAt(exit, "the end of an unrolled loop");
+}
+
 void NirTracer::checkLoopExit(bool isBreak) {
 	state->trace.passExitDestructors();
 	pause();

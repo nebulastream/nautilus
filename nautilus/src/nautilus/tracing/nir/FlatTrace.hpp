@@ -139,8 +139,9 @@ struct FlatBlock {
 	/// (13 §4.3.1).
 	uint32_t loop = 0;
 	bool merge = false;
-	/// What starts here: `NirTracer::checkPaths` finds a construct by it, also one that every path left.
-	enum class Scope : uint8_t { None, If, Loop, Step, Region };
+	/// What starts here: `NirTracer::checkPaths` finds a construct by it, also one that every path left. What follows
+	/// an iteration of an unrolled loop is a `Step`.
+	enum class Scope : uint8_t { None, If, Loop, UnrolledLoop, Step, Region };
 	Scope scope = Scope::None;
 };
 
