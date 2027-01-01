@@ -18,6 +18,7 @@
 #include "nautilus/val_std.hpp"
 #include <catch2/catch_all.hpp>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <limits>
 #include <stdexcept>
@@ -528,6 +529,130 @@ int implicitBranchLine = 0;
 
 } // namespace
 
+namespace {
+
+/// C++ state that an arm changes and the code behind the construct reads. The arms run once each, the last one last.
+[[maybe_unused]] val<int64_t> stateOfArm(val<int64_t> x) {
+	bool large = false;
+	val<int64_t> r = x;
+	If(
+	    x > 5,
+	    [&] {
+		    large = true;
+		    r = r + 1;
+	    },
+	    [&] { r = r - 1; });
+	return large ? r * 7 : r * 3;
+}
+
+[[maybe_unused]] val<int64_t> stateOfRegion(val<int64_t> x) {
+	static_val<int> large = 0; // the region is one operation to the code around it, so tracking does not help
+	val<int64_t> r = x;
+	region([&] {
+		if (x > 5) {
+			large = 1;
+			r = r + 1;
+		}
+	});
+	return large == 1 ? r * 7 : r * 3;
+}
+
+/// The false side of the second branch is recorded for the first time by a path that did not set the state.
+[[maybe_unused]] val<int64_t> stateBehindMerge(val<int64_t> x) {
+	bool large = false;
+	val<int64_t> r = x;
+	if (x > 5) {
+		large = true;
+		r = r + 1;
+	}
+	r = r + 5;
+	if (r % 2 == 0) {
+		r = r + 1;
+	}
+	return large ? r * 7 : r * 3;
+}
+
+/// Only one of the sixteen paths uses the state.
+[[maybe_unused]] val<int64_t> stateOfFourBranches(val<int64_t> x) {
+	int taken = 0;
+	val<int64_t> r = x;
+	for (static_val<int> i = 0; i < 4; ++i) {
+		If((x >> int(i)) % 2 == 0, [&] {
+			++taken;
+			r = r + 1;
+		});
+	}
+	if (taken == 4) {
+		r = r * 2;
+	}
+	return r;
+}
+
+/// The loop turns the state round, so one path has both values.
+[[maybe_unused]] val<int64_t> stateOfLoop(val<int64_t> x) {
+	bool odd = false;
+	val<int64_t> r = 0;
+	for (val<int64_t> i = 0; i < x; i = i + 1) {
+		odd = !odd;
+		r = r + 1;
+	}
+	return odd ? r * 7 : r * 3;
+}
+
+/// Everything a path can go through, without such state: owned values, nested constructs at one place, exits.
+[[maybe_unused]] val<int64_t> checkedConstructs(val<int64_t> x) {
+	val<int64_t> r = 0;
+	For(val<int64_t>(0), val<int64_t>(20), [&](val<int64_t> i) {
+		If(i == x, [&] { Break(); });
+		If(i % 3 == 0, [&] { Continue(); });
+		region([&] { region([&] { r = r + i; }); });
+	});
+	If(r > 100, [&] { Return(r); });
+	val<int64_t> factor = 2;
+	if (x > 3) {
+		factor = 5;
+	}
+	return r * factor;
+}
+
+/// More pairs of decisions than the check can run.
+[[maybe_unused]] val<int64_t> hundredsOfBranches(val<int64_t> x) {
+	val<int64_t> r = 0;
+	for (static_val<int> i = 0; i < 300; ++i) {
+		for (val<int64_t> j = 0; j < x; j = j + 1) {
+			if (j > i) {
+				r = r + j;
+			}
+		}
+	}
+	return r;
+}
+
+} // namespace
+
+TEST_CASE("Diagnostics: tracing.checkPaths finds the C++ state that the other checks do not see", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	const auto checked = [](engine::Options& options) {
+		options.setOption("tracing.checkPaths", true);
+	};
+	for (auto* function : {stateOfArm, stateOfRegion, stateBehindMerge, stateOfFourBranches, stateOfLoop}) {
+		const auto message = compileError(function, checked);
+		INFO(message);
+		CHECK(message.find("NAUT-T00") == 0);
+	}
+	// the tests switch it on for every function (test/common/CheckPaths.cpp)
+	if (const char* value = std::getenv("NAUTILUS_CHECK_PATHS"); value != nullptr && std::string(value) == "1") {
+		CHECK(compileError(stateOfArm).find("NAUT-T00") == 0);
+	}
+	CHECK(compileError(checkedConstructs, checked).empty());
+	// the check of the one before failed, and left nothing behind in the tracer of the thread
+	CHECK(compileError(checkedConstructs).empty());
+	// each of the 600 branches in both directions, but not all pairs of them: that took minutes
+	CHECK(compileError(hundredsOfBranches, checked).empty());
+}
+
 TEST_CASE("Diagnostics: NAUT-T010 an implicit branch where only explicit control flow is allowed", "[diagnostics]") {
 	if (nirBackend().empty()) {
 		SKIP("No compilation backend available");
@@ -731,6 +856,124 @@ void checkAccepted(Body body) {
 }
 
 } // namespace
+
+namespace {
+
+/// A plain C++ flag that a traced branch sets decides what follows the merge at `r + 5`. The operands of what both
+/// paths do are the same, so only a comparison of the operations finds the difference.
+template <typename Use>
+val<int32_t> flagDecides(val<int32_t> x, Use use) {
+	bool flag = false;
+	val<int32_t> r = x;
+	if (x > 10) {
+		flag = true;
+		r = r + 1;
+	}
+	r = r + 5;
+	use(r, flag);
+	return r;
+}
+
+val<int32_t> flagSkipsOperation(val<int32_t> x) {
+	return flagDecides(x, [](val<int32_t>& r, bool flag) {
+		if (flag) {
+			r = r * 2;
+		}
+	});
+}
+val<int32_t> flagAddsOperation(val<int32_t> x) {
+	return flagDecides(x, [](val<int32_t>& r, bool flag) {
+		if (!flag) {
+			r = r * 2;
+		}
+	});
+}
+val<int32_t> flagPicksConstant(val<int32_t> x) {
+	return flagDecides(x, [](val<int32_t>& r, bool flag) { r = r * (flag ? 2 : 3); });
+}
+val<int32_t> flagPicksAssignedConstant(val<int32_t> x) {
+	return flagDecides(x, [](val<int32_t>& r, bool flag) { r = flag ? 2 : 3; });
+}
+val<int32_t> flagAddsBranch(val<int32_t> x) {
+	return flagDecides(x, [](val<int32_t>& r, bool flag) {
+		if (!flag) {
+			if (r > 7) {
+				r = r + 1;
+			}
+		}
+		r = r * 3;
+	});
+}
+val<int32_t> flagAddsRegion(val<int32_t> x) {
+	return flagDecides(x, [](val<int32_t>& r, bool flag) {
+		if (!flag) {
+			region([&] { r = r + 1; });
+		}
+		r = r * 3;
+	});
+}
+val<int32_t> flagChangesTripCount(val<int32_t> x) {
+	return flagDecides(x, [](val<int32_t>& r, bool flag) {
+		for (static_val<int> i = 0; i < (flag ? 4 : 2); ++i) {
+			r = r * 2;
+		}
+	});
+}
+/// The first arm sets the flag, and the loop after the merge ends by a native branch.
+val<int32_t> flagEndsLoopEarly(val<int32_t> x) {
+	return flagDecides(x, [](val<int32_t>& r, bool flag) {
+		while (true) {
+			r = r + 1;
+			if (!flag) {
+				r = r + 7;
+			}
+			if (r > 40) {
+				break;
+			}
+		}
+	});
+}
+/// The same with the state in a static_val, which keeps the paths apart.
+val<int32_t> trackedFlag(val<int32_t> x) {
+	static_val<bool> flag = false;
+	val<int32_t> r = x;
+	if (x > 10) {
+		flag = true;
+		r = r + 1;
+	}
+	r = r + 5;
+	r = r * (flag ? 2 : 3);
+	if (flag) {
+		r = r - 1;
+	}
+	return r;
+}
+
+} // namespace
+
+TEST_CASE("Diagnostics: NAUT-T007 paths that differ after a merge", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	const std::pair<const char*, val<int32_t> (*)(val<int32_t>)> functions[] = {
+	    {"one operation less", flagSkipsOperation},   {"one operation more", flagAddsOperation},
+	    {"another constant", flagPicksConstant},      {"another assigned constant", flagPicksAssignedConstant},
+	    {"one branch more", flagAddsBranch},          {"one region more", flagAddsRegion},
+	    {"another trip count", flagChangesTripCount}, {"in a loop", flagEndsLoopEarly},
+	};
+	for (const auto& [name, function] : functions) {
+		CAPTURE(name);
+		CHECK_THAT(compileError(function), Catch::Matchers::StartsWith("NAUT-T007 path leaves its recording"));
+		// without the check the pass ends where it leaves the recording
+		CHECK(compileError(function, [](Options& options) {
+			      options.setOption("tracing.checkOperands", false);
+		      }).empty());
+	}
+	auto engine = testing::makeEngine(nirBackend(), [](Options&) {});
+	auto tracked = engine.registerFunction(trackedFlag);
+	CHECK(tracked(20) == 51);
+	CHECK(tracked(3) == 24);
+}
 
 TEST_CASE("Diagnostics: NAUT-T006 operands that differ per path", "[diagnostics]") {
 	if (nirBackend().empty()) {

@@ -15,6 +15,7 @@
 #include "nautilus/tracing/nir/FlatTrace.hpp"
 #include "nautilus/tracing/nir/PathExplorer.hpp"
 #include "nautilus/tracing/tag/TagRecorder.hpp"
+#include <array>
 #include <chrono>
 #include <deque>
 #include <list>
@@ -43,6 +44,7 @@ struct NirTraceResult {
 /// and by a merge with `tracing.unwindPausedPasses`. It derives from nothing, so a `catch (const std::exception&)` of
 /// the traced code does not see it.
 struct PausedPass {};
+struct PathCheck;
 
 /**
  * @brief The tracer (docs/plans/nautilus-0.4/01-tracing-frontend.md §6), which records the pre-SSA NIR of a function
@@ -147,12 +149,30 @@ private:
 	TypedValueRef& follow();
 	/// The same, and compares @p operands (a function that returns their hash) with the recorded ones after a merge.
 	template <typename Operands>
-	__attribute__((always_inline)) inline TypedValueRef& follow(Operands&& operands);
+	__attribute__((always_inline)) inline TypedValueRef& follow(Operands&& operands,
+	                                                            const OperandConstants& constants = {});
 	/// Takes @p operation, which is the next one of the recording, after a merge; NONE ends the pass.
 	TypedValueRef& followTo(uint32_t operation);
 	/// Fails (NAUT-T006) if @p operation was recorded with other operands than those with the hash @p operands: the
 	/// merge would drop the ones of this path.
 	void checkOperands(uint32_t operation, uint32_t operands);
+	/// The constant operands that a pass which follows the recording made last, for `follow` to compare: the hash of
+	/// the operands leaves constants out. The index in the reference that `constantOperand` returns then is that of the
+	/// slot.
+	struct FollowedConstant {
+		uint64_t bits;
+		Type type;
+	};
+	std::array<FollowedConstant, 2> followedConstants_ {};
+	uint32_t constantSlot_ = 0;
+	TypedValueRef recordedConstant(Type type, uint64_t bits);
+	/// Compares the constant @p current with the first or second operand of the recorded @p operation. A constant of
+	/// the recording that a merge turned into a variable takes the value of each path, and is not compared.
+	void compareConstant(uint32_t operation, bool isSecond, const FollowedConstant& current);
+	void constantDiffers(uint32_t operation, bool isSecond);
+	/// A pass that goes on after a merge reached @p what where the recorded path did something else, so the merge was
+	/// wrong: fails (NAUT-T007), or without `tracing.checkOperands` pauses the pass.
+	void leaveRecording(const char* what);
 	/// The pass reached recorded operations (`FlatTrace::checkTag` merged). True if it follows them from here to the
 	/// next open branch (`PathExplorer`); otherwise the pass is over, and paused.
 	bool continueAfterMerge();
@@ -381,6 +401,23 @@ private:
 	bool continueAfterMerge_ = true;
 	/// `tracing.checkOperands` (on the session's tracer).
 	bool checkOperands_ = true;
+	/// `tracing.checkPaths` (on the session's tracer), and the check while it runs the function (NirTracerCheck.cpp).
+	bool checkPaths_ = false;
+	PathCheck* check_ = nullptr;
+	void checkPaths(std::function<void()>& body);
+	/// Runs the body of a construct or region on the path.
+	void runChecked(std::function<void()>& body, ScopeKind kind);
+	bool checkedBranch(const TypedValueRef& condition);
+	/// Goes to the start of a construct or region of the kind @p scope, or to @p target, which @p what leads to; fails
+	/// (NAUT-T007) if the recording has something else there.
+	uint32_t enterChecked(FlatBlock::Scope scope, const char* what);
+	void arriveAt(uint32_t target, const char* what);
+	void checkIf(const TypedValueRef& condition, std::function<void()>& thenArm, std::function<void()>& elseArm);
+	void checkRegion(std::function<void()>& body);
+	void checkLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step);
+	void checkLoopCondition(const TypedValueRef& condition);
+	[[noreturn]] void checkLoopExit(bool isBreak);
+	void checkReturn(const TypedValueRef& ref);
 	/// `tracing.shortCircuit` (on the session's tracer).
 	bool shortCircuit_ = true;
 	/// `tracing.requireExplicitControlFlow` (on the session's tracer).
