@@ -4,7 +4,11 @@
 // in all backends, except optionalOnOnePath (see there); every case without a warning was correct.
 #include <cstdint>
 #include <functional>
+#include <nautilus/control_flow.hpp>
 #include <nautilus/core.hpp>
+#include <nautilus/function.hpp>
+#include <nautilus/region.hpp>
+#include <nautilus/select.hpp>
 #include <nautilus/static.hpp>
 #include <optional>
 #include <vector>
@@ -249,6 +253,154 @@ val<int64_t> loopLocalFlagReadFirst(val<int64_t> a) {
 		}
 	}
 	return acc;
+}
+
+// The plain operand of an operation is a part of it: the paths get here with different ones and are kept apart, so each
+// computes with its own (correct, measured like the explicit constructs below)
+val<int64_t> plainOperand(val<int64_t> x) {
+	int64_t k = 3;
+	if (x > 10) {
+		k = 2;
+	}
+	return x + k;
+}
+val<int64_t> plainArgument(val<int64_t> x) {
+	int64_t k = 3;
+	if (x > 10) {
+		k = 2;
+	}
+	return invoke(+[](int64_t a, int64_t b) { return a * 3 + b; }, x, k);
+}
+void plainStored(val<int64_t> x, val<int64_t*> out) {
+	int64_t k = 3;
+	if (x > 10) {
+		k = 2;
+	}
+	*out = k;
+}
+
+// the second operation with it is behind the one the paths merge at (rejected with NAUT-T007)
+val<int64_t> plainOperandTwice(val<int64_t> x) {
+	int64_t k = 3;
+	if (x > 10) {
+		k = 2; // WARN
+	}
+	val<int64_t> y = x + k;
+	return y * k;
+}
+
+// The explicit constructs run each arm and body once. Measured with the asmjit backend and the default options of the
+// tracer: what is marked compiled to a wrong result without a diagnostic (`tracing.checkPaths` reports it), and the
+// rest was correct.
+
+// a flag set in an arm (wrong)
+val<int64_t> explicitIfFlag(val<int64_t> x) {
+	val<int64_t> r = x;
+	bool large = false;
+	If(x > 5, [&] {
+		large = true; // WARN
+		r = r + 1;
+	});
+	return large ? r * 7 : r * 3;
+}
+
+// a static_val set in an arm (wrong)
+val<int64_t> explicitIfStaticVal(val<int64_t> x) {
+	val<int64_t> r = x;
+	static_val<int> large = 0;
+	If(x > 5, [&] {
+		large = 1; // WARN
+		r = r + 1;
+	});
+	return large == 1 ? r * 7 : r * 3;
+}
+
+// set in one If, read in the arm of the next (wrong)
+val<int64_t> explicitTwoIfs(val<int64_t> x) {
+	val<int64_t> r = x;
+	int64_t k = 0;
+	If(x > 10, [&] {
+		k = 100; // WARN
+	});
+	If(x < 15, [&] { r = r + k; });
+	return r;
+}
+
+// a counter in the body of a loop (wrong)
+val<int64_t> explicitWhileCounter(val<int64_t> x) {
+	val<int64_t> r = 0;
+	int64_t k = 0;
+	While([&] { return r < x; },
+	      [&] {
+		      ++k; // WARN
+		      r = r + k;
+	      });
+	return r;
+}
+
+// set where the loop is left (wrong)
+val<int64_t> explicitForBreak(val<int64_t> x) {
+	val<int64_t> r = 0;
+	bool found = false;
+	For(val<int64_t>(0), val<int64_t>(20), [&](val<int64_t> i) {
+		If(i == x, [&] {
+			found = true; // WARN
+			Break();
+		});
+		r = r + i;
+	});
+	return found ? r : r + 1000;
+}
+
+// a flag set on one path through a region (wrong)
+val<int64_t> explicitRegionFlag(val<int64_t> x) {
+	val<int64_t> r = x;
+	bool large = false;
+	region([&] {
+		if (x > 5) {
+			large = true; // WARN
+			r = r + 1;
+		}
+	});
+	return large ? r * 7 : r * 3;
+}
+
+// the same with a val (correct)
+val<int64_t> explicitIfVal(val<int64_t> x) {
+	val<int64_t> r = x;
+	val<bool> large = false;
+	If(x > 5, [&] {
+		large = true;
+		r = r + 1;
+	});
+	return select(large, r * 7, r * 3);
+}
+
+// plain state that stays in the arm or the iteration (correct)
+val<int64_t> explicitLocalState(val<int64_t> x) {
+	val<int64_t> r = x;
+	int64_t k = 0;
+	If(x > 5, [&] {
+		k = 3;
+		r = r + k;
+	});
+	For(val<int64_t>(0), x, [&](val<int64_t> i) {
+		k = 4;
+		r = r + i * k;
+	});
+	return r;
+}
+
+// every path runs the region and each iteration of the unrolled loop (correct)
+val<int64_t> explicitEveryPathWrites(val<int64_t> x) {
+	val<int64_t> r = x;
+	int64_t k = 0;
+	region([&] {
+		r = r + 1;
+		k = 5;
+	});
+	StaticFor(0, 3, [&](int i) { k += i; });
+	return r * k;
 }
 
 } // namespace nautilus::lint::test

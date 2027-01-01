@@ -24,12 +24,25 @@
 /// It is reported when it is read after such an operation (also as an argument of a call that traces the operation
 /// first, e.g. `flag && x > 0` with the overloaded operator&&), or when it outlives the function (a member, a reference
 /// parameter, a global, a captured variable). Constants and copies of vals never merge and do not count.
+///
+/// The explicit constructs `If`, `While`, `For`, `ForEach` and `region()` differ: tracing runs each of their arms and
+/// bodies once and records the code behind them once, whichever arm runs later:
+///
+///     bool large = false;
+///     If(x > 5, [&] { large = true; });
+///     return large ? a : b;        // compiled: always a
+///
+/// State that an arm or body of `If`, `While`, `For` or `ForEach` changes is therefore reported when it is read behind
+/// the construct, by a later arm, or by the next iteration. No traced operation has to come first, and a static_val is
+/// no help: what an arm wrote last is its value for every path. The same holds for a static_val that a traced branch in
+/// a `region()` changes. Each write is reported in the function that contains the innermost construct around it.
 
 #include "LintUtils.hpp"
 #include <clang/Analysis/CFG.h>
 #include <deque>
 #include <llvm/ADT/DenseSet.h>
 #include <llvm/ADT/StringSet.h>
+#include <llvm/ADT/StringSwitch.h>
 #include <optional>
 
 namespace nautilus::lint {
@@ -54,6 +67,54 @@ const Expr* strip(const Expr* e) {
 		else
 			return e;
 	}
+}
+
+bool isStaticValType(QualType type) {
+	if (type.isNull())
+		return false;
+	const auto* rd = type.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+	return rd != nullptr && isNautilusStaticVal(rd);
+}
+
+/// The functions of nautilus that run a lambda while tracing
+enum class Construct {
+	None,
+	If,     /// runs each arm once
+	Loop,   /// While, For, ForEach: runs the body once
+	Region, /// runs the body once per path through it, and the code behind it once
+	Unroll, /// StaticFor, StaticForEach: runs the body once per iteration, like a plain C++ loop
+};
+
+Construct constructOf(const Stmt* s) {
+	const auto* call = dyn_cast_or_null<CallExpr>(s);
+	const auto* callee = call != nullptr ? call->getDirectCallee() : nullptr;
+	if (callee == nullptr || callee->getIdentifier() == nullptr || !isInNamespace(callee, "nautilus"))
+		return Construct::None;
+	return llvm::StringSwitch<Construct>(callee->getName())
+	    .Case("If", Construct::If)
+	    .Cases({"While", "For", "ForEach"}, Construct::Loop)
+	    .Case("region", Construct::Region)
+	    .Cases({"StaticFor", "StaticForEach"}, Construct::Unroll)
+	    .Default(Construct::None);
+}
+
+/// The call operator with the body of a lambda; nullptr for anything else. That of a generic lambda is its first
+/// instantiation: the types of its parameters make no difference here.
+const CXXMethodDecl* callOperatorOf(const CXXRecordDecl* rd) {
+	if (rd == nullptr || !rd->isLambda())
+		return nullptr;
+	if (const auto* generic = rd->getDependentLambdaCallOperator()) {
+		for (const auto* instance : generic->specializations())
+			if (instance->getBody() != nullptr)
+				return cast<CXXMethodDecl>(instance);
+		return nullptr;
+	}
+	const auto* method = rd->getLambdaCallOperator();
+	return method != nullptr && method->getBody() != nullptr ? method : nullptr;
+}
+
+const CXXMethodDecl* callOperatorOf(const Expr* e) {
+	return callOperatorOf(e->getType().getNonReferenceType()->getAsCXXRecordDecl());
 }
 
 class UntracedStateInTracedBranchCheck : public ClangTidyCheck {
@@ -89,7 +150,7 @@ public:
 		llvm::DenseSet<const ValueDecl*> reported;
 		for (size_t i = 0; i < f.sources.size(); ++i) {
 			const Source source = f.sources[i];
-			if (!reported.contains(source.target) && checkSource(f, source))
+			if (!reported.contains(source.target) && (readInConstruct(f, source) || checkSource(f, source)))
 				reported.insert(source.target);
 		}
 	}
@@ -106,6 +167,10 @@ private:
 		bool escapes;            /// the state outlives the function
 		const Stmt* arm;         /// the part of the branch the write is in (nullptr for a conversion)
 		const Stmt* branch;      /// the traced branch, or the converting expression
+		/// The explicit construct or region() that runs the write once for all paths, with `at` the call of it and
+		/// `write` the write in its lambda. nullptr for a write in a native branch.
+		const CallExpr* construct = nullptr;
+		const Stmt* write = nullptr;
 	};
 
 	struct Position {
@@ -123,6 +188,10 @@ private:
 		llvm::DenseMap<const Stmt*, const Stmt*> parents;
 		std::unique_ptr<CFG> cfg;
 		llvm::DenseMap<const Stmt*, Position> position;
+		/// the operands of by-reference captures, which read nothing: what the body does with the variable counts
+		llvm::DenseSet<const Stmt*> referenceCaptures;
+		/// whether the writes to static_vals are sources, too: in an arm or body that is run once
+		bool staticVals = false;
 	};
 
 	/// Whether a value of the type is plain C++ state: a scalar, a reference, or a class with a member or base that is
@@ -229,7 +298,7 @@ private:
 						return;
 					if (const auto* ref = dyn_cast<DeclRefExpr>(e))
 						for (const auto& source : callee.sources)
-							if (source.target == ref->getDecl())
+							if (source.target == ref->getDecl() && source.construct == nullptr)
 								result = true;
 					for (const Stmt* child : e->children())
 						mentions(child);
@@ -317,7 +386,7 @@ private:
 	/// A write of plain C++ state declared outside the arm
 	void recordWrite(Function& f, const Stmt* at, const Expr* lhs, QualType written, const Stmt* arm,
 	                 const Stmt* branch) {
-		if (arm == nullptr || lhs == nullptr || !isUntraced(written))
+		if (arm == nullptr || lhs == nullptr || !(isUntraced(written) || (f.staticVals && isStaticValType(written))))
 			return;
 		const auto root = rootOf(lhs);
 		if (!root || declaredInside(root->first, arm, f))
@@ -411,10 +480,136 @@ private:
 			recordCaptureWrites(f, at, child, arm, branch);
 	}
 
+	/// How a lambda holds a variable, or a member of the enclosing class
+	enum class Capture { None, Copy, Reference };
+
+	Capture captureOf(const CXXRecordDecl* lambda, const ValueDecl* v) const {
+		llvm::DenseMap<const ValueDecl*, FieldDecl*> fields;
+		FieldDecl* thisField = nullptr;
+		lambda->getCaptureFields(fields, thisField);
+		if (const auto it = fields.find(v); it != fields.end())
+			return it->second->getType()->isReferenceType() ? Capture::Reference : Capture::Copy;
+		if (thisField != nullptr && isa<FieldDecl>(v))
+			return thisField->getType()->isPointerType() ? Capture::Reference : Capture::Copy;
+		return Capture::None;
+	}
+
+	static bool isIn(const DeclContext* context, const FunctionDecl* fd) {
+		const auto* owner = dyn_cast<FunctionDecl>(context);
+		return owner != nullptr && owner->getCanonicalDecl() == fd->getCanonicalDecl();
+	}
+
+	/// Whether the lambda is written in the function or in one around it. One that the function gets as an argument is
+	/// not: the caller's code is at fault, and the function can be one of nautilus or of a library.
+	static bool isWrittenAround(const FunctionDecl* fd, const CXXRecordDecl* lambda) {
+		for (const DeclContext* context = fd; context != nullptr; context = context->getParent())
+			if (const auto* around = dyn_cast<FunctionDecl>(context);
+			    around != nullptr && isIn(lambda->getDeclContext(), around))
+				return true;
+		return false;
+	}
+
+	/// Whether a write in the body of the lambda changes the variable or member outside the lambda
+	bool writesThrough(const CXXMethodDecl* lambda, const ValueDecl* target) const {
+		if (const auto* var = dyn_cast<VarDecl>(target))
+			if (var->isInitCapture() || (var->hasLocalStorage() && isIn(var->getDeclContext(), lambda)))
+				return false;
+		return captureOf(lambda->getParent(), target) != Capture::Copy;
+	}
+
+	/// The sources that the lambdas of a construct contain, recorded at the call of it. A write in a native traced
+	/// branch or another construct of a lambda is left to the lambda, which is checked as a function of its own.
+	void collectConstruct(Function& f, const CallExpr* call, Construct kind, const Stmt* arm, const Stmt* branch) {
+		const bool runsOnce = kind == Construct::If || kind == Construct::Loop;
+		for (const Expr* argument : call->arguments()) {
+			const auto* lambda = callOperatorOf(argument);
+			/// a lambda of this function: nautilus passes the ones it is given on to other functions of its own
+			if (lambda == nullptr || !isIn(lambda->getParent()->getDeclContext(), f.decl))
+				continue;
+			const Stmt* body = lambda->getBody();
+			Function inner {lambda, f.context};
+			inner.staticVals = f.staticVals || kind != Construct::Unroll;
+			collect(inner, body, runsOnce || arm != nullptr ? body : nullptr, call);
+			for (const Source& source : inner.sources) {
+				if (source.construct != nullptr || source.arm == nullptr || !writesThrough(lambda, source.target))
+					continue;
+				const bool isDirect = source.arm == body;
+				const bool isStatic = isStaticValType(source.target->getType());
+				const auto* var = dyn_cast<VarDecl>(source.target);
+				const bool escapes = var == nullptr || !var->hasLocalStorage() ||
+				                     !isIn(var->getDeclContext(), f.decl) ||
+				                     (isa<ParmVarDecl>(var) && var->getType()->isReferenceType());
+				const Stmt* write = source.write != nullptr ? source.write : source.at;
+				if (isDirect && !runsOnce) {
+					if (!isStatic || f.staticVals)
+						f.sources.push_back({call, source.target, escapes, arm, branch, nullptr, write});
+				} else if (isDirect || (isStatic && kind != Construct::Unroll)) {
+					f.sources.push_back({call, source.target, escapes, nullptr, call, call, write});
+				}
+			}
+		}
+	}
+
+	llvm::DenseMap<std::pair<const CXXMethodDecl*, const ValueDecl*>, const Stmt*> readsCache;
+
+	/// The first read of the state in the body of a lambda that no write comes before; nullptr if there is none
+	const Stmt* firstRead(const CXXMethodDecl* lambda, const ValueDecl* target, ASTContext& context) {
+		const auto key = std::make_pair(lambda, target);
+		if (const auto it = readsCache.find(key); it != readsCache.end())
+			return it->second;
+		readsCache[key] = nullptr;
+		Function inner {lambda, context};
+		collect(inner, lambda->getBody(), nullptr, nullptr);
+		CFG::BuildOptions options;
+		options.setAllAlwaysAdd();
+		inner.cfg = CFG::buildCFG(lambda, lambda->getBody(), &context, options);
+		if (inner.cfg == nullptr)
+			return nullptr;
+		const Stmt* read = nullptr;
+		checkSource(inner, Source {nullptr, target, false, nullptr, lambda->getBody()}, &read, true);
+		readsCache[key] = read;
+		return read;
+	}
+
+	/// Whether a lambda of the construct reads what another one, or the iteration before, wrote; reports it
+	bool readInConstruct(Function& f, const Source& source) {
+		if (source.construct == nullptr)
+			return false;
+		const Construct kind = constructOf(source.construct);
+		if (kind == Construct::Region)
+			return false;
+		const SourceManager& sm = f.context.getSourceManager();
+		for (const Expr* argument : source.construct->arguments()) {
+			const auto* lambda = callOperatorOf(argument);
+			if (lambda == nullptr)
+				continue;
+			/// the arms of an If are run in order: only one behind the write sees it
+			if (kind == Construct::If &&
+			    !sm.isBeforeInTranslationUnit(source.write->getBeginLoc(), lambda->getBody()->getBeginLoc()))
+				continue;
+			if (const Stmt* read = firstRead(lambda, source.target, f.context)) {
+				report(f, source, read, nullptr, false, true);
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/// Finds the sources; lambda bodies are functions of their own
 	void collect(Function& f, const Stmt* s, const Stmt* arm, const Stmt* branch) {
-		if (s == nullptr || isa<LambdaExpr>(s))
+		if (const auto* lambda = dyn_cast_or_null<LambdaExpr>(s)) {
+			auto init = lambda->capture_init_begin();
+			for (const auto& capture : lambda->captures()) {
+				if (!lambda->isInitCapture(&capture) && capture.getCaptureKind() == LCK_ByRef && *init != nullptr)
+					f.referenceCaptures.insert((*init)->IgnoreParenImpCasts());
+				++init;
+			}
 			return;
+		}
+		if (s == nullptr)
+			return;
+		if (const Construct kind = constructOf(s); kind != Construct::None)
+			collectConstruct(f, cast<CallExpr>(s), kind, arm, branch);
 		if (const auto* binary = dyn_cast<BinaryOperator>(s); binary != nullptr && binary->isAssignmentOp()) {
 			recordWrite(f, binary, binary->getLHS(), binary->getLHS()->getType(), arm, branch);
 			if (const auto root = rootOf(binary->getLHS()))
@@ -433,7 +628,7 @@ private:
 		                                                                      lambdaCall->getOperator() == OO_Call &&
 		                                                                      lambdaCall->getNumArgs() > 0) {
 			if (const auto* method = dyn_cast_or_null<CXXMethodDecl>(lambdaCall->getDirectCallee());
-			    method != nullptr && method->getParent()->isLambda()) {
+			    method != nullptr && method->getParent()->isLambda() && isWrittenAround(f.decl, method->getParent())) {
 				if (!method->isConst())
 					recordWrite(f, lambdaCall, lambdaCall->getArg(0), lambdaCall->getArg(0)->getType(), arm, branch);
 				recordCaptureWrites(f, lambdaCall, method->getBody(), arm, branch);
@@ -459,13 +654,6 @@ private:
 			const bool isArm = traced && llvm::is_contained(arms, child);
 			collect(f, child, isArm ? child : arm, isArm ? s : branch);
 		}
-	}
-
-	bool captures(const CXXRecordDecl* lambda, const ValueDecl* v) const {
-		llvm::DenseMap<const ValueDecl*, FieldDecl*> fields;
-		FieldDecl* thisField = nullptr;
-		lambda->getCaptureFields(fields, thisField);
-		return fields.contains(v) || (thisField != nullptr && isa<FieldDecl>(v));
 	}
 
 	bool within(const Stmt* inner, const Stmt* outer, const Function& f) const {
@@ -499,11 +687,24 @@ private:
 			for (const auto* d : decl->decls())
 				if (d == source.target)
 					return Use::Overwrites;
-		/// a call of a lambda that captures the state reads it
-		if (const auto* call = dyn_cast<CallExpr>(s))
-			if (const auto* method = dyn_cast_or_null<CXXMethodDecl>(call->getDirectCallee());
-			    method != nullptr && method->getParent()->isLambda() && captures(method->getParent(), source.target))
+		/// a lambda that captures the state reads it where it is made, if it captures a copy, and where it is called
+		const CXXRecordDecl* lambda = nullptr;
+		if (const auto* expression = dyn_cast<LambdaExpr>(s))
+			lambda = expression->getLambdaClass();
+		else if (const auto* callOfLambda = dyn_cast<CallExpr>(s))
+			if (const auto* method = dyn_cast_or_null<CXXMethodDecl>(callOfLambda->getDirectCallee());
+			    method != nullptr && method->getParent()->isLambda())
+				lambda = method->getParent();
+		if (lambda != nullptr) {
+			const Capture capture = captureOf(lambda, source.target);
+			if (capture == Capture::Reference)
+				if (const auto* body = callOperatorOf(lambda))
+					return firstRead(body, source.target, f.context) != nullptr ? Use::Reads : Use::None;
+			if (capture != Capture::None)
 				return Use::Reads;
+		}
+		if (f.referenceCaptures.contains(s))
+			return Use::None;
 		const Expr* reference = nullptr;
 		const auto* ref = dyn_cast<DeclRefExpr>(s);
 		if (ref != nullptr && ref->getDecl() == source.target)
@@ -538,8 +739,13 @@ private:
 		/// an argument of a call that traces operations: the value is used when the call runs, after its other
 		/// arguments
 		const Stmt* outer = parent;
-		while (isa_and_nonnull<CXXConstructExpr, CXXFunctionalCastExpr, CXXStaticCastExpr>(outer))
+		while (isa_and_nonnull<CXXConstructExpr, CXXFunctionalCastExpr, CXXStaticCastExpr>(outer)) {
+			/// a val made from the state has the value of its path: nothing is read when the call runs
+			if (const auto* made = dyn_cast<CXXConstructExpr>(outer);
+			    made != nullptr && isNautilusValType(made->getType()))
+				return Use::Reads;
 			outer = parentOf(outer, f);
+		}
 		if (const auto* c = dyn_cast_or_null<CallExpr>(outer); c != nullptr && isTracedOperation(c)) {
 			*call = c;
 			return Use::PassedTo;
@@ -557,6 +763,13 @@ private:
 		const auto* call = dyn_cast<CallExpr>(s);
 		if (call == nullptr)
 			return false;
+		if (const Construct kind = constructOf(call); kind == Construct::Unroll)
+			return llvm::any_of(call->arguments(), [&](const Expr* argument) {
+				const auto* lambda = callOperatorOf(argument);
+				return lambda != nullptr && callTraces(lambda);
+			});
+		else if (kind != Construct::None)
+			return true;
 		const FunctionDecl* callee = call->getDirectCallee();
 		if (const auto* method = dyn_cast_or_null<CXXMethodDecl>(callee);
 		    method != nullptr && (method->isCopyAssignmentOperator() || method->isMoveAssignmentOperator()) &&
@@ -630,6 +843,11 @@ private:
 		const FunctionDecl* callee = call != nullptr ? call->getDirectCallee() : nullptr;
 		if (callee == nullptr || (callee = callee->getDefinition()) == nullptr || callee->getBody() == nullptr)
 			return false;
+		/// A literal is a part of the operation that an operator or a function of nautilus records (`x + k`, `p[k]`,
+		/// `invoke(f, x, k)`), and paths with different ones are kept apart there. `&&` and `||` can trace first.
+		if (isInNamespace(callee, "nautilus") && callee->getOverloadedOperator() != OO_AmpAmp &&
+		    callee->getOverloadedOperator() != OO_PipePipe)
+			return false;
 		const unsigned offset = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(callee) ? 1 : 0;
 		for (unsigned i = offset; i < call->getNumArgs() && i - offset < callee->getNumParams(); ++i) {
 			const Expr* arg = strip(call->getArg(i));
@@ -650,13 +868,24 @@ private:
 			inner.cfg = CFG::buildCFG(callee, callee->getBody(), &f.context, options);
 			if (inner.cfg == nullptr)
 				continue;
+			const Stmt* ignored = nullptr;
 			const bool result =
-			    checkSource(inner, Source {nullptr, parameter, false, nullptr, callee->getBody()}, true);
+			    checkSource(inner, Source {nullptr, parameter, false, nullptr, callee->getBody()}, &ignored);
 			parameterCache[parameter] = result;
 			if (result)
 				return true;
 		}
 		return false;
+	}
+
+	/// `*p` in `*p = k`: names the element, and the store is the operation
+	bool isStoreTarget(const Stmt* s, const Function& f) const {
+		const auto* element = dyn_cast<CXXOperatorCallExpr>(s);
+		if (element == nullptr || element->getOperator() != OO_Star || element->getNumArgs() != 1 ||
+		    !isNautilusValType(element->getArg(0)->getType()))
+			return false;
+		const auto* store = dyn_cast_or_null<CXXOperatorCallExpr>(parentOf(s, f));
+		return store != nullptr && store->getOperator() == OO_Equal && strip(store->getArg(0)) == s;
 	}
 
 	struct PathState {
@@ -666,16 +895,34 @@ private:
 		llvm::SmallVector<const Stmt*, 2> pendingCalls;
 	};
 
-	/// Follows the paths from a source; reports and returns true at the first read after a merging operation
-	bool checkSource(Function& f, const Source& source, bool quiet = false) {
+	/// The construct that runs the lambda when it is made as an argument of it, and that the paths merge at
+	const Stmt* constructAround(const Stmt* lambda, const Source& source, const Function& f) const {
+		if (!isa<LambdaExpr>(lambda) || (source.arm != nullptr && within(lambda, source.arm, f)))
+			return nullptr;
+		const Stmt* parent = parentOf(lambda, f);
+		const Construct kind = constructOf(parent);
+		return kind == Construct::None || kind == Construct::Unroll ? nullptr : parent;
+	}
+
+	/// Follows the paths from a source, and returns true at the first read after a merging operation. Reports it, or
+	/// puts it into *found. With merged, the paths have merged before the first operation.
+	bool checkSource(Function& f, const Source& source, const Stmt** found = nullptr, bool merged = false) {
+		merged = merged || source.construct != nullptr;
+		const auto finish = [&](const Stmt* read, const Stmt* operation, bool escapes) {
+			if (found != nullptr)
+				*found = read;
+			else
+				report(f, source, read, operation, escapes);
+			return true;
+		};
 		std::deque<PathState> work;
 		if (source.at == nullptr) {
-			work.push_back({Position {&f.cfg->getEntry(), 0}, false, nullptr, {}});
+			work.push_back({Position {&f.cfg->getEntry(), 0}, merged, nullptr, {}});
 		} else {
 			const auto start = f.position.find(source.at);
 			if (start == f.position.end())
 				return false;
-			work.push_back({Position {start->second.block, start->second.index + 1}, false, nullptr, {}});
+			work.push_back({Position {start->second.block, start->second.index + 1}, merged, nullptr, {}});
 		}
 		llvm::DenseSet<std::pair<const CFGBlock*, unsigned>> visited;
 		while (!work.empty()) {
@@ -688,23 +935,20 @@ private:
 					continue;
 				const Stmt* s = element->getStmt();
 				if (llvm::is_contained(path.pendingCalls, s) &&
-				    (path.afterOperation || calleeTracesBeforeReading(s, source, f))) {
-					if (!quiet)
-						report(f, source, s, path.afterOperation ? path.operation : s, false);
-					return true;
-				}
+				    (path.afterOperation || calleeTracesBeforeReading(s, source, f)))
+					return finish(s, path.afterOperation ? path.operation : s, false);
 				const Stmt* call = nullptr;
 				switch (use(s, source, f, &call)) {
 				case Use::Overwrites:
 					dead = true;
 					continue;
 				case Use::Reads:
-					if (path.afterOperation) {
-						if (!quiet)
-							report(f, source, s, path.operation, false);
-						return true;
-					}
-					addCopy(f, source, s);
+					if (path.afterOperation)
+						return finish(s, path.operation, false);
+					if (const Stmt* construct = constructAround(s, source, f))
+						return finish(s, construct, false);
+					if (!isa<LambdaExpr>(s))
+						addCopy(f, source, s);
 					break;
 				case Use::PassedTo:
 					path.pendingCalls.push_back(call);
@@ -717,7 +961,7 @@ private:
 					continue;
 				if (source.arm == nullptr && source.at != nullptr && within(s, source.branch, f))
 					continue;
-				if (!path.afterOperation && isTracedOperation(s)) {
+				if (!path.afterOperation && isTracedOperation(s) && !isStoreTarget(s, f)) {
 					path.afterOperation = true;
 					path.operation = s;
 				}
@@ -729,11 +973,8 @@ private:
 				if (next == nullptr)
 					continue;
 				if (next == &f.cfg->getExit()) {
-					if (source.escapes) {
-						if (!quiet)
-							report(f, source, nullptr, path.operation, true);
-						return true;
-					}
+					if (source.escapes)
+						return finish(nullptr, path.operation, true);
 					continue;
 				}
 				if (visited.insert({next, path.afterOperation ? 1u : 0u}).second)
@@ -743,19 +984,32 @@ private:
 		return false;
 	}
 
-	void report(const Function& f, const Source& source, const Stmt* read, const Stmt* operation, bool escapes) {
+	void report(const Function& f, const Source& source, const Stmt* read, const Stmt* operation, bool escapes,
+	            bool inConstruct = false) {
 		const SourceManager& sm = f.context.getSourceManager();
 		const unsigned branchLine = sm.getExpansionLineNumber(source.branch->getBeginLoc());
+		const SourceLocation at = (source.write != nullptr ? source.write : source.at)->getBeginLoc();
+		if (source.construct != nullptr) {
+			diag(at, "%0 is %select{plain C++ state|a static_val}1 that the '%2' at line %3 changes and that "
+			         "%select{is read behind it|is read in it again|outlives the function}4; tracing records each arm "
+			         "and the code behind it once, with the value written last")
+			    << source.target << isStaticValType(source.target->getType())
+			    << source.construct->getDirectCallee()->getName() << branchLine
+			    << (escapes       ? 2
+			        : inConstruct ? 1
+			                      : 0);
+			if (read != nullptr)
+				diag(read->getBeginLoc(), "read here", DiagnosticIDs::Note);
+			return;
+		}
 		if (escapes) {
-			diag(source.at->getBeginLoc(),
-			     "%0 is plain C++ state that depends on the traced condition at line %1 and outlives the function; "
-			     "tracing merges the paths at the next traced operation and keeps one path's value")
+			diag(at, "%0 is plain C++ state that depends on the traced condition at line %1 and outlives the function; "
+			         "tracing merges the paths at the next traced operation and keeps one path's value")
 			    << source.target << branchLine;
 			return;
 		}
-		diag(source.at->getBeginLoc(),
-		     "%0 is plain C++ state that depends on the traced condition at line %1 and is read after a traced "
-		     "operation; tracing merges the paths there and keeps one path's value")
+		diag(at, "%0 is plain C++ state that depends on the traced condition at line %1 and is read after a traced "
+		         "operation; tracing merges the paths there and keeps one path's value")
 		    << source.target << branchLine;
 		if (operation != nullptr)
 			diag(operation->getBeginLoc(), "paths merge at this traced operation", DiagnosticIDs::Note);

@@ -16,7 +16,7 @@ paths and assumes they continue the same way. Each check finds a pattern that br
 | `nautilus-traced-branch-returns` | a function that returns different traced values from paths chosen by a traced condition | trace explosion: the paths keep different values alive, never merge again, and everything after the call is traced once per path (2^N for N calls) | assign one variable on every path and return it once |
 | `nautilus-traced-branch-tail-collision` | two paths of a traced condition end in the same traced operation (after inlining) with different arguments that exist before the branch, also any two paths of an `if` / `else if` / `else` chain ([#487](https://github.com/nebulastream/nautilus/issues/487)) | wrong results at host `-O1` and higher: the compiler merges the two calls into one call site, and tracing runs one path's arguments on both | choose the arguments first and call once, pass by value, or call separate functions |
 | `nautilus-noreturn-in-traced-branch` | a call of a `[[noreturn]]` function (`abort`, `exit`, `std::terminate`, the failure handler of `assert`) or a `throw` on one path of a traced condition, also inside a standard library function called with `val`s (e.g. the `!(hi < lo)` assertion of `std::clamp` with `_GLIBCXX_ASSERTIONS`) | the program aborts or throws while the function is traced, whatever the data: tracing follows both paths of the condition, also one that cannot happen at run time | call or throw inside `nautilus::invoke`, which runs when the compiled code runs; call a standard library function on plain values inside `nautilus::invoke` |
-| `nautilus-untraced-state-in-traced-branch` | plain C++ state (a `bool`, number, `enum`, pointer or reference, container, `std::function`, or a class that holds one next to `val`s, e.g. a value with a plain null flag) that depends on a traced condition and is read after a traced operation, or outlives the function (a member, a reference parameter, a captured variable) | wrong results at every host optimization level: the paths reach the next traced operation with the same snapshot, tracing merges them there and uses the state of the path traced first | read the state before the next traced operation (e.g. `flag = true; break;` and test it right after the loop), or keep it in a `val` or a `static_val` |
+| `nautilus-untraced-state-in-traced-branch` | plain C++ state (a `bool`, number, `enum`, pointer or reference, container, `std::function`, or a class that holds one next to `val`s, e.g. a value with a plain null flag) that depends on a traced condition and is read after a traced operation, or outlives the function (a member, a reference parameter, a captured variable); also plain state or a `static_val` that an arm or body of `If`, `While`, `For` or `ForEach` changes and that is read behind it | wrong results at every host optimization level: the paths reach the next traced operation with the same snapshot, tracing merges them there and uses the state of the path traced first | read the state before the next traced operation (e.g. `flag = true; break;` and test it right after the loop), or keep it in a `val` or a `static_val`; with an explicit construct, only a `val` is right |
 
 A condition is *traced* when its value is a `val` or holds one, or when it comes from a Nautilus function that converts a traced
 value to `bool` (e.g. `*ptr == x` on a `val<T&>`). A plain C++ condition is decided while tracing, so each trace contains only one
@@ -45,7 +45,26 @@ macro expands to (`assert`) is reported where the macro is used. Which assertion
 From there it follows every path of the control flow graph. Traced operations inside the part of the branch that wrote
 the state cannot meet the other path and do not count, nor do constants and copies of vals. The state is reported when
 it is read after a traced operation, also when it is passed to a call that traces an operation first (the overloaded
-`operator&&` evaluates its right operand before it reads a `bool` operand). One finding per variable.
+`operator&&` evaluates its right operand before it reads a `bool` operand). One finding per variable. A plain operand of
+the operation that the paths merge at is fine (`x + k`, `p[k]`, `*out = k`, `invoke(f, x, k)`): a literal is a part of the
+operation, and each path keeps its own.
+
+The explicit constructs have a rule of their own, because tracing runs each arm and body once and records the code behind
+it once:
+
+```cpp
+bool large = false;
+If(x > 5, [&] { large = true; });  // reported
+return large ? a : b;              // compiled: always a
+```
+
+- State that an arm of `If` or a body of `While`, `For` or `ForEach` writes is reported when it is read behind the
+  construct, by a later arm, or by the next iteration. No traced operation has to come first, and a `static_val` is
+  reported like plain state.
+- State that is written before it is read in the same arm or iteration is fine.
+- A `region()` is different: every path runs its body. Only a write in a traced branch inside it is reported, for a
+  `static_val`, too. `StaticFor` and `StaticForEach` are like plain C++ loops.
+- A write is reported once, in the function or lambda that contains the innermost construct around it.
 
 ## How the checks were validated
 
@@ -65,6 +84,9 @@ it is read after a traced operation, also when it is passed to a call that trace
   on both paths, 4 are imprecisions of the analysis. On this version, `NAUT-T006` (`tracing.checkOperands`) stops 47
   of the wrong cases while tracing, when the merged path uses other operands; 58 hand-written cases still compile
   wrongly without a diagnostic, because the stale state changes which operations follow. The check reports 57 of them.
+- **Explicit constructs:** the cases at the end of `test/real-headers/untraced-state-in-traced-branch.cpp`, compiled with
+  the `asmjit` backend. The six that the check reports give wrong results without a diagnostic by default, and
+  `tracing.checkPaths=true` rejects all of them. The three without a finding are correct.
 - **Real bugs in a project that uses Nautilus:** the join probe that led to #487, a comparator with the same shape, and a
   `break` out of a scope with an owned buffer. The checks report all three.
 - **Trace size in a project that uses Nautilus:** an absolute-value function with six calls in one expression traced 3594
@@ -107,6 +129,8 @@ exactly the marked lines, and a case file that does not compile fails the test.
   (e.g. engaging a `std::optional<val>`) has a different snapshot and is correct, but is reported: a `reset()` or the end
   of a scope before the traced operation brings the error back. It cannot see that both paths write the same plain
   state either (e.g. a plain flag that every path sets to the same value).
+- `untraced-state-in-traced-branch` does not see that an arm undoes what it did (`push_back` and `pop_back` in one arm),
+  nor that a write behind `Break()`, `Continue()` or `Return()` is never run. Both are reported.
 - `untraced-state-in-traced-branch` does not follow writes through pointers. A member function defined in another
   translation unit is assumed not to change plain members, because such functions mostly change traced memory. A setter
   of a plain member that is defined in another translation unit is therefore not seen.
