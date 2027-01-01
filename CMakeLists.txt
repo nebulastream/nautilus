@@ -134,15 +134,17 @@ if (ENABLE_ADDRESS_SANITIZER)
 elseif (ENABLE_THREAD_SANITIZER)
     add_link_options(-fsanitize=thread)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=thread")
-elseif (ENABLE_UB_SANITIZER)
+elseif (ENABLE_LEAK_SANITIZER)
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=leak")
+endif ()
+# It needs no runtime that replaces another one's, so it can be combined with each of them.
+if (ENABLE_UB_SANITIZER)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=undefined -fno-sanitize-recover=all")
     if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         # Nautilus hands out pointers to JIT-compiled code and to closure thunks, which carry no type information in
         # front of them; -fsanitize=function reads it when such a pointer is called through a typed function pointer.
         set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-sanitize=function")
     endif ()
-elseif (ENABLE_LEAK_SANITIZER)
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=leak")
 endif ()
 
 if (ENABLE_FUZZING)
@@ -156,7 +158,6 @@ if (ENABLE_FUZZING)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=fuzzer-no-link")
 endif ()
 
-set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -g")
 if (ENABLE_ADDRESS_SANITIZER OR ENABLE_THREAD_SANITIZER OR ENABLE_UB_SANITIZER OR ENABLE_LEAK_SANITIZER)
     # Optimizing instrumented code takes much longer, and these builds are for finding errors, not for speed.
     set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O1")

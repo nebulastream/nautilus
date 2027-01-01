@@ -28,6 +28,10 @@ run_directory() { # <directory> <directory for the logs>
 		cat "$logs/$part.log"
 		echo "::endgroup::"
 	done
+	# for the workflow, which uploads them (nautilus/test/common/LlvmIr.cpp)
+	for part in "$logs"/*/nautilus-llvm-ir-mismatches; do
+		[ ! -d "$part" ] || cp -r "$part" "${TMPDIR:-/tmp}"
+	done
 	# (outside of the groups, which are folded)
 	grep -hE '\((Failed|Timeout|SEGFAULT|Subprocess aborted|Not Run|ILLEGAL|BUS_ERROR|NUMERICAL|Exit code .*)\)$' "$logs"/*.log
 	return $status

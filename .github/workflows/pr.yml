@@ -75,12 +75,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 tools/agent/affected-tests --self-test
   # Everything that needs clang 21 and no MLIR, in one build: NIR, the examples of the documentation, the stencils of tbc,
-  # clang-tidy, and the code and operation counts of the latency corpus.
+  # clang-tidy, and the code and operation counts of the latency corpus. Then the demos, a project of their own.
   components:
     needs: checks
     runs-on: ubuntu-24.04
     if: ${{ contains(needs.checks.outputs.jobs, '"components"') }}
-    name: Components (clang-21, no MLIR)
+    name: Components (Clang 21, no MLIR) and demos
     timeout-minutes: 30
     env:
       CC: clang-21
@@ -111,8 +111,19 @@ jobs:
         if: ${{ !cancelled() && steps.cmake.outcome == 'success' }}
         run: |
           cmake --build build --target nautilus-doc-examples
-      - name: drop what this build did not use from the ccache
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.examples.outcome == 'success' }}
+      # Nautilus as a subdirectory of another project, with every backend and the oldest clang that the runner has
+      - name: build the demos
+        id: demos
+        if: ${{ !cancelled() }}
+        working-directory: example
+        env:
+          CC: clang-18
+          CXX: clang++-18
+        run: |
+          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -G Ninja -S . -B build
+          cmake --build build --target demo demo_modules demo_backends demo_runtime_calls demo_regions demo_std_plugin demo_simd_plugin demo_specialization_plugin demo_speculation demo_profiling
+      - name: drop what these builds did not use from the ccache
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.examples.outcome == 'success' && steps.demos.outcome == 'success' }}
         run: tools/ci/ccache-evict.sh
       - name: unit tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -162,12 +173,99 @@ jobs:
         with:
           name: latency-corpus-${{ github.sha }}
           path: corpus.jsonl
+      - name: run demo (baseline conditionalSum)
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
+        working-directory: example/build
+        run: |
+          out=$(./demo)
+          echo "$out"
+          echo "$out" | grep -q "Result: 7"
+      - name: run demo_modules
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
+        working-directory: example/build
+        run: |
+          out=$(./demo_modules)
+          echo "$out"
+          echo "$out" | grep -q "add(3, 4)      = 7"
+          echo "$out" | grep -q "mul(3, 4)      = 12"
+          echo "$out" | grep -q "factorial(5)   = 120"
+          echo "$out" | grep -q "factorial(10)  = 3628800"
+      - name: run demo_speculation
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
+        working-directory: example/build
+        run: |
+          out=$(./demo_speculation asmjit)
+          echo "$out"
+          test "$(echo "$out" | grep -c "same result")" = 3
+          echo "$out" | grep -q "relies on: value is 8 at .*DemoSpeculation.cpp:"
+          echo "$out" | grep -q "last failed guard: condition is false at .*DemoSpeculation.cpp:"
+      - name: run demo_regions
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
+        working-directory: example/build
+        run: |
+          out=$(./demo_regions)
+          echo "$out"
+          echo "$out" | grep -q "summarize(threshold=8) = 6503"
+          # the trace names the region of every instruction by index, and defines the
+          # three nested regions -- each named at the call site that opened it,
+          # "accumulate" through the stage() helper, which is the point of that overload --
+          # once in a legend closing the trace
+          echo "$out" | grep -qE '%[0-9]+ = var 0:i32  ; region #0$'
+          echo "$out" | grep -q '; region #0 = "scan" at .*DemoRegions.cpp:'
+          echo "$out" | grep -q '; region #1 = "classify" at .*DemoRegions.cpp:'
+          # the SSA form keeps them: the branch of "classify" and the additions of
+          # "accumulate", whose operands are values and not the variables of the trace
+          echo "$out" | grep -qE 'condbr %[0-9]+, \^b[0-9]+, \^b[0-9]+ prob [0-9]+  ; region #1$'
+          echo "$out" | grep -qE '%[0-9]+ = add %[0-9]+, 1:i32  ; region #2$'
+          echo "$out" | grep -q '; region #2 = "accumulate" at .*DemoRegions.cpp:.*, nested in #1'
+
+      - name: run demo_backends
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
+        working-directory: example/build
+        run: |
+          out=$(./demo_backends)
+          echo "$out"
+          echo "$out" | grep -q "result=333283335000"
+      - name: run demo_runtime_calls
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
+        working-directory: example/build
+        run: |
+          out=$(./demo_runtime_calls)
+          echo "$out"
+          echo "$out" | grep -q "sumOfPrimesBelow(20)        = 77"
+          echo "$out" | grep -q "quadrupleIt(5)              = 20"
+          echo "$out" | grep -q "factorial(10)               = 3628800"
+          echo "$out" | grep -q "applyDoubleFromRuntime(3)   = 12"
+      - name: run demo_std_plugin
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
+        working-directory: example/build
+        run: |
+          out=$(./demo_std_plugin)
+          echo "$out"
+          echo "$out" | grep -qF "conditionalSumVec([1,2,3,4], [1,1,0,1]) = 7"
+          echo "$out" | grep -qF "rmsError(...)                            = 0.5"
+      - name: run demo_simd_plugin
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
+        working-directory: example/build
+        run: |
+          out=$(./demo_simd_plugin)
+          echo "$out"
+          echo "$out" | grep -qF "mask=[1,1,0,1]) = 7"
+          echo "$out" | grep -qF "evens in [0,32)) = 240"
+      - name: run demo_specialization_plugin
+        if: ${{ !cancelled() && steps.demos.outcome == 'success' }}
+        working-directory: example/build
+        run: |
+          out=$(./demo_specialization_plugin)
+          echo "$out"
+          echo "$out" | grep -q "conditionalSumPlain  = 7"
+          echo "$out" | grep -q "conditionalSumHinted = 7"
   # the legs, with what each builds and tests, are in tools/ci/select-jobs.py
   build-test:
     needs: checks
     if: ${{ needs.checks.outputs.legs != '[]' }}
     runs-on: ${{ matrix.os }}
-    name: ${{ matrix.os }} ${{ matrix.cc }} ${{ matrix.flags }}
+    name: ${{ matrix.name }}
     # Backstop against a hung test: a single ctest case hanging on macos-26 once ran for ~6h before hitting GitHub's
     # default 360m job timeout. The `ctest --timeout` of run-tests.sh should catch this first. A build without a cache
     # takes up to 20 minutes.
@@ -200,14 +298,22 @@ jobs:
       - name: Install libffi
         if: startsWith(matrix.os, 'ubuntu') && contains(matrix.flags, 'ENABLE_FFI_CLOSURES=ON')
         run: sudo apt-get update && sudo apt-get install -y libffi-dev
+      # The MLIR binaries are of LLVM 22, whose IR the llvm-diff of an older one does not read.
+      - name: Install llvm-diff
+        if: contains(matrix.flags, 'ENABLE_LLVM_IR_TEST=ON')
+        run: |
+          sed 's/-${{ matrix.llvm }} main/-22 main/' /etc/apt/sources.list.d/llvm-${{ matrix.llvm }}.list | sudo tee /etc/apt/sources.list.d/llvm-22.list
+          sudo apt-get update -o Dir::Etc::sourcelist=sources.list.d/llvm-22.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -o Acquire::Retries=5
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 llvm-22
+          llvm-diff-22 --version
       # bindgen reads the headers of the C API with libclang
       - name: Install libclang
-        if: contains(matrix.flags, 'ENABLE_C_API_RUST_TEST=ON')
+        if: matrix.rust
         run: sudo apt-get install -y --no-install-recommends "libclang1-${{ matrix.llvm }}"
       # one version, because the messages of the compiler are compared (plugins/rust/nautilus-jit/tests/ui); 1.85 is the
       # oldest that the crate supports
       - name: Install Rust
-        if: contains(matrix.flags, 'ENABLE_RUST_PLUGIN=ON')
+        if: matrix.rust
         run: |
           rustup toolchain install 1.85.0 --profile minimal
           rustup toolchain install 1.97.0 --profile minimal --component clippy,rustfmt,rust-src
@@ -243,9 +349,17 @@ jobs:
         shell: bash
         run: |
           ctest --test-dir build -R '^(plugins-no-signed-types|option-defaults)$' --no-tests=error --output-on-failure
-      # installs the build, here with libnautilus-c; the build needs dynload_s for that alone
+      - name: upload mismatched LLVM IR
+        if: ${{ failure() && contains(matrix.flags, 'ENABLE_LLVM_IR_TEST=ON') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: llvm-ir-mismatches
+          path: /tmp/nautilus-llvm-ir-mismatches
+          if-no-files-found: ignore
+      # installs the build, here with libnautilus-c; the build needs dynload_s for that alone. (A leg that builds
+      # everything has it among the tests of nautilus/.)
       - name: test the installed libnautilus-c
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && contains(matrix.flags, 'ENABLE_C_API_SHARED_LIBRARY=ON') }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.rust && matrix.targets != 'all' }}
         shell: bash
         run: |
           ctest --test-dir build/nautilus/test -R '^package-consumer$' --no-tests=error --output-on-failure
@@ -258,7 +372,7 @@ jobs:
         run: |
           build/plugins/simd/test/nautilus-simd-speed
       - name: test gpu plugin
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && contains(matrix.flags, 'ENABLE_GPU_PLUGIN=ON') && (matrix.targets == 'all' || contains(matrix.targets, 'plugins/gpu/')) }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && contains(matrix.flags, 'ENABLE_GPU_PLUGIN=ON') && matrix.targets == 'all' }}
         shell: bash
         run: |
           # NVRTC compiles the generated CUDA code without a GPU or a driver
@@ -272,12 +386,12 @@ jobs:
           fi
           ctest --test-dir build/plugins/gpu/test --output-on-failure --timeout 300
       - name: test lint plugin
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && contains(matrix.flags, 'ENABLE_LINT_PLUGIN=ON') }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.lint }}
         shell: bash
         run: |
-          ctest --test-dir build/plugins/lint/test --output-on-failure --timeout 300
+          ctest --test-dir build/plugins/lint/test --no-tests=error --output-on-failure --timeout 300
       - name: test Rust plugin
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && contains(matrix.flags, 'ENABLE_RUST_PLUGIN=ON') }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.rust }}
         shell: bash
         env:
           NAUTILUS_UI_TESTS: 1
@@ -292,122 +406,6 @@ jobs:
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --features macros,plugins
           cargo +1.85.0 check --locked --workspace --features macros,plugins --target-dir "$CARGO_TARGET_DIR/oldest"
           CARGO_TARGET_DIR="$CARGO_TARGET_DIR/bindgen" bindgen/generate.sh --check
-  example-demos:
-    needs: checks
-    runs-on: ubuntu-24.04
-    if: ${{ contains(needs.checks.outputs.jobs, '"example-demos"') }}
-    name: Example demos (clang-18)
-    env:
-      CC: clang-18
-      CXX: clang++-18
-    steps:
-      - name: Check out repository code
-        uses: actions/checkout@v4
-      - name: Set up the build
-        uses: ./.github/actions/setup-build
-        with:
-          ccache-key: example-demos-example-demos
-          # (the build directory is another one; the download takes 5 seconds)
-          mlir: 'false'
-      - name: cmake
-        shell: bash
-        working-directory: example
-        run: |
-          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -G Ninja -S . -B build
-      - name: build demos
-        shell: bash
-        working-directory: example
-        run: |
-          cmake --build build --target demo demo_modules demo_backends demo_runtime_calls demo_regions demo_std_plugin demo_simd_plugin demo_specialization_plugin demo_speculation demo_profiling
-      - name: drop what this build did not use from the ccache
-        run: tools/ci/ccache-evict.sh
-      - name: run demo (baseline conditionalSum)
-        shell: bash
-        working-directory: example/build
-        run: |
-          out=$(./demo)
-          echo "$out"
-          echo "$out" | grep -q "Result: 7"
-      - name: run demo_modules
-        shell: bash
-        working-directory: example/build
-        run: |
-          out=$(./demo_modules)
-          echo "$out"
-          echo "$out" | grep -q "add(3, 4)      = 7"
-          echo "$out" | grep -q "mul(3, 4)      = 12"
-          echo "$out" | grep -q "factorial(5)   = 120"
-          echo "$out" | grep -q "factorial(10)  = 3628800"
-      - name: run demo_speculation
-        shell: bash
-        working-directory: example/build
-        run: |
-          out=$(./demo_speculation asmjit)
-          echo "$out"
-          test "$(echo "$out" | grep -c "same result")" = 3
-          echo "$out" | grep -q "relies on: value is 8 at .*DemoSpeculation.cpp:"
-          echo "$out" | grep -q "last failed guard: condition is false at .*DemoSpeculation.cpp:"
-      - name: run demo_regions
-        shell: bash
-        working-directory: example/build
-        run: |
-          out=$(./demo_regions)
-          echo "$out"
-          echo "$out" | grep -q "summarize(threshold=8) = 6503"
-          # the trace names the region of every instruction by index, and defines the
-          # three nested regions -- each named at the call site that opened it,
-          # "accumulate" through the stage() helper, which is the point of that overload --
-          # once in a legend closing the trace
-          echo "$out" | grep -qE '%[0-9]+ = var 0:i32  ; region #0$'
-          echo "$out" | grep -q '; region #0 = "scan" at .*DemoRegions.cpp:'
-          echo "$out" | grep -q '; region #1 = "classify" at .*DemoRegions.cpp:'
-          # the SSA form keeps them: the branch of "classify" and the additions of
-          # "accumulate", whose operands are values and not the variables of the trace
-          echo "$out" | grep -qE 'condbr %[0-9]+, \^b[0-9]+, \^b[0-9]+ prob [0-9]+  ; region #1$'
-          echo "$out" | grep -qE '%[0-9]+ = add %[0-9]+, 1:i32  ; region #2$'
-          echo "$out" | grep -q '; region #2 = "accumulate" at .*DemoRegions.cpp:.*, nested in #1'
-
-      - name: run demo_backends
-        shell: bash
-        working-directory: example/build
-        run: |
-          out=$(./demo_backends)
-          echo "$out"
-          echo "$out" | grep -q "result=333283335000"
-      - name: run demo_runtime_calls
-        shell: bash
-        working-directory: example/build
-        run: |
-          out=$(./demo_runtime_calls)
-          echo "$out"
-          echo "$out" | grep -q "sumOfPrimesBelow(20)        = 77"
-          echo "$out" | grep -q "quadrupleIt(5)              = 20"
-          echo "$out" | grep -q "factorial(10)               = 3628800"
-          echo "$out" | grep -q "applyDoubleFromRuntime(3)   = 12"
-      - name: run demo_std_plugin
-        shell: bash
-        working-directory: example/build
-        run: |
-          out=$(./demo_std_plugin)
-          echo "$out"
-          echo "$out" | grep -qF "conditionalSumVec([1,2,3,4], [1,1,0,1]) = 7"
-          echo "$out" | grep -qF "rmsError(...)                            = 0.5"
-      - name: run demo_simd_plugin
-        shell: bash
-        working-directory: example/build
-        run: |
-          out=$(./demo_simd_plugin)
-          echo "$out"
-          echo "$out" | grep -qF "mask=[1,1,0,1]) = 7"
-          echo "$out" | grep -qF "evens in [0,32)) = 240"
-      - name: run demo_specialization_plugin
-        shell: bash
-        working-directory: example/build
-        run: |
-          out=$(./demo_specialization_plugin)
-          echo "$out"
-          echo "$out" | grep -q "conditionalSumPlain  = 7"
-          echo "$out" | grep -q "conditionalSumHinted = 7"
   wasm:
     needs: checks
     runs-on: ubuntu-24.04
@@ -640,61 +638,9 @@ jobs:
           # Same idea for the NIR image loader, verifier and parser: only the seeds run.
           cp -r nautilus/test/fuzz/corpus-nir fuzz-work/nir-seeds
           ./build/nautilus/test/fuzz/nautilus-nir-fuzz -runs=0 -print_funcs=0 fuzz-work/nir-seeds
-  llvm-ir-test:
-    needs: checks
-    runs-on: ubuntu-24.04
-    if: ${{ contains(needs.checks.outputs.jobs, '"llvm-ir-test"') }}
-    name: LLVM IR Test (clang-22)
-    env:
-      CC: clang-22
-      CXX: clang++-22
-    steps:
-      - name: Check out repository code
-        uses: actions/checkout@v4
-      - name: Set up the build
-        uses: ./.github/actions/setup-build
-        with:
-          ccache-key: llvm-ir-test-llvm-ir-test
-          llvm-version: 22
-      - name: Expose llvm-diff-22 under the fallback name
-        run: |
-          # llvm-diff-22 matches the LLVM 22 IR the bundled MLIR (22.1.8) emits,
-          # which llvm-diff-21 cannot parse. Also expose it under the older name
-          # the test utility probes as a fallback.
-          sudo ln -sf /usr/bin/llvm-diff-22 /usr/local/bin/llvm-diff-19
-      - name: cmake
-        shell: bash
-        run: |
-          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DENABLE_LLVM_IR_TEST=ON -G Ninja -S . -B build
-      - name: build
-        shell: bash
-        run: |
-          cmake --build build --target nautilus-program-tests nautilus-std-tests nautilus-builtin-tests nautilus-specialization-tests nautilus-simd-llvm-ir-test nautilus-inlining-llvm-ir-test
-      - name: drop what this build did not use from the ccache
-        run: tools/ci/ccache-evict.sh
-      - name: test LLVM IR suites
-        shell: bash
-        run: |
-          # The program tests compare the LLVM IR in their section "llvm-ir"; the other sections run in the other jobs.
-          status=0
-          ./build/nautilus/test/program-tests/nautilus-program-tests -c llvm-ir || status=1
-          for plugin in std builtin specialization; do
-            ./build/plugins/$plugin/test/nautilus-$plugin-tests "[program]" -c llvm-ir || status=1
-          done
-          ./build/plugins/simd/test/nautilus-simd-llvm-ir-test || status=1
-          # (by ctest, which accepts that the tests skip themselves where the inlining pass does not support this Clang)
-          ctest --test-dir build/plugins/inlining/test --output-on-failure -R "Inlining LLVM IR" --no-tests=error || status=1
-          exit $status
-      - name: upload mismatched LLVM IR
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: llvm-ir-mismatches
-          path: /tmp/nautilus-llvm-ir-mismatches
-          if-no-files-found: ignore
   # The result of the whole run, under a name that does not depend on which jobs and legs a change needs.
   ci:
-    needs: [checks, components, build-test, example-demos, wasm, callgrind-gate, fuzz-replay-smoke, fuzz-libfuzzer-smoke, llvm-ir-test]
+    needs: [checks, components, build-test, wasm, callgrind-gate, fuzz-replay-smoke, fuzz-libfuzzer-smoke]
     if: ${{ always() && needs.checks.result != 'skipped' }}
     runs-on: ubuntu-24.04
     name: CI
@@ -706,7 +652,7 @@ jobs:
           jq -r 'to_entries[] | "\(.value.result)\t\(.key)"' <<< "$NEEDS"
           jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null
   prune-caches:
-    needs: [checks, components, build-test, example-demos, wasm, callgrind-gate, fuzz-replay-smoke, fuzz-libfuzzer-smoke, llvm-ir-test]
+    needs: [checks, components, build-test, wasm, callgrind-gate, fuzz-replay-smoke, fuzz-libfuzzer-smoke]
     # the token of a pull request from a fork cannot delete
     if: ${{ !cancelled() && needs.checks.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04

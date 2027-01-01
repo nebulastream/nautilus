@@ -116,7 +116,8 @@ unchanged from the cut-over on, on every enabled backend.
 4. **Reference dumps change only in isolated commits,** never together with
    a behavior change (`regenerate-dumps` skill).
 5. **CI legs added by this plan** (`nir-components`, `stencil-check`, `asm-diff` and `latency-corpus` are now one job,
-   `components`, and `doc-check` is part of `checks`; `tools/ci/select-jobs.py` says which legs a change runs):
+   `components`, `doc-check` is part of `checks`, `ubsan` is one leg with ASan, and `llvm-ir-test` is part of the
+   Clang 21 leg; `tools/ci/select-jobs.py` says which legs a change runs):
 
    | Leg | From | What it runs | Gates |
    |---|---|---|---|

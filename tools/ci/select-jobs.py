@@ -32,59 +32,56 @@ MAIN_BRANCHES = ("main", "nautilus-0.4")
 JOBS = {
     "components": "stacked",
     "wasm": "stacked",
-    "example-demos": "pr",
     "callgrind-gate": "pr",
     "fuzz-replay-smoke": "pr",
-    "llvm-ir-test": "pr",
     "fuzz-libfuzzer-smoke": "full",
 }
 TIERS = ("stacked", "pr", "full")
 
-# The legs of the matrix. `flags` names the leg and its ccache: a leg with a new name starts with an empty cache. `wasm`
-# adds the WebAssembly plugin without changing either.
+# The legs of the matrix. `flags` also names the ccache: a leg with other flags starts with an empty one.
+# What can be tested in one build is in one leg. `wasm` adds the WebAssembly plugin.
 UBUNTU, ARM, MACOS = "ubuntu-24.04", "ubuntu-24.04-arm", "macos-26"
 LEGS = [
-    dict(os=UBUNTU, cc="clang-21", flags="", tier="pr"),
-    dict(os=UBUNTU, cc="gcc-14", flags="", tier="pr"),
+    # Everything that can be enabled: the comparison of the LLVM IR, the GPU plugin, and libnautilus-c with every plugin,
+    # which makes everything position independent and which the Rust API is tested on. The next leg has the defaults.
+    dict(name="Clang 21, every plugin, LLVM IR, Rust", os=UBUNTU, cc="clang-21", tier="pr",
+         flags="-DENABLE_LLVM_IR_TEST=ON -DENABLE_C_API_SHARED_LIBRARY=ON -DENABLE_C_API_RUST_TEST=ON "
+               "-DNAUTILUS_C_API_PLUGINS=all -DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON -DENABLE_RUST_PLUGIN=ON"),
+    dict(name="GCC 14", os=UBUNTU, cc="gcc-14", flags="", tier="pr"),
     # Interpreted only: every component of the compiler is replaced by its stub. The stubs are built nowhere else in
     # the tier `pr`, and one that drifts from its declaration goes unnoticed without this leg.
-    dict(os=UBUNTU, cc="gcc-14", flags="-DENABLE_COMPILER=OFF", tier="pr"),
-    # libnautilus-c with every plugin: everything position independent, the test that it exports the C API and nothing
-    # else, and the Rust API on it. Also the only leg with the GPU plugin on x86-64 Linux. It builds and runs only
-    # that: the other tests are those of the first leg, with the same compiler and optimization level.
-    dict(os=UBUNTU, cc="clang-21", tier="pr", scope="rust",
-         flags="-DENABLE_C_API_SHARED_LIBRARY=ON -DENABLE_C_API_RUST_TEST=ON -DNAUTILUS_C_API_PLUGINS=all "
-               "-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON -DENABLE_RUST_PLUGIN=ON",
-         targets="nautilus-c plugins/c-api/all plugins/gpu/all dynload_s", tests=["plugins/c-api/test"]),
-    dict(os=MACOS, cc="clang", flags="-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON", wasm=True, tier="pr"),
-    dict(os=ARM, cc="clang-21", flags="-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON", wasm=True, tier="pr"),
-    dict(os=UBUNTU, cc="clang-21", flags="-DENABLE_ADDRESS_SANITIZER=ON -DENABLE_CACHE_PLUGIN=ON", tier="pr"),
-    # A leg of its own: CMakeLists.txt does not combine UBSan with ASan or TSan.
-    dict(os=UBUNTU, cc="clang-21", flags="-DENABLE_UB_SANITIZER=ON -DENABLE_CACHE_PLUGIN=ON", wasm=True, tier="pr"),
+    dict(name="GCC 14, ENABLE_COMPILER=OFF", os=UBUNTU, cc="gcc-14", flags="-DENABLE_COMPILER=OFF", tier="pr"),
+    dict(name="macOS", os=MACOS, cc="clang", flags="-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON", wasm=True,
+         tier="pr"),
+    dict(name="ARM, Clang 21", os=ARM, cc="clang-21", flags="-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON", wasm=True,
+         tier="pr"),
+    dict(name="ASan and UBSan, Clang 21", os=UBUNTU, cc="clang-21", wasm=True, tier="pr",
+         flags="-DENABLE_ADDRESS_SANITIZER=ON -DENABLE_UB_SANITIZER=ON -DENABLE_CACHE_PLUGIN=ON"),
     # Concurrent compilation and execution, the promotion threads and the sampler of the profiling plugin share state
-    # across threads; only TSan catches the data races there.
-    dict(os=UBUNTU, cc="clang-21", flags="-DENABLE_THREAD_SANITIZER=ON -DENABLE_CACHE_PLUGIN=ON", tier="pr"),
-    # The lint plugin (clang-tidy checks) needs the clang-tidy development files of the compiler. A pull request builds
-    # the plugin alone; in the tier `full` this is also the leg that tests everything without the MLIR backend.
-    dict(os=UBUNTU, cc="clang-22", flags="-DENABLE_LINT_PLUGIN=ON -DENABLE_MLIR_BACKEND=OFF", tier="pr", scope="lint",
-         packages="libclang-22-dev", pr_targets="plugins/lint/all"),
+    # across threads; only TSan catches the data races there. Also the leg with the newest clang, which the lint plugin
+    # needs (it is built without the sanitizer).
+    dict(name="TSan, Clang 22, lint plugin", os=UBUNTU, cc="clang-22", tier="pr", packages="libclang-22-dev",
+         flags="-DENABLE_THREAD_SANITIZER=ON -DENABLE_CACHE_PLUGIN=ON -DENABLE_LINT_PLUGIN=ON"),
 
     # Of the 173 runs with a failure up to January 2027, those below were the only ones to fail in 4.
 
-    dict(os=UBUNTU, cc="gcc-14", flags="-DENABLE_TRACING=OFF -DENABLE_LOGGING=OFF", tier="full"),
-    # Tags are derived from a walk over the frame pointers, so tracing can behave differently at -O0 (#450). The
-    # objects have debug information: a build writes about 600 MB of cache, ten times as much as the other legs.
-    dict(os=UBUNTU, cc="gcc-14", flags="-DCMAKE_BUILD_TYPE=Debug", tier="full", ccache_size="1500MB"),
-    dict(os=UBUNTU, cc="gcc-14", flags="-DENABLE_ADDRESS_SANITIZER=ON", wasm=True, tier="full"),
+    dict(name="GCC 14, ENABLE_TRACING=OFF", os=UBUNTU, cc="gcc-14", flags="-DENABLE_TRACING=OFF -DENABLE_LOGGING=OFF",
+         tier="full"),
+    # The only leg at -O0 and with assertions: tags are derived from a walk over the frame pointers, so tracing can
+    # behave differently there (#450). Neither needs MLIR, and no other leg tests everything without it. -g1 has the
+    # lines that ASan prints; the rest of the debug information makes the objects several times larger.
+    dict(name="GCC 14, Debug, ASan, no MLIR", os=UBUNTU, cc="gcc-14", wasm=True, tier="full",
+         flags="-DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS_DEBUG=-g1 -DENABLE_ADDRESS_SANITIZER=ON "
+               "-DENABLE_MLIR_BACKEND=OFF"),
     # Two configurations in one leg: the oldest clang that is tested, and the closures that are safe on iOS (tbc hands
     # out native function pointers by libffi's static trampolines instead of dyncall's callbacks, so that no
     # executable memory is allocated). The other legs have dyncall with a newer clang.
-    dict(os=UBUNTU, cc="clang-19", flags="-DENABLE_FFI_CLOSURES=ON", tier="full"),
+    dict(name="Clang 19, FFI closures", os=UBUNTU, cc="clang-19", flags="-DENABLE_FFI_CLOSURES=ON", tier="full"),
 ]
 
 # What a changed file can affect; the first rule that matches counts, and a file without one affects everything. The
-# values are names of jobs, `test:<directory>` (that directory of nautilus/test, in the legs that build everything),
-# and the `scope` of a leg.
+# values are names of jobs, `test:<directory>` (that directory of nautilus/test, in every leg), `rust` (libnautilus-c
+# and the Rust API) and `lint` (the lint plugin), each in the leg that has it.
 EVERYTHING = {"everything"}
 CI_ITSELF = re.compile(r"^\.github/(workflows/pr\.yml$|actions/)|^tools/ci/")
 RULES = [
@@ -99,12 +96,12 @@ RULES = [
     (r"^tools/(playground|vscode-nautilus-ir|benchmark-ui|tpch|gpu-validate|baselines)/", set()),
     (r"^\.github/docker/|^tools/latency/", {"callgrind-gate", "components"}),
     (r"^tools/(stencils|asm-diff)/|^\.clang-tidy$", {"components"}),
-    (r"^example/", {"example-demos"}),
+    (r"^example/", {"components"}),
     # tests. A source that another test includes, and the harness, are in no rule (--self-test looks for them).
-    (r"^nautilus/test/program-tests/(?!MemoryIntrinsicTest)", {"test:program-tests", "llvm-ir-test", "components"}),
+    (r"^nautilus/test/program-tests/(?!MemoryIntrinsicTest)", {"test:program-tests", "components"}),
     (r"^nautilus/test/(execution|tracing|val|extension|pass)-tests/", {"test:\\1-tests", "components"}),
     (r"^nautilus/test/data/(?!nir-run/|nir-conformance/)",
-     {"test:program-tests", "test:tracing-tests", "llvm-ir-test", "components"}),
+     {"test:program-tests", "test:tracing-tests", "components"}),
     (r"^nautilus/test/fuzz/", {"fuzz-replay-smoke", "fuzz-libfuzzer-smoke", "components"}),
     (r"^nautilus/test/(benchmark|baselines)/", {"callgrind-gate", "components"}),
     # the parts of the repository that nothing else uses
@@ -148,25 +145,26 @@ def leg_entry(leg, tier, affected):
     if TIERS.index(leg["tier"]) > TIERS.index(tier):
         return None
     everything = tier == "full" or "everything" in affected
-    targets, tests, complete = leg.get("targets", ""), leg.get("tests"), True
-    if tier != "full" and "pr_targets" in leg:
-        # fewer targets than in the tier that fills the cache
-        targets, tests, complete = leg["pr_targets"], [], False
-    if "scope" in leg:
-        if not everything and leg["scope"] not in affected:
-            return None
-    elif not everything:
+    rust = "ENABLE_RUST_PLUGIN=ON" in leg["flags"] and (everything or "rust" in affected)
+    lint = "ENABLE_LINT_PLUGIN=ON" in leg["flags"] and (everything or "lint" in affected)
+    if everything:
+        targets, tests = ["all"], tests_of(leg)
+    else:
         directories = sorted(a[len("test:"):] for a in affected if a.startswith("test:"))
         if "ENABLE_COMPILER=OFF" in leg["flags"]:
             directories = [d for d in directories if d != "tracing-tests"]
-        if not directories:
-            return None
         tests = ["nautilus/test/" + d for d in directories]
-        targets, complete = " ".join(t + "/all" for t in tests), False
-    if tests is None:
-        tests = tests_of(leg)
+        targets = [t + "/all" for t in tests]
+        if rust:
+            targets += ["nautilus-c", "plugins/c-api/all", "dynload_s"]
+            tests.append("plugins/c-api/test")
+        if lint:
+            targets.append("plugins/lint/all")
+        if not targets:
+            return None
     clang = re.match(r"clang-(\d+)$", leg["cc"])
     return {
+        "name": leg["name"],
         "os": leg["os"],
         "cc": leg["cc"],
         "cxx": leg["cc"].replace("gcc", "g++").replace("clang", "clang++"),
@@ -174,12 +172,14 @@ def leg_entry(leg, tier, affected):
         "wasm": leg.get("wasm", False),
         "llvm": clang.group(1) if clang else "",
         "packages": leg.get("packages", ""),
+        "rust": rust,
+        "lint": lint,
         "mlir": not re.search(r"ENABLE_(COMPILER|TRACING|MLIR_BACKEND)=OFF", leg["flags"]),
         "ccache-size": leg.get("ccache_size", "500MB"),
-        "targets": targets or "all",
+        "targets": " ".join(targets),
         "tests": " ".join("build/" + t for t in tests),
         # whether this is all that the leg ever builds: only then are the other entries of its ccache of no use
-        "complete": complete,
+        "complete": everything,
     }
 
 
@@ -208,7 +208,7 @@ def summary(tier, jobs, legs, files):
             lines.append(f"Everything can be affected by `{broad[0]}`" +
                          (f" and {len(broad) - 1} more." if len(broad) > 1 else "."))
     lines += ["", "| Leg | Builds |", "|---|---|"] if legs else ["", "No leg of the matrix."]
-    lines += [f"| {leg['os']} {leg['cc']} {leg['flags']} | {leg['targets']} |" for leg in legs]
+    lines += [f"| {leg['name']} | {leg['targets']} |" for leg in legs]
     return "\n".join(lines) + "\n"
 
 
@@ -229,9 +229,6 @@ def self_test():
         if actual != expected:
             problems.append(f"{what}: got {actual}, expected {expected}")
 
-    def names(legs):
-        return [(leg["os"] + " " + leg["cc"] + " " + leg["flags"]).strip() for leg in legs]
-
     pr_legs = [leg for leg in LEGS if leg["tier"] == "pr"]
     every_job = list(JOBS)
     pr_jobs = [j for j in JOBS if JOBS[j] != "full"]
@@ -249,7 +246,7 @@ def self_test():
     samples = [
         (["docs/plans/nautilus-0.4/00-overview.md", "AGENTS.md"], [], []),
         (["docs/options.md"], ["components"], []),
-        (["example/src/Demo.cpp"], ["example-demos"], []),
+        (["example/src/Demo.cpp"], ["components"], []),
         (["plugins/lint/src/LintModule.cpp"], ["components"], ["clang-22"]),
         (["plugins/rust/nautilus-jit/src/val.rs"], [], ["clang-21"]),
         (["plugins/wasm/engine/src/WasmBackend.cpp"], ["wasm"], []),
@@ -261,14 +258,17 @@ def self_test():
         check(f"{files}", (jobs, [leg["cc"] for leg in legs]), (expected_jobs, expected_legs))
     _, jobs, legs = select("pull_request", "nautilus-0.4", [], ["nautilus/test/program-tests/LoopTest.cpp"])
     check("a program test", (jobs, {leg["targets"] for leg in legs}, {leg["tests"] for leg in legs}, len(legs)),
-          (["components", "llvm-ir-test"], {"nautilus/test/program-tests/all"}, {"build/nautilus/test/program-tests"},
-           len([leg for leg in pr_legs if "scope" not in leg])))
+          (["components"], {"nautilus/test/program-tests/all"}, {"build/nautilus/test/program-tests"}, len(pr_legs)))
+    check("no Rust for a program test", [leg["name"] for leg in legs if leg["rust"]], [])
+    _, _, legs = select("pull_request", "nautilus-0.4", [], ["plugins/rust/README.rs", "nautilus/test/val-tests/A.cpp"])
+    check("Rust and the tests of val", [leg["targets"] for leg in legs if leg["rust"]],
+          ["nautilus/test/val-tests/all nautilus-c plugins/c-api/all dynload_s"])
     _, _, legs = select("pull_request", "nautilus-0.4", [], ["nautilus/test/tracing-tests/TagTest.cpp"])
     check("no tracing tests without the tracer", [leg for leg in legs if "ENABLE_COMPILER=OFF" in leg["flags"]], [])
     check("a stacked pull request", select("pull_request", "a-branch", [], ["CMakeLists.txt"]),
           ("stacked", ["components", "wasm"], []))
     check("a stacked pull request with the label", select("pull_request", "a-branch", ["0.4"], ["CMakeLists.txt"])[0], "pr")
-    check("names of the legs are unique", len(set(names(LEGS))), len(LEGS))
+    check("names of the legs are unique", len({leg["name"] for leg in LEGS}), len(LEGS))
 
     # the workflow has the jobs of this file, and the directories of the rules exist
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")

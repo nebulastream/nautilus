@@ -72,8 +72,8 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 
 - **A new test is usually a `PROGRAM_TEST`**: one function and what it computes, run on every stage.
   `nautilus/test/README.md` shows it and says which other kind to write when.
-- Run the tests of what you changed before pushing; CI runs them on ten
-  configurations, and on 14 after the merge (§7). `tools/agent/affected-tests`
+- Run the tests of what you changed before pushing; CI runs them on seven
+  configurations, and on ten after the merge (§7). `tools/agent/affected-tests`
   names them: it maps changed files (arguments, or `git diff --name-only <base>`
   with `--base`) to the targets of this table and the checks to run.
 - `NAUTILUS_IR_VERIFY=1` runs the IR verifier after every pass in the tests.
@@ -155,16 +155,19 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 - Format before committing; run the affected tests.
 - CI (`pr.yml`) starts with the format and document checks; nothing else runs
   when they fail. `tools/ci/select-jobs.py` then picks the jobs: a pull request
-  runs Clang 21, GCC 14, macOS, ARM, ASan, UBSan, TSan, `ENABLE_COMPILER=OFF`,
-  the C API with Rust and GPU, and the fuzzer smoke corpus, without what its
-  files cannot affect (a change of `nautilus/test/program-tests` builds only
-  those). A push to `nautilus-0.4` also runs GCC 14 with Debug, with ASan and
-  with `ENABLE_TRACING=OFF`, Clang 19 with FFI closures, and libFuzzer. The
-  label `full-ci` runs everything on a pull request; use it for a change that
-  those could break. `CI` is the result of the whole run. The benchmark bot
-  comments with ratios against `main`: shared runners vary by ±30%, and only
-  the 200% alert is a signal. Compare suspicious ratios with code your
-  change cannot affect before acting on them.
+  runs Clang 21 with everything enabled (GPU, Rust, the LLVM IR comparison),
+  GCC 14, macOS, ARM, ASan with UBSan, TSan (Clang 22, with the lint plugin),
+  `ENABLE_COMPILER=OFF`, `components` (with the demos) and the fuzzer smoke
+  corpus, without what its files cannot affect (a change of
+  `nautilus/test/program-tests` builds only those). A push to `nautilus-0.4`
+  also runs GCC 14 in Debug with ASan and with `ENABLE_TRACING=OFF`, Clang 19
+  with FFI closures, and libFuzzer. The label `full-ci` runs everything on a
+  pull request; use it for a change that those could break. Test something new
+  in a leg that has its compiler and flags, not in a job of its own. `CI` is
+  the result of the whole run. The benchmark bot comments with ratios against
+  `main`: shared runners vary by ±30%, and only the 200% alert is a signal.
+  Compare suspicious ratios with code your change cannot affect before acting
+  on them.
 - The 0.4 design is in `docs/plans/nautilus-0.4/`.
 
 ## 8. Skills and subsystem notes

@@ -140,7 +140,7 @@ parts follow each other their includes are between `clang-format off` and `on`, 
 - `nautilus-nir-run` runs the corpus on `mlir` too (`nir-run-mlir-*`): a natively unwinding executable is called through a
   typed function pointer (dyncall's kernel has no unwind information). Mutation check: breaking the minimum-divided-by-minus-one
   check, the shift mask or the saturating cast fails exactly `division`, `shifts` and `casts`.
-- The LLVM IR tests (`ENABLE_LLVM_IR_TEST=ON`, section `llvm-ir` of the program tests, `llvm-ir-test` job) run on the NIR pipeline; their reference IR was
+- The LLVM IR tests (`ENABLE_LLVM_IR_TEST=ON`, section `llvm-ir` of the program tests, in the Clang 21 leg of CI) run on the NIR pipeline; their reference IR was
   regenerated from it.
 - **Debug information and profiling (D14, M4.8).** `debug`, `perf` and `perf.sample` use the NIR text: the tracer
   records the module's debug sections for them (regions, function locations; `tracing/AGENTS.md`), the conversion carries
