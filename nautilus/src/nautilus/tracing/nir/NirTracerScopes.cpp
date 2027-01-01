@@ -156,15 +156,20 @@ void NirTracer::traceScopeExit() {
 	trace.addJump(region.exitBlock, &snapshot);
 }
 
-bool NirTracer::skipRecordedScope() {
+bool NirTracer::skipRecordedScope(uint32_t operands) {
 	// The region or construct is found by the entry block the recorded path enters here, not by a snapshot of the call
 	// site: no frame walk (R2).
 	auto& trace = state->trace;
 	if (!trace.seekBlock([&](uint32_t block) { return trace.blocks[block].scopeExit != nir::NONE; })) {
 		return false;
 	}
-	trace.setCurrentBlock(trace.blocks[trace.currentBlock()].scopeExit);
-	if (state->explorer.mode() == PathExplorer::Mode::Continue && !state->explorer.spend()) {
+	const auto& entry = trace.blocks[trace.currentBlock()];
+	const bool continues = state->explorer.mode() == PathExplorer::Mode::Continue;
+	if (continues && operands != 0) {
+		checkOperands(entry.ops.back(), operands);
+	}
+	trace.setCurrentBlock(entry.scopeExit);
+	if (continues && !state->explorer.spend()) {
 		stopFollowing(); // it is an operation, too
 	}
 	return true;
@@ -353,7 +358,7 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
 		}
 	}
 	if (isFollowing()) {
-		if (!skipRecordedScope()) {
+		if (!skipRecordedScope(operandsOf(JMP, condition))) {
 			if (state->explorer.mode() == PathExplorer::Mode::Continue) {
 				// every path through the construct left it, so the recording ends in it and the pass does too
 				throw finishPass();
@@ -373,6 +378,7 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
 	trace.blocks[entry].scope = FlatBlock::Scope::If;
 	trace.setCurrentBlock(entry);
 	emitBranch(condition, probability, thenBlock, elseBlock, nullptr);
+	trace.meta[trace.blocks[entry].ops.back()].operands = operandsOf(JMP, condition);
 
 	runConstructScope(thenArm, thenBlock, exit, ScopeKind::Arm);
 	runConstructScope(elseArm, elseBlock, exit, ScopeKind::Arm);

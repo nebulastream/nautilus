@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <exception>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <string>
 
@@ -1010,6 +1011,16 @@ TEST_CASE("Diagnostics: NAUT-T006 operands that differ per path", "[diagnostics]
 			return z;
 		});
 	}
+	// the value is the condition of an explicit construct
+	{
+		checkRejectedOrRight([](auto c, auto x, auto y) {
+			const auto a = x > 15;
+			const auto b = y > 15;
+			decltype(x) z = 2;
+			If(c ? a : b, [&] { z = 1; });
+			return z;
+		});
+	}
 	// another operation is in between
 	{
 		checkRejectedOrRight([](auto c, auto x, auto y) { return (c ? x : y) * (x + 1); });
@@ -1048,6 +1059,91 @@ TEST_CASE("Diagnostics: NAUT-T006 operands that differ per path", "[diagnostics]
 		});
 	}
 	CHECK(rejectedBodies > 0);
+}
+
+namespace {
+
+/// Each of these sets plain C++ state in a branch, and the operation behind the merge differs in something that is no
+/// operand.
+[[maybe_unused]] val<int64_t> otherCallee(val<int64_t> x) {
+	static auto plus = NautilusFunction {"otherCalleePlus", +[](val<int64_t> a) -> val<int64_t> { return a + 1; }};
+	static auto times = NautilusFunction {"otherCalleeTimes", +[](val<int64_t> a) -> val<int64_t> { return a * 2; }};
+	auto* callee = &plus;
+	if (x > 10) {
+		callee = &times;
+	}
+	val<int64_t> r = x * 3;
+	return (*callee)(r);
+}
+
+[[maybe_unused]] val<int64_t> otherNoexceptCallee(val<int64_t> x) {
+	static auto plus =
+	    NautilusFunction {"otherNoexceptPlus", +[](val<int64_t> a) noexcept -> val<int64_t> { return a + 1; }};
+	static auto times =
+	    NautilusFunction {"otherNoexceptTimes", +[](val<int64_t> a) noexcept -> val<int64_t> { return a * 2; }};
+	auto* callee = &plus;
+	if (x > 10) {
+		callee = &times;
+	}
+	val<int64_t> r = x * 3;
+	return (*callee)(r);
+}
+
+[[maybe_unused]] val<int64_t> otherFunctionPointer(val<int64_t> x) {
+	static auto plus = NautilusFunction {"otherPointerPlus", +[](val<int64_t> a) -> val<int64_t> { return a + 1; }};
+	static auto times = NautilusFunction {"otherPointerTimes", +[](val<int64_t> a) -> val<int64_t> { return a * 2; }};
+	auto* callee = &plus;
+	if (x > 10) {
+		callee = &times;
+	}
+	val<int64_t> r = x * 3;
+	auto pointer = callee->getFuncPtr();
+	return pointer(r);
+}
+
+[[maybe_unused]] val<int64_t> otherData(val<int64_t> x) {
+	static constexpr int64_t tables[2] = {3, 5};
+	int chosen = 0;
+	if (x > 10) {
+		chosen = 1;
+	}
+	val<int64_t> r = x * 3;
+	val<const int64_t*> table(tracing::traceData(std::as_bytes(std::span(tables + chosen, 1)), 8));
+	return r + *table;
+}
+
+[[maybe_unused]] val<int64_t> otherStackSize(val<int64_t> x) {
+	size_t size = 8;
+	if (x > 10) {
+		size = 64;
+	}
+	val<int64_t> r = x * 3;
+	val<int64_t*> slot(tracing::traceAlloca(size, 8));
+	*slot = r;
+	return val<int64_t>(*slot);
+}
+
+} // namespace
+
+TEST_CASE("Diagnostics: NAUT-T006 an operation that differs in more than its operands", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	const std::pair<const char*, val<int64_t> (*)(val<int64_t>)> functions[] = {
+	    {"another NautilusFunction", otherCallee},
+	    {"another NautilusFunction that does not throw", otherNoexceptCallee},
+	    {"the address of another NautilusFunction", otherFunctionPointer},
+	    {"other data", otherData},
+	    {"another stack slot", otherStackSize},
+	};
+	for (const auto& [name, function] : functions) {
+		CAPTURE(name);
+		for (const bool checkPaths : {false, true}) {
+			CHECK_THAT(
+			    compileError(function, [&](Options& options) { options.setOption("tracing.checkPaths", checkPaths); }),
+			    Catch::Matchers::StartsWith("NAUT-T006 operands differ per path"));
+		}
+	}
 }
 
 namespace {
