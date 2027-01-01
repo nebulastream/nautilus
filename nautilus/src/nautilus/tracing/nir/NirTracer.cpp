@@ -690,7 +690,7 @@ __attribute__((noinline)) TypedValueRef NirTracer::recordedConstant(Type type, u
 }
 
 TypedValueRef& NirTracer::traceAlloca(size_t size, size_t align) {
-	return traceOperation([] { return 0u; },
+	return traceOperation([&] { return mixOperand(mixOperand(static_cast<uint32_t>(NOp::Alloca), size), align); },
 	                      [&, size, align](Snapshot& tag) -> TypedValueRef& {
 		                      auto& trace = state->trace;
 		                      const auto first = trace.nextId();
@@ -1275,7 +1275,13 @@ TypedValueRef& NirTracer::traceExtOp(uint16_t opcode, uint8_t resultType, std::s
 		throw RuntimeException(fmt::format("NIR trace: '{}' has no result type {}", info->name, resultType));
 	}
 	return traceOperation(
-	    [&] { return operandsOf(inputs, nullptr, opcode); },
+	    [&] {
+		    auto hash = operandsOf(inputs, nullptr, opcode);
+		    for (const auto word : immediates) {
+			    hash = mixOperand(hash, word);
+		    }
+		    return hash;
+	    },
 	    [&](Snapshot& tag) -> TypedValueRef& {
 		    auto& trace = state->trace;
 		    const auto first = trace.nextId();
@@ -1358,18 +1364,19 @@ std::span<const std::byte> NirTracer::bytesOfConstant(const TypedValueRef& ref) 
 }
 
 TypedValueRef& NirTracer::traceData(std::span<const std::byte> bytes, size_t align) {
-	return traceOperation([] { return 0u; },
-	                      [&](Snapshot& tag) -> TypedValueRef& {
-		                      auto& trace = state->trace;
-		                      const auto first = trace.nextId();
-		                      const auto index = trace.module().internData(bytes, static_cast<uint32_t>(align));
-		                      const auto id = emit(NOp::DataAddr, TypeId::Ptr, 0, index);
-		                      return finish(first, tag, id, Type::ptr);
-	                      });
+	return traceOperation(
+	    [&] { return mixOperand(align, hashOf({reinterpret_cast<const char*>(bytes.data()), bytes.size()})); },
+	    [&](Snapshot& tag) -> TypedValueRef& {
+		    auto& trace = state->trace;
+		    const auto first = trace.nextId();
+		    const auto index = trace.module().internData(bytes, static_cast<uint32_t>(align));
+		    const auto id = emit(NOp::DataAddr, TypeId::Ptr, 0, index);
+		    return finish(first, tag, id, Type::ptr);
+	    });
 }
 
 TypedValueRef& NirTracer::traceBinding(std::string_view name, size_t size, size_t align) {
-	return traceOperation([] { return 0u; },
+	return traceOperation([&] { return mixOperand(static_cast<uint32_t>(NOp::BindAddr), hashOf(name)); },
 	                      [&](Snapshot& tag) -> TypedValueRef& {
 		                      auto& trace = state->trace;
 		                      auto& session = *session_->sessionState_;

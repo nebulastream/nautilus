@@ -9,6 +9,8 @@
 #include "nautilus/val_func.hpp"                // val<R(*)(Args...)>
 #include <array>
 #include <atomic>
+#include <bit>
+#include <cstdint>
 #include <functional> // std::invoke
 #include <optional>
 #include <source_location>
@@ -104,6 +106,25 @@ public:
 		return location_;
 	}
 
+	/// A hash of what the callable holds by value, 0 if it holds nothing or its type does not allow to tell
+	/// (`setCaptures`). Two functions made by the same code, one after the other, differ in nothing else.
+	uint64_t captures() const noexcept {
+		return captures_;
+	}
+
+	/// Only a callable that is plain bytes without padding has one: a captured number or pointer, no `std::string`.
+	template <typename F>
+	void setCaptures(const F& function) noexcept {
+		if constexpr (std::is_trivially_copyable_v<F> && !std::is_empty_v<F> &&
+		              std::has_unique_object_representations_v<F>) {
+			const auto bytes = std::bit_cast<std::array<unsigned char, sizeof(F)>>(function);
+			captures_ = 0xcbf29ce484222325ull; // FNV-1a
+			for (const auto byte : bytes) {
+				captures_ = (captures_ ^ byte) * 0x100000001b3ull;
+			}
+		}
+	}
+
 	void setAttribute(const std::string& key, const std::string& value) {
 		attributes_[key] = value;
 	}
@@ -127,6 +148,7 @@ public:
 private:
 	std::string name_;
 	SourceLocation location_;
+	uint64_t captures_ = 0;
 	std::unordered_map<std::string, std::string> attributes_;
 };
 
@@ -148,6 +170,7 @@ public:
 	      fwrapper(engine::details::createFunctionWrapper(f_))
 #endif
 	{
+		definition_.setCaptures(f_);
 	}
 
 	// NautilusFunction is non-copyable because fwrapper captures a copy of f_ at

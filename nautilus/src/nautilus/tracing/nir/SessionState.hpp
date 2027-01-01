@@ -24,8 +24,17 @@ struct NirTracer::SessionState {
 	nir::Module module;
 	/// The functions met while tracing, which are traced after the ones the session was started with.
 	std::list<compiler::CompilableFunction> functionsToTrace;
-	/// Definition identity -> the index of its function (`indexOf` the name it is traced under, which is made unique).
-	std::unordered_map<const void*, uint32_t> registeredFunctions;
+	/// A definition that was met, and the index of its function (`indexOf` the name it is traced under, which is made
+	/// unique).
+	struct RegisteredFunction {
+		std::string name;
+		SourceLocation location;
+		uint64_t captures;
+		uint32_t index;
+	};
+	/// By the address of the definition. One that is a local variable of the traced code leaves its address to the next
+	/// one, so the address alone does not say which function it is.
+	std::unordered_map<const void*, std::vector<RegisteredFunction>> registeredFunctions;
 	std::unordered_set<std::string> usedFunctionNames;
 	/// Function name -> index in the module; assigned when a name is first seen, in the order the functions are traced.
 	std::unordered_map<std::string, uint32_t> functionIndex;

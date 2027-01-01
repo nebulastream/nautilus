@@ -178,8 +178,9 @@ private:
 	/// The pass reached recorded operations (`FlatTrace::checkTag` merged). True if it follows them from here to the
 	/// next open branch (`PathExplorer`); otherwise the pass is over, and paused.
 	bool continueAfterMerge();
-	/// Skips the region or construct that the recording enters next; false if there is none.
-	bool skipRecordedScope();
+	/// Skips the region or construct that the recording enters next; false if there is none. @p operands is the hash of
+	/// the operands of the branch that it begins with (`checkOperands`), 0 if it begins with none.
+	bool skipRecordedScope(uint32_t operands = 0);
 	/// Whether `traceBool` takes a snapshot: to record a branch, or to flip an open one after a merge. The two are
 	/// functions of their own so that the snapshots of both have the same return addresses, see `traceBool`.
 	bool needsBranchSnapshot();
@@ -248,8 +249,9 @@ private:
 	void restartScope();
 	NirTracer& acquireChildScope();
 	/// Starts an explicit construct, which @p key identifies. False if this pass has nothing to record for it: it is
-	/// paused, or went to the exit of the construct, which is recorded. @p what names the construct in errors.
-	bool enterConstruct(Snapshot& key, const char* what);
+	/// paused, or went to the exit of the construct, which is recorded. @p what names the construct in errors, and
+	/// @p operands is that of `skipRecordedScope`.
+	bool enterConstruct(Snapshot& key, const char* what, uint32_t operands = 0);
 	std::string describeCurrentFunction() const;
 
 	/// The instruction of a binary operation; records the conversion it needs of an operand before.
