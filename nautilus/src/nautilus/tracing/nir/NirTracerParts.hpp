@@ -1,9 +1,8 @@
 #pragma once
 
-// What the parts of the tracer share (NirTracer.cpp, NirTracerCalls.cpp, NirTracerScopes.cpp, NirTracerEmission.cpp,
-// NirTracerDiagnostics.cpp, NirTracerCheck.cpp) and ModuleRecorder.cpp, which records through the same members. Not for
-// another file to include. The members that run once per traced operation are defined here, inline: they were in one
-// file with their callers, and a call across files would cost every operation.
+// What the parts of the tracer share (the NirTracer*.cpp files) and ModuleRecorder.cpp, which records through the same
+// members. Not for another file to include. The members that run once per traced operation are defined here, inline: a
+// call across files would cost every operation.
 
 #include "nautilus/Symbols.hpp"
 #include "nautilus/common/DeclarationChecks.hpp"
@@ -19,7 +18,7 @@
 #include "nautilus/tracing/SourceLocations.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
 #include "nautilus/tracing/nir/NirTracer.hpp"
-#include "nautilus/tracing/nir/SessionState.hpp"
+#include "nautilus/tracing/nir/TracingSession.hpp"
 #include "nautilus/tracing/nir/TypeMapping.hpp"
 #include <algorithm>
 #include <array>
@@ -36,6 +35,22 @@ namespace nautilus::tracing::nirtrace {
 namespace nir = ::nautilus::nir;
 using NOp = nir::Op;
 using nir::TypeId;
+
+/// Runs @p action at the end of the block, also if an exception leaves it.
+template <typename Action>
+class OnExit {
+public:
+	explicit OnExit(Action action) : action_(std::move(action)) {
+	}
+	OnExit(const OnExit&) = delete;
+	OnExit& operator=(const OnExit&) = delete;
+	~OnExit() {
+		action_();
+	}
+
+private:
+	Action action_;
+};
 
 inline uint64_t literalBits(const ConstantLiteral& value) {
 	// not std::visit, which calls a function of a table for as many alternatives
@@ -65,15 +80,6 @@ inline uint32_t attrBits(const FunctionAttributes& a) {
 	return nir::attributeBits(a);
 }
 
-/// The call stack of @p tag, innermost frame first.
-inline std::vector<TagAddress> addressesOf(const Tag* tag) {
-	if (tag == nullptr) {
-		return {};
-	}
-	const auto stack = tag->addresses();
-	return {stack.begin(), stack.end()};
-}
-
 inline uint32_t mixOperand(uint64_t hash, uint64_t operand) {
 	const uint64_t h = (hash ^ operand) * 0x9E3779B97F4A7C15ull;
 	return static_cast<uint32_t>(h >> 32) | 1u; // never 0, which states no operands
@@ -97,15 +103,15 @@ inline uint64_t hashOf(std::string_view bytes) {
 }
 
 inline bool NirTracer::isFollowing() {
-	return state->explorer.mode() != PathExplorer::Mode::Record;
+	return scope_->explorer.mode() != PathExplorer::Mode::Record;
 }
 
 inline bool NirTracer::continueAfterMerge() {
-	if (session_->controlFlow_ != ControlFlow::Implicit) [[unlikely]] {
+	if (session_->controlFlow != ControlFlow::Implicit) [[unlikely]] {
 		// no branch was recorded, so the one path there is came back to itself
 		throw ConstantLoopError();
 	}
-	if (!state->explorer.continueAfterMerge(state->trace.recs.size()) && pauseOnWayOut()) {
+	if (!scope_->explorer.continueAfterMerge(scope_->trace.recs.size()) && pauseOnWayOut()) {
 		return false;
 	}
 	enterPhase(Phase::Follow);
@@ -113,14 +119,14 @@ inline bool NirTracer::continueAfterMerge() {
 }
 
 inline void NirTracer::compareConstant(uint32_t operation, bool isSecond, const FollowedConstant& current) {
-	const auto& record = state->trace.recs[operation];
+	const auto& record = scope_->trace.recs[operation];
 	auto ref = isSecond ? record.b : record.a;
-	if (const auto* onPath = state->trace.pathConstants; onPath != nullptr) [[unlikely]] {
+	if (const auto* onPath = scope_->trace.pathConstants; onPath != nullptr) [[unlikely]] {
 		if (const auto it = onPath->find(ref); it != onPath->end()) {
 			ref = it->second;
 		}
 	}
-	const auto& constants = state->trace.module().consts;
+	const auto& constants = scope_->trace.module().consts;
 	if (ref != nir::NONE && nir::isConstRef(ref) && nir::constIndexOf(ref) < constants.size()) {
 		const auto& recorded = constants.record(ref);
 		if (recorded.bits != current.bits || recorded.type != static_cast<uint8_t>(typeInfo(current.type).id))
@@ -132,18 +138,18 @@ inline void NirTracer::compareConstant(uint32_t operation, bool isSecond, const 
 
 template <typename Operands>
 inline TypedValueRef& NirTracer::follow(Operands&& operands, const OperandConstants& constants) {
-	if (state->explorer.mode() != PathExplorer::Mode::Continue) {
+	if (scope_->explorer.mode() != PathExplorer::Mode::Continue) {
 		return follow();
 	}
-	const auto id = state->trace.operationAhead();
-	if (id != nir::NONE && session_->checkOperands_) {
+	const auto id = scope_->trace.operationAhead();
+	if (id != nir::NONE && session_->options.checkOperands) {
 		if (constants.a != nir::NONE) {
 			compareConstant(id, false, followedConstants_[nir::constIndexOf(constants.a) & 1]);
 		}
 		if (constants.b != nir::NONE) {
 			compareConstant(id, true, followedConstants_[nir::constIndexOf(constants.b) & 1]);
 		}
-		const auto recorded = state->trace.meta[id].operands;
+		const auto recorded = scope_->trace.meta[id].operands;
 		if (recorded != 0 && recorded != operands()) [[unlikely]] {
 			checkOperands(id, operands());
 		}
@@ -152,20 +158,20 @@ inline TypedValueRef& NirTracer::follow(Operands&& operands, const OperandConsta
 }
 
 inline TypedValueRef& NirTracer::follow() {
-	if (state->explorer.mode() == PathExplorer::Mode::Continue) {
-		return followTo(state->trace.operationAhead());
+	if (scope_->explorer.mode() == PathExplorer::Mode::Continue) {
+		return followTo(scope_->trace.operationAhead());
 	}
-	++session_->stats_.replayedOperations;
-	result_ = state->trace.consumeOperation();
+	++session_->statistics.replayedOperations;
+	result_ = scope_->trace.consumeOperation();
 	return result_;
 }
 
 inline TypedValueRef& NirTracer::followTo(uint32_t operation) {
-	if (!state->explorer.spend() || operation == nir::NONE) [[unlikely]] {
+	if (!scope_->explorer.spend() || operation == nir::NONE) [[unlikely]] {
 		return followNoFurther(operation);
 	}
-	++session_->stats_.replayedOperations;
-	result_ = state->trace.consumeOperation();
+	++session_->statistics.replayedOperations;
+	result_ = scope_->trace.consumeOperation();
 	return result_;
 }
 
@@ -173,27 +179,26 @@ template <typename Operands, typename OnCreation>
 inline TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&& onCreation,
                                                 const OperandConstants& constants) {
 	if (paused_) {
-		++session_->stats_.pausedOperations;
-		return dummyRef_;
+		return skipPaused();
 	}
 	if (isFollowing()) {
 		return follow(operands, constants);
 	}
 	auto tag = recordSnapshot();
-	auto& trace = state->trace;
+	auto& trace = scope_->trace;
 	const auto existing = trace.tags.find(tag);
 	if (existing == nir::NONE) {
 		const auto first = trace.nextId();
 		auto& result = onCreation(tag);
 		// without a snapshot no path gets here again
-		if (session_->checkOperands_ && (tag.getTag() != nullptr || session_->checkPaths_) &&
+		if (session_->options.checkOperands && (tag.getTag() != nullptr || session_->options.checkPaths) &&
 		    first < trace.meta.size()) {
 			trace.meta[first].operands = operands();
 		}
 		return result;
 	}
 	// in its own block the operation is reached by a loop that never ends, which checkTag reports
-	if (session_->checkOperands_ && trace.meta[existing].block != trace.currentBlock()) {
+	if (session_->options.checkOperands && trace.meta[existing].block != trace.currentBlock()) {
 		checkOperands(existing, operands());
 	}
 	trace.checkTag(tag, constants); // merges
@@ -202,19 +207,19 @@ inline TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&
 }
 
 inline void NirTracer::noteSource(uint32_t first) {
-	if (!session_->recordSources_) [[likely]] {
+	if (!session_->options.sourceLocations) [[likely]] {
 		return;
 	}
 	// not the tag of the snapshot, which a function with explicit control flow does not take
-	auto& tags = session_->operationTags_;
+	auto& tags = session_->operationTags;
 	if (tags.size() <= first) {
 		tags.resize(first + 1, nullptr);
 	}
-	tags[first] = state->tagRecorder.createTag();
+	tags[first] = scope_->tagRecorder.createTag();
 }
 
 inline TypedValueRef& NirTracer::finish(uint32_t first, const Snapshot& tag, TypedValueRef result) {
-	state->trace.markOperation(first, &tag, result);
+	scope_->trace.markOperation(first, &tag, result);
 	noteSource(first);
 	result_ = result;
 	return result_;
@@ -225,11 +230,11 @@ inline TypedValueRef& NirTracer::finish(uint32_t first, const Snapshot& tag, uin
 }
 
 inline nir::Ref NirTracer::emit(NOp op, TypeId type, uint8_t flags, uint32_t a, uint32_t b, uint32_t c) {
-	return state->trace.append(nir::Inst {static_cast<uint16_t>(op), static_cast<uint8_t>(type), flags, a, b, c});
+	return scope_->trace.append(nir::Inst {static_cast<uint16_t>(op), static_cast<uint8_t>(type), flags, a, b, c});
 }
 
-inline nir::Ref NirTracer::emitCast(nir::Ref value, uint8_t kind, TypeId to) {
-	return emit(NOp::Cast, to, kind, value);
+inline nir::Ref NirTracer::emitCast(nir::Ref value, nir::CastKind kind, TypeId to) {
+	return emit(NOp::Cast, to, static_cast<uint8_t>(kind), value);
 }
 
 } // namespace nautilus::tracing::nirtrace

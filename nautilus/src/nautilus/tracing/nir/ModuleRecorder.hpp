@@ -2,9 +2,9 @@
 
 #include "nautilus/common/Arena.hpp"
 #include "nautilus/nir/Module.hpp"
-#include "nautilus/options.hpp"
 #include "nautilus/tracing/TracingInterface.hpp"
 #include "nautilus/tracing/nir/NirTracer.hpp"
+#include "nautilus/tracing/nir/TracingSession.hpp"
 #include <cstdint>
 #include <deque>
 #include <optional>
@@ -31,8 +31,7 @@ class ModuleRecorder;
  */
 class FunctionRecorder {
 public:
-	FunctionRecorder(NirTracer& session, nir::Module& module, common::Arena& arena, const engine::Options& options,
-	                 std::span<const Type> parameters);
+	FunctionRecorder(TracingSession& session, std::span<const Type> parameters);
 
 	/// The straight-line operations. A reference that one of them returns is valid until the next call.
 	[[nodiscard]] TracingInterface& operations() {
@@ -93,7 +92,6 @@ private:
 
 	FlatTrace trace_;
 	TagRecorder tagRecorder_;
-	PathExplorer explorer_;
 	NirTracer tracer_;
 	std::vector<TypedValueRef> parameters_;
 	std::vector<Construct> open_;
@@ -166,9 +164,8 @@ private:
 		std::string name;
 		bool exported;
 		FunctionRecorder recorder;
-		Entry(std::string name, bool exported, NirTracer& session, nir::Module& module, common::Arena& arena,
-		      const engine::Options& options, std::span<const Type> parameters)
-		    : name(std::move(name)), exported(exported), recorder(session, module, arena, options, parameters) {
+		Entry(std::string name, bool exported, TracingSession& session, std::span<const Type> parameters)
+		    : name(std::move(name)), exported(exported), recorder(session, parameters) {
 		}
 	};
 	/// Records a call of @p callee. One that @p mayThrow names @p captureThunk, or NONE if it needs none.
@@ -178,9 +175,7 @@ private:
 	void inferNoUnwind();
 
 	common::Arena arena_;
-	engine::Options options_;
-	/// Holds what the functions share: the module, its callees and the counters.
-	NirTracer session_;
+	TracingSession session_ {arena_};
 	std::deque<Entry> functions_;
 	std::unordered_map<const FunctionRecorder*, uint32_t> indexOf_;
 };

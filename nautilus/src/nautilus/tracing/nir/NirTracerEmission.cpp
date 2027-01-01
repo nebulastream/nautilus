@@ -244,7 +244,7 @@ bool emitInLayoutOrder(nir::Module& module, FlatTrace& trace, WriteScratch& scra
 
 } // namespace
 
-void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& name, FlatTrace& trace, bool exported) {
+void TracingSession::emitFunction(uint32_t index, const std::string& name, FlatTrace& trace, bool exported) {
 	auto& scratch = writeScratch();
 	layoutBlocks(trace, scratch);
 	const auto& newBlockId = scratch.newBlockId;
@@ -314,7 +314,7 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 		const auto extraBefore = module.extra.size();
 		if (emitInLayoutOrder(module, trace, scratch, b, paramTypes)) {
 			b.endFunction();
-			if (debugInfo || sourceLocations) {
+			if (options.debugInfo || options.sourceLocations) {
 				emitDebugData(index, trace, scratch.order, {});
 			}
 			scratch.trim();
@@ -491,14 +491,14 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 		b.appendPreSSABlock(blockInsts, trace.blocks[order[i]].loop);
 	}
 	b.endFunction();
-	if (debugInfo || sourceLocations) {
+	if (options.debugInfo || options.sourceLocations) {
 		emitDebugData(index, trace, scratch.order, hoisted);
 	}
 	scratch.trim();
 }
 
-void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& trace, const std::vector<uint32_t>& order,
-                                            std::span<const uint8_t> hoisted) {
+void TracingSession::emitDebugData(uint32_t index, const FlatTrace& trace, const std::vector<uint32_t>& order,
+                                   std::span<const uint8_t> hoisted) {
 	const auto location = [&](const SourceLocation& at) {
 		return at.isKnown() ? module.internDebugLocation(at.file, at.line, at.column) : nir::NONE;
 	};
@@ -510,7 +510,7 @@ void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& tra
 	std::map<std::array<uint32_t, 3>, uint32_t> callSites;
 	// `tracing.sourceLocations` alone records no regions: a module with a region table keeps functions that inlining
 	// would drop, and the option must not change the code.
-	const auto regions = debugInfo ? std::span(trace.regions) : std::span<const FlatRegionSpec>();
+	const auto regions = options.debugInfo ? std::span(trace.regions) : std::span<const FlatRegionSpec>();
 	for (const auto& spec : regions) {
 		nir::RegionRecord record {index, nir::NONE, location(spec.attributes.location),
 		                          spec.parent == NO_FLAT_REGION ? nir::NONE : moduleRegions[spec.parent]};
@@ -524,7 +524,7 @@ void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& tra
 		}
 		moduleRegions.push_back(callSite->second);
 	}
-	if (debugInfo) {
+	if (options.debugInfo) {
 		module.debugFunctions.push_back(nir::DebugFunctionRecord {index, location(currentFunctionLocation), 0, 0});
 	}
 
@@ -534,7 +534,7 @@ void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& tra
 	const auto& fn = module.functions[index];
 	const auto blocks = module.functionBlocks(index);
 	const auto moduleRegion = [&](FlatRegion region) {
-		return region == NO_FLAT_REGION || !debugInfo ? nir::NONE : moduleRegions[region];
+		return region == NO_FLAT_REGION || !options.debugInfo ? nir::NONE : moduleRegions[region];
 	};
 	for (size_t i = 0; i < blocks.size() && i < order.size(); ++i) {
 		// The instructions of a block are, from the end, its records in order (the parameters of the entry block and
@@ -561,58 +561,12 @@ void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& tra
 			for (auto n = instsOf(id); n > 0; --n) {
 				const auto inst = fn.firstInst + module.extra[blocks[i].first + at];
 				module.debugInstRegions[inst] = moduleRegion(trace.regionOfRecord(id));
-				if (sourceLocations) {
+				if (options.sourceLocations) {
 					module.debugInstLocations[inst] = stackOfRecord[id];
 				}
 				++at;
 			}
 		}
-	}
-}
-
-void NirTracer::SessionState::noteSourceStacks(const FlatTrace& trace, const std::vector<const Tag*>& operationTags) {
-	stackOfRecord.assign(trace.recs.size(), nir::NONE);
-	std::unordered_map<const Tag*, uint32_t> known;
-	uint32_t current = nir::NONE;
-	for (uint32_t id = 0; id < trace.recs.size(); ++id) {
-		// an operation is a group of records; what merges add in between belongs to none
-		if ((trace.meta[id].flags & (RecJump | RecConstant)) != 0) {
-			current = nir::NONE;
-		} else if ((trace.meta[id].flags & RecGroup) != 0) {
-			const auto* tag = id < operationTags.size() ? operationTags[id] : nullptr;
-			current = nir::NONE;
-			if (tag != nullptr) {
-				const auto [entry, isNew] = known.try_emplace(tag, static_cast<uint32_t>(sourceStacks.size()));
-				if (isNew) {
-					sourceStacks.push_back(addressesOf(tag));
-				}
-				current = entry->second;
-			}
-		}
-		stackOfRecord[id] = current;
-	}
-}
-
-void NirTracer::SessionState::finish() {
-	for (uint32_t f = 0; f < functionStates.size(); ++f) {
-		if (f >= module.functions.size()) {
-			throw RuntimeException("NIR trace: a function was called but never traced");
-		}
-		module.functions[f].attrs = functionStates[f].attrs;
-		if (functionStates[f].callee != nir::NONE) {
-			auto& callee = module.callees[functionStates[f].callee];
-			callee.signature = module.functions[f].signature;
-			callee.attrs = functionStates[f].attrs;
-		}
-	}
-	// only the signatures of internal callees changed after they were interned, so a module without one keeps the
-	// interning tables the tracer built
-	if (std::any_of(functionStates.begin(), functionStates.end(),
-	                [](const auto& f) { return f.callee != nir::NONE; })) {
-		module.rebuildIndexes();
-	}
-	if (processLocal) {
-		module.module.processToken = nir::currentProcessToken();
 	}
 }
 
