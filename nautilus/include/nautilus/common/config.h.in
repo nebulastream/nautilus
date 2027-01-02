@@ -3,6 +3,7 @@
 #define NAUTILUS_VERSION "@nautilus_VERSION@"
 
 #cmakedefine ENABLE_TRACING
+#cmakedefine ENABLE_IMPLICIT_TRACING
 #cmakedefine ENABLE_LOGGING
 #cmakedefine ENABLE_TBC_BACKEND
 #cmakedefine ENABLE_TBC_JIT

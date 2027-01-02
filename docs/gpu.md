@@ -15,7 +15,7 @@ backends, with tiering and exceptions as everywhere else.
 
 ## Setup
 
-Build with `-DENABLE_GPU_PLUGIN=ON` and link `nautilus::nautilus-gpu`. Building
+Build with `-DENABLE_GPU_PLUGIN=ON` (not available with `ENABLE_IMPLICIT_TRACING=OFF`) and link `nautilus::nautilus-gpu`. Building
 needs no CUDA toolkit and no Xcode project; the libraries are looked up when the
 first kernel is compiled:
 

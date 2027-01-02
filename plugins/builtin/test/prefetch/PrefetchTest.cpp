@@ -4,6 +4,7 @@
 #include "ProgramTest.hpp"
 #include "nautilus/builtin/plugin.hpp"
 #include "nautilus/builtin/prefetch/prefetch.hpp"
+#include "nautilus/control_flow.hpp"
 
 namespace nautilus::testing {
 
@@ -21,30 +22,30 @@ void prefetchOnly(val<const void*> address) {
 template <PrefetchRW RW, PrefetchLocality Locality>
 val<int64_t> sumWithPrefetch(val<int64_t*> data, val<int64_t> count) {
 	val<int64_t> sum = 0;
-	for (val<int64_t> i = 0; i < count; i = i + 1) {
+	For(val<int64_t>(0), count, [&](val<int64_t> i) {
 		prefetch(data + i, RW, Locality);
 		sum = sum + data[i];
-	}
+	});
 	return sum;
 }
 
 /// Same access pattern, relying on prefetch()'s default arguments (Read, High).
 val<int64_t> sumWithDefaultPrefetch(val<int64_t*> data, val<int64_t> count) {
 	val<int64_t> sum = 0;
-	for (val<int64_t> i = 0; i < count; i = i + 1) {
+	For(val<int64_t>(0), count, [&](val<int64_t> i) {
 		prefetch(data + i);
 		sum = sum + data[i];
-	}
+	});
 	return sum;
 }
 
 /// Writes to an array while issuing a write-intent prefetch just before each
 /// store; the stored values must be unaffected by the prefetch hint.
 val<int64_t> fillWithWritePrefetch(val<int64_t*> data, val<int64_t> count) {
-	for (val<int64_t> i = 0; i < count; i = i + 1) {
+	For(val<int64_t>(0), count, [&](val<int64_t> i) {
 		prefetch(data + i, PrefetchRW::Write, PrefetchLocality::Moderate);
 		data[i] = i * 2;
-	}
+	});
 	return count;
 }
 
@@ -54,10 +55,10 @@ val<int64_t> fillWithWritePrefetch(val<int64_t*> data, val<int64_t> count) {
 /// hints never fault.
 val<int64_t> sumWithLookahead(val<int64_t*> data, val<int64_t> count) {
 	val<int64_t> sum = 0;
-	for (val<int64_t> i = 0; i < count; i = i + 1) {
+	For(val<int64_t>(0), count, [&](val<int64_t> i) {
 		prefetch(data + (i + 4096), PrefetchRW::Read, PrefetchLocality::Low);
 		sum = sum + data[i];
-	}
+	});
 	return sum;
 }
 

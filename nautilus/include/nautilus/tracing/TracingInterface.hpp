@@ -31,7 +31,7 @@ namespace nautilus::tracing {
  * as a thread-local pointer, so all operations within a single trace go through the
  * same implementation while different traces can use different ones.
  *
- * The implementation (the NirTracer) is set via setActiveTracer() before
+ * The implementation (an `ExplicitTracer` or `ImplicitTracer`) is set via setActiveTracer() before
  * executing a traced function and cleared afterwards.
  */
 class TracingInterface {
@@ -143,8 +143,10 @@ public:
 	virtual TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
 	                                                const std::function<void()>& fwrapper) = 0;
 
+#ifdef ENABLE_IMPLICIT_TRACING
 	/// Trace a conditional branch. Returns the taken branch direction.
 	virtual bool traceBool(TypedValueRef value, double probability) = 0;
+#endif
 
 	/// Trace the left operand @p left of a `&&` or `||` whose right operand is traced after it: a copy of it, the
 	/// marker, behind which the operations of the right operand are recorded. Without `tracing.shortCircuit`, which is

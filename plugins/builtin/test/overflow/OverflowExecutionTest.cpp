@@ -7,6 +7,7 @@
 #include <nautilus/ModuleImage.hpp>
 #include <nautilus/builtin/overflow/overflow.hpp>
 #include <nautilus/builtin/plugin.hpp>
+#include <nautilus/control_flow.hpp>
 
 namespace {
 using nautilus::val;
@@ -29,11 +30,9 @@ val<bool> checkedWide(val<const void*> a, val<const void*> b, val<void*> out) {
 // The flag feeding control flow (what kernels do: count overflowing rows).
 val<int64_t> countOverflows(val<int64_t*> xs, val<int64_t> n, val<int64_t> factor, val<int64_t*> slot) {
 	val<int64_t> overflows(0);
-	for (val<int64_t> i(0); i < n; i = i + val<int64_t>(1)) {
-		if (builtin::mul_overflow(*(xs + i), factor, slot)) {
-			overflows = overflows + val<int64_t>(1);
-		}
-	}
+	nautilus::For(val<int64_t>(0), n, [&](val<int64_t> i) {
+		nautilus::If(builtin::mul_overflow(*(xs + i), factor, slot), [&] { overflows = overflows + val<int64_t>(1); });
+	});
 	return overflows;
 }
 

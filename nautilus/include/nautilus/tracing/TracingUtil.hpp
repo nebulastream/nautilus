@@ -158,8 +158,10 @@ TypedValueRef& traceTernaryOp(Op op, Type resultType, TypedValueRef first, Typed
 
 TypedValueRef& traceAlloca(size_t size, size_t align);
 
+#ifdef ENABLE_IMPLICIT_TRACING
 /// Traces a boolean branch with an associated taken-probability hint.
 bool traceBool(TypedValueRef value, double probability);
+#endif
 /// The left operand of a `&&` or `||` and the operator itself, see TracingInterface. The first is for a constructor
 /// that also runs outside a trace, like holdCopy; the second is only called while a tracer is active.
 inline CountedRef holdShortCircuit(TypedValueRef left) {
@@ -270,7 +272,7 @@ void traceReturnOperation(Type type, TypedValueRef ref);
 /// see docs/region.md.
 ///
 /// Forced inline so that this dispatch never
-/// shows up as its own stack frame: NirTracer::traceRegion roots a new region scope's
+/// shows up as its own stack frame: ScopeTracer::traceRegion roots a new region scope's
 /// tags at __builtin_return_address(0), which is only call-site-specific if its immediate
 /// caller is region()'s own (per-lambda) instantiation. A real, out-of-line frame for this
 /// forwarder sits at the exact same address for every region() call in the program regardless

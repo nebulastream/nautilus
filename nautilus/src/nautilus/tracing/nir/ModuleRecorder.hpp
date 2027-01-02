@@ -3,7 +3,7 @@
 #include "nautilus/common/Arena.hpp"
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/tracing/TracingInterface.hpp"
-#include "nautilus/tracing/nir/NirTracer.hpp"
+#include "nautilus/tracing/nir/ExplicitTracer.hpp"
 #include "nautilus/tracing/nir/TracingSession.hpp"
 #include <cstdint>
 #include <deque>
@@ -22,9 +22,9 @@ class ModuleRecorder;
  * (docs/plans/nautilus-0.4/09-c-api.md §1.1).
  *
  * This is the foundation of the C API: `If`, `While`, `For`, `Break`, `Continue` and `Return` of
- * `nautilus/control_flow.hpp` without the callable that they run. The operations go through a `NirTracer` whose control
- * flow is explicit, as a C++ function with those constructs is: one pass, no snapshot, no frame walk, no replay. The
- * constructs emit the same records as the C++ ones.
+ * `nautilus/control_flow.hpp` without the callable that they run. The operations go through an `ExplicitTracer`, as
+ * those of a C++ function with those constructs do: one pass, no snapshot, no frame walk, no replay. The constructs
+ * emit the same records as the C++ ones.
  *
  * The recorder does not check its caller: types, scopes and the nesting of the constructs are the C API's to verify.
  * Operations made where control flow cannot get to are dropped (`reachable`).
@@ -92,7 +92,7 @@ private:
 
 	FlatTrace trace_;
 	TagRecorder tagRecorder_;
-	NirTracer tracer_;
+	ExplicitTracer tracer_;
 	std::vector<TypedValueRef> parameters_;
 	std::vector<Construct> open_;
 	/// A call of a function of the module, and where its extra words say what happens if the callee throws.

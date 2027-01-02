@@ -30,6 +30,7 @@ Presets (`CMakePresets.json`) build into `build/<preset>`:
 | `debug` | Debug, no MLIR; tracing behaves differently at -O0 (#450) |
 | `asan`, `tsan` | sanitizers, MLIR included; built with `-O1`, which compiles in about 30% less time than `-O3` |
 | `nocompiler` | `ENABLE_COMPILER=OFF`, interpreted only (a CI leg) |
+| `explicit` | `ENABLE_IMPLICIT_TRACING=OFF`: no native branches on a `val`, as in `wasm` (a step of the CI job `components`) |
 | `bench` | `ENABLE_BENCHMARKS=ON` |
 | `wasm` | Nautilus itself as WebAssembly: the C API and the JavaScript API; needs an activated Emscripten SDK (`docs/wasm-engine.md`) |
 

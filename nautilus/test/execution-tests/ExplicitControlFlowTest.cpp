@@ -11,6 +11,7 @@
 #include "nautilus/control_flow.hpp"
 #include "nautilus/nautilus_function.hpp"
 #include "nautilus/region.hpp"
+#include "nautilus/select.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_std.hpp"
@@ -317,6 +318,7 @@ int64_t cfRegionsInChainRef(int64_t x) {
 	return r;
 }
 
+#ifdef ENABLE_IMPLICIT_TRACING
 // Every function chooses for itself: a native loop calls the explicit one, whose loop calls a native one.
 val<int64_t> cfNativeCallsExplicit(val<int64_t> n) {
 	static auto triangle = NautilusFunction {"cfNativeTriangle", +[](val<int64_t> v) {
@@ -354,6 +356,7 @@ int64_t cfNativeCallsExplicitRef(int64_t n) {
 	}
 	return sum;
 }
+#endif
 
 // the explicit twin of the corpus' chainedIf
 int chainLength = 30;
@@ -626,6 +629,7 @@ int64_t cfAttributedLoopThatNeverRunsRef(int64_t n) {
 
 // ---- native loops that say their attributes in the body -------------------------------------------------------------
 
+#ifdef ENABLE_IMPLICIT_TRACING
 /// A `for`, a `while` in a `for`, a `do` and a loop that says nothing.
 val<int64_t> nativeAnnotatedLoops(val<int64_t> n) {
 	val<int64_t> sum = 0;
@@ -744,6 +748,7 @@ int64_t nativeAnnotatedPlacesRef(int64_t n) {
 	}
 	return sum;
 }
+#endif
 
 /// In the body of an explicit loop the call adds to what the loop was given.
 val<int64_t> annotatedExplicitLoop(val<int64_t> n) {
@@ -844,6 +849,7 @@ TEST_CASE("Explicit control flow: loops with attributes compute what they comput
 }
 
 TEST_CASE("Native loops that say their attributes compute what they compute without", "[explicit-control-flow]") {
+#ifdef ENABLE_IMPLICIT_TRACING
 	SECTION("for, while and do") {
 		checkAgainstOracle(allEngines(), nativeAnnotatedLoops, nativeAnnotatedLoopsRef, {-1, 0, 1, 2, 7, 20});
 	}
@@ -854,6 +860,7 @@ TEST_CASE("Native loops that say their attributes compute what they compute with
 	SECTION("calls in other places") {
 		checkAgainstOracle(allEngines(), nativeAnnotatedPlaces, nativeAnnotatedPlacesRef, {0, 1, 5, 9});
 	}
+#endif
 	SECTION("in the body of an explicit loop") {
 		checkAgainstOracle(allEngines(), annotatedExplicitLoop, annotatedExplicitLoopRef, {0, 3, 4, 11});
 	}
@@ -867,6 +874,7 @@ TEST_CASE("Native loops: what the body says about its loop is in the NIR, with t
 		SKIP("No compilation backend available");
 	}
 	const auto& backend = engines.front();
+#ifdef ENABLE_IMPLICIT_TRACING
 	SECTION("for, while and do have their own, and a loop that says nothing has none") {
 		const auto nir = nirOf(nativeAnnotatedLoops, backend);
 		INFO(nir);
@@ -884,6 +892,7 @@ TEST_CASE("Native loops: what the body says about its loop is in the NIR, with t
 		INFO(nir);
 		CHECK(loopLabels(nir) == std::vector<std::string> {"loop(nooverlap, unroll 3)"});
 	}
+#endif
 	SECTION("a call in an explicit loop adds to what the loop was given") {
 		const auto nir = nirOf(annotatedExplicitLoop, backend);
 		INFO(nir);
@@ -964,9 +973,11 @@ TEST_CASE("Explicit control flow with regions, and with functions that use nativ
 	SECTION("a region() inside every arm of a chain") {
 		checkAgainstOracle(allEngines(), cfRegionsInChain, cfRegionsInChainRef, {-1, 0, 1, 4, 9, 13, 19, 20, 100});
 	}
+#ifdef ENABLE_IMPLICIT_TRACING
 	SECTION("a native function that calls an explicit one that calls a native one") {
 		checkAgainstOracle(allEngines(), cfNativeCallsExplicit, cfNativeCallsExplicitRef, {0, 1, 5, 12});
 	}
+#endif
 }
 
 TEST_CASE("Explicit control flow: owned values die on the exit path", "[explicit-control-flow]") {
@@ -1054,11 +1065,7 @@ val<Color> cfReturnEnum(val<int64_t> x) {
 // the interpreter cannot register a function that returns an enum, so it is called from one that does not
 val<int64_t> cfCallsReturnEnum(val<int64_t> x) {
 	static auto callee = NautilusFunction {"cfReturnEnum", cfReturnEnum};
-	val<int64_t> r = 1;
-	if (callee(x) == Color::Blue) {
-		r = 200;
-	}
-	return r;
+	return select(callee(x) == Color::Blue, val<int64_t>(200), val<int64_t>(1));
 }
 
 val<int32_t*> cfReturnPointer(val<int32_t*> values) {
@@ -1207,6 +1214,7 @@ TEST_CASE("Explicit control flow traces in one pass", "[explicit-control-flow][s
 	}
 }
 
+#ifdef ENABLE_IMPLICIT_TRACING // a build without it takes snapshots as in the next test
 TEST_CASE("Explicit control flow: snapshots are one per construct and per operation outside constructs",
           "[explicit-control-flow][statistics]") {
 	auto snapshotsOf = [&](const std::string& name, auto function) {
@@ -1253,6 +1261,7 @@ TEST_CASE("Explicit control flow: snapshots are one per construct and per operat
 		}
 	}
 }
+#endif
 
 TEST_CASE("Explicit control flow: required, the same code is recorded with a snapshot per construct",
           "[explicit-control-flow][statistics]") {
@@ -1292,6 +1301,7 @@ TEST_CASE("Explicit control flow: required, the same code is recorded with a sna
 	}
 }
 
+#ifdef ENABLE_IMPLICIT_TRACING
 TEST_CASE("Explicit control flow: the explicit twin is traced in fewer passes than the implicit chain",
           "[explicit-control-flow][statistics]") {
 	const auto engines = tracedEngines();
@@ -1321,6 +1331,7 @@ TEST_CASE("Explicit control flow: the explicit twin is traced in fewer passes th
 	CHECK(counter(*explicitStats, "tracing.replayedOperations") == 0);
 	chainLength = 30;
 }
+#endif
 #endif
 
 } // namespace nautilus::engine

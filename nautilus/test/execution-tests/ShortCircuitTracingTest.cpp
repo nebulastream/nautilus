@@ -1,4 +1,4 @@
-// How the tracer records `&&` and `||` (NirTracer::traceShortCircuitEnd): in the pass that reaches them, as a branch
+// How the tracer records `&&` and `||` (ScopeTracer::recordShortCircuitEnd): in the pass that reaches them, as a branch
 // where the right operand has to be skipped and as an `and` or `or` where it does not. What the compiled code computes
 // is in program-tests/ShortCircuitTest.cpp.
 

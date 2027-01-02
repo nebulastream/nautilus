@@ -335,6 +335,8 @@ public:
 	/// Explicit: conditions (`if`, `while`, `for`, `!`, `&&`, `||`, `?:`) convert as before, every other conversion
 	/// needs a `static_cast<bool>`. An unintended conversion to bool is probably a bug.
 	///
+	/// Deleted in a build without ENABLE_IMPLICIT_TRACING, whose control flow is that of nautilus/control_flow.hpp.
+	///
 	/// # Example
 	/// ```cpp
 	/// val<bool> condition = x > y;
@@ -343,6 +345,9 @@ public:
 	/// }
 	/// bool b = condition; // does not compile
 	/// ```
+#ifndef ENABLE_IMPLICIT_TRACING
+	explicit operator bool() const = delete; // this build has no native branches on a val: use If, While, For or select
+#else
 	explicit operator bool() const {
 #ifdef ENABLE_TRACING
 		if SHOULD_TRACE () {
@@ -352,6 +357,7 @@ public:
 #endif
 		return value;
 	}
+#endif
 
 	/// Sets the probability hint for branch prediction optimization.
 	///

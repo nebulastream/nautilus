@@ -35,17 +35,25 @@ if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif ()
 
 # nautilus_add_test(<target> SOURCES <file>... [LIBRARIES <library>...] [DEFINITIONS <definition>...]
-#                   [INCLUDES <directory>...] [TEST_PREFIX <prefix>] [TEST_SPEC <spec>...] [INLINE] [C_API])
+#                   [INCLUDES <directory>...] [TEST_PREFIX <prefix>] [TEST_SPEC <spec>...] [INLINE] [C_API]
+#                   [EXPLICIT <file>...])
 # A test executable on the harness, with every test case of it as a test of ctest. The plugins use it too: the
 # reference files of their programs are in data/ next to the CMakeLists.txt.
 #   INLINE    compiles it with the pass of the inlining plugin
 #   C_API     adds CApiTest.cpp and CApiHeader.c, which proves that the header of the plugin is C11
+#   EXPLICIT  the sources without a native branch on a val, the only ones in a build with ENABLE_IMPLICIT_TRACING=OFF;
+#             without it that build has all of them
 # Every test has a build id: an image names the native functions of a program by it, and a native payload is used by
 # the build that made it only, which is recognised by it (07 §2.2, §3). The stages `image` and `artifact` of a
 # PROGRAM_TEST need both.
 function(nautilus_add_test target)
     cmake_parse_arguments(PARSE_ARGV 1 TEST "INLINE;C_API" "TEST_PREFIX"
-            "SOURCES;LIBRARIES;DEFINITIONS;INCLUDES;TEST_SPEC")
+            "SOURCES;LIBRARIES;DEFINITIONS;INCLUDES;TEST_SPEC;EXPLICIT")
+    if (TEST_EXPLICIT AND NOT ENABLE_IMPLICIT_TRACING)
+        set(explicit ${TEST_SOURCES})
+        list(REMOVE_ITEM explicit ${TEST_EXPLICIT})
+        list(REMOVE_ITEM TEST_SOURCES ${explicit})
+    endif ()
     add_executable(${target} ${TEST_SOURCES})
     target_link_libraries(${target} PRIVATE nautilus-test-harness nautilus-test-temporary-directory
             nautilus-test-check-paths nautilus-sanitizer-suppressions ${TEST_LIBRARIES})
@@ -84,7 +92,9 @@ if (ENABLE_TRACING)
     add_subdirectory(tracing-tests)
 endif ()
 add_subdirectory(val-tests)
-add_subdirectory(api-compat)
+if (ENABLE_IMPLICIT_TRACING)
+    add_subdirectory(api-compat) # the API of 0.3, whose control flow is native
+endif ()
 add_subdirectory(nir-tests)
 add_subdirectory(extension-tests)
 add_subdirectory(pass-tests)

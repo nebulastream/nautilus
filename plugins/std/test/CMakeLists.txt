@@ -12,4 +12,15 @@ nautilus_add_test(nautilus-std-tests INLINE LIBRARIES nautilus-std SOURCES
         STDProxyTest.cpp
         StringTest.cpp
         VectorTest.cpp
+        EXPLICIT
+        AtomicTest.cpp
+        BitIntrinsicRegistrationTest.cpp
+        BitIntrinsicTest.cpp
+        MathAtomicIntrinsicRegistrationTest.cpp
+        MathEdgeCaseTest.cpp
+        MathIntrinsicTest.cpp
+        MemoryIntrinsicTest.cpp
+        OstreamTest.cpp
+        PayloadTest.cpp
+        STDProxyTest.cpp
 )

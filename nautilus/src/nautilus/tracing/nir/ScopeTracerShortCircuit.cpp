@@ -1,6 +1,6 @@
-#include "nautilus/tracing/nir/NirTracerParts.hpp"
+#include "nautilus/tracing/nir/ScopeTracerParts.hpp"
 
-// The tracer: `&&` and `||`.
+// What the two tracers share: `&&` and `||`.
 //
 // The operators of `val<T>` are overloads, so C++ evaluates both operands while it traces; what must not happen is that
 // the compiled code does. The left operand tells the tracer when it is done (`traceShortCircuit`, a copy of it: the
@@ -19,7 +19,7 @@ namespace {
 constexpr uint32_t MAX_SPECULATED_RECORDS = 8;
 } // namespace
 
-bool NirTracer::speculatesShortCircuit(uint32_t marker) const {
+bool ScopeTracer::speculatesShortCircuit(uint32_t marker) const {
 	const auto& trace = scope_->trace;
 	const auto next = trace.nextId();
 	if (marker == 0 || marker >= next || trace.recs[marker].op != static_cast<uint16_t>(NOp::Var)) {
@@ -54,45 +54,14 @@ bool NirTracer::speculatesShortCircuit(uint32_t marker) const {
 	return true;
 }
 
-TypedValueRef& NirTracer::traceShortCircuit(TypedValueRef left) {
-	if (paused_) {
-		return skipPaused();
-	}
-	if (!session_->options.shortCircuit) {
-		// the operator is the `and` or `or` of both operands, and the left one needs no mark
-		result_ = left;
-		return result_;
-	}
-	// A snapshot, like any operation: a path that reaches the operator again merges here, in front of the branch.
-	auto& result = traceOperation([&] { return operandsOf(ASSIGN, left); },
-	                              [&](Snapshot& tag) -> TypedValueRef& {
-		                              const auto first = scope_->trace.nextId();
-		                              const auto id = emit(NOp::Var, TypeId::Bool, 0, left.ref);
-		                              return finish(first, tag, id, Type::b);
-	                              });
-	if (!paused_ && isFollowing()) {
-		scope_->trace.enterShortCircuit();
-	}
-	return result;
-}
-
-TypedValueRef& NirTracer::traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right, double probability) {
-	if (paused_) {
-		return skipPaused();
-	}
-	if (!session_->options.shortCircuit) {
-		return traceBinaryOp(op, Type::b, marker, right);
-	}
-	const auto operands = [&] {
-		return operandsOf(op, marker, right);
-	};
-	if (isFollowing()) {
-		return follow(operands);
-	}
-	// No snapshot: the marker has one. A path that records here came past the marker without a merge, so this is
-	// either the first time the operator is recorded or another path through a right operand with a native branch, and
-	// neither could merge here. That leaves the operator at one snapshot, which is what an `and` costs.
+TypedValueRef& ScopeTracer::recordShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right,
+                                                  double probability) {
+	// No snapshot: the marker has one, if any operation has. A path that records here came past the marker without a
+	// merge, so this is either the first time the operator is recorded or another path through a right operand with a
+	// native branch, and neither could merge here. That leaves the operator at one snapshot, which is what an `and`
+	// costs.
 	const Snapshot untagged;
+	const auto operands = operandsOf(op, marker, right);
 	auto& trace = scope_->trace;
 	if (speculatesShortCircuit(marker.ref)) {
 		const auto first = trace.nextId();
@@ -102,7 +71,7 @@ TypedValueRef& NirTracer::traceShortCircuitEnd(Op op, TypedValueRef marker, Type
 		        ? trace.recs[marker.ref].a
 		        : marker.ref;
 		const auto id = emit(op == AND ? NOp::And : NOp::Or, TypeId::Bool, 0, left, right.ref);
-		trace.meta[id].operands = operands();
+		trace.meta[id].operands = operands;
 		return finish(first, untagged, id, Type::b);
 	}
 	// The marker is the variable of the result: the left operand where the right one is skipped. A right operand with
@@ -112,7 +81,7 @@ TypedValueRef& NirTracer::traceShortCircuitEnd(Op op, TypedValueRef marker, Type
 	const auto join = split ? trace.splitShortCircuit(marker.ref, op == AND, probabilityWord(probability)) : 0;
 	const auto first = trace.nextId();
 	emit(NOp::Assign, TypeId::Void, 0, marker.ref, right.ref);
-	trace.meta[first].operands = operands();
+	trace.meta[first].operands = operands;
 	finish(first, untagged, TypedValueRef(marker.ref, Type::b));
 	if (split) {
 		++session_->statistics.shortCircuits;

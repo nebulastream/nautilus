@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/config.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -89,6 +90,13 @@ inline size_t getStaticVarValue(const StaticVarHolder& holder) {
  * removing the malloc/free pair that the map's insert/erase pair cost per traced value.
  */
 class AliveVariableHash {
+#ifdef ENABLE_IMPLICIT_TRACING
+	static constexpr bool INCREMENTAL = true;
+#else
+	// Only a function with native branches has a snapshot per operation. Without them the hash is hardly ever asked
+	// for, and keeping it up to date would be most of what an update costs in the code of the user.
+	static constexpr bool INCREMENTAL = false;
+#endif
 	static constexpr uint64_t HASH_MULTIPLIER = 0x9e3779b97f4a7c15; // Golden ratio constant for good mixing
 
 	/// What one reference to @p id adds to the hash. Two sets of references with the same hash are one state for the
@@ -118,7 +126,9 @@ class AliveVariableHash {
 	}
 
 	void add(uint32_t id) noexcept {
-		alive_hash += mix(id);
+		if constexpr (INCREMENTAL) {
+			alive_hash += mix(id);
+		}
 		aliveCount += counts[id]++ == 0;
 	}
 
@@ -160,7 +170,9 @@ public:
 		if (id >= top || counts[id] == 0) {
 			return false;
 		}
-		alive_hash -= mix(id);
+		if constexpr (INCREMENTAL) {
+			alive_hash -= mix(id);
+		}
 		aliveCount -= --counts[id] == 0;
 		return true;
 	}
@@ -188,11 +200,16 @@ public:
 	 *
 	 * The hash reflects both which variables have non-zero reference counts and the
 	 * magnitude of those counts. This value is maintained incrementally and can be
-	 * retrieved in O(1) time.
+	 * retrieved in O(1) time, except in a build without ENABLE_IMPLICIT_TRACING, which computes the same value here.
 	 *
 	 * @return 64-bit hash value representing current variable state
 	 */
 	inline uint64_t hash() const noexcept {
+		if constexpr (!INCREMENTAL) {
+			uint64_t sum = 0;
+			forEachAlive([&sum](uint32_t id, uint32_t count) { sum += mix(id) * count; });
+			return sum;
+		}
 		return alive_hash;
 	}
 

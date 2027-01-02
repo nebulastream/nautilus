@@ -14,7 +14,8 @@ halves:
 | If it is wrong | undefined behavior | slower code for a while, the same result |
 | Cost | none | a guard: one compare and a predicted branch |
 
-Link `nautilus-specialization` (`ENABLE_SPECIALIZATION_PLUGIN`, on by default). For the assumptions on the MLIR
+Link `nautilus-specialization` (`ENABLE_SPECIALIZATION_PLUGIN`, on by default; not available with
+`ENABLE_IMPLICIT_TRACING=OFF`). For the assumptions on the MLIR
 backend, include `nautilus/specialization/plugin.hpp` in one file of the program.
 
 - [Assumptions](#assumptions)

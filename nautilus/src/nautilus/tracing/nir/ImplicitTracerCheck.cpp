@@ -1,5 +1,6 @@
-#include "nautilus/tracing/nir/NirTracerParts.hpp"
+#include "nautilus/tracing/nir/ImplicitTracer.hpp"
 #include "nautilus/tracing/nir/PathPlan.hpp"
+#include "nautilus/tracing/nir/ScopeTracerParts.hpp"
 
 // `tracing.checkPaths`: runs a recorded function again on paths through its recording (`PathPlan`) and compares every
 // step. The passes that record go on behind a construct or region with the C++ state that its last pass left; here its
@@ -26,8 +27,9 @@ struct CheckedLoopExit {
 };
 } // namespace
 
-void NirTracer::checkPaths(std::function<void()>& body) {
-	auto& trace = scope_->trace;
+void ImplicitTracer::checkFunction(TracingSession& session, ReplayTrace& trace, std::function<void()>& body) {
+	const FunctionScope function(*this, session, trace);
+	startScope(nullptr);
 	PathCheck check(trace);
 	check_ = &check;
 	trace.pathConstants = &check.constants;
@@ -40,11 +42,10 @@ void NirTracer::checkPaths(std::function<void()>& body) {
 	auto stats = session_->statistics;
 	while (check.plan.startPath()) {
 		++stats.checkedPaths;
-		trace.setCurrentBlock(0);
-		resume();
+		startPass(0);
 		check.constants.clear();
 		check.entered = nir::NONE;
-		scope_->explorer.followAll(2 * trace.recs.size());
+		explorer_->followAll(2 * trace.recs.size());
 		try {
 			body();
 		} catch (const LeaveBody&) {
@@ -55,11 +56,15 @@ void NirTracer::checkPaths(std::function<void()>& body) {
 	session_->statistics = stats;
 }
 
-void NirTracer::runChecked(std::function<void()>& body, ScopeKind kind) {
+void ImplicitTracer::runChecked(std::function<void()>& body, ScopeKind kind) {
 	try {
 		// a scope of its own as when it was recorded: the traced code can ask for the active tracer (SpeculationScope)
-		ChildScope child(*this, Scope {kind, scope_->tagRecorder, scope_->trace, scope_->explorer});
-		child->activeDestructors_ = activeDestructors_;
+		auto& tracer = implicitChild();
+		ChildScope child(*this, tracer, Scope {kind, scope_->tagRecorder, recording()});
+		tracer.startScope(explorer_);
+		tracer.check_ = check_;
+		const OnExit endCheck([&] { tracer.check_ = nullptr; });
+		tracer.activeDestructors_ = activeDestructors_;
 		body();
 		child.takeDestructors();
 	} catch (...) {
@@ -68,8 +73,8 @@ void NirTracer::runChecked(std::function<void()>& body, ScopeKind kind) {
 	}
 }
 
-bool NirTracer::checkedBranch(const TypedValueRef& condition) {
-	auto& trace = scope_->trace;
+bool ImplicitTracer::checkedBranch(const TypedValueRef& condition) {
+	auto& trace = recording();
 	if (!trace.atBranch()) {
 		leaveRecording("a branch");
 	}
@@ -83,17 +88,17 @@ bool NirTracer::checkedBranch(const TypedValueRef& condition) {
 	}
 	const bool taken = direction == PathPlan::Direction::True;
 	check_->entered = nir::NONE;
-	scope_->explorer.followAll(2 * trace.recs.size());
-	trace.setCurrentBlock(taken ? branch.b : trace.conds[branch.c].falseBlock);
+	explorer_->followAll(2 * trace.recs.size());
+	trace.enterBlock(taken ? branch.b : trace.conds[branch.c].falseBlock);
 	return taken;
 }
 
-void NirTracer::checkLoopCondition(const TypedValueRef& condition) {
+void ImplicitTracer::checkLoopCondition(const TypedValueRef& condition) {
 	check_->condition = checkedBranch(condition);
 }
 
-uint32_t NirTracer::enterChecked(FlatBlock::Scope scope, const char* what) {
-	auto& trace = scope_->trace;
+uint32_t ImplicitTracer::enterChecked(FlatBlock::Scope scope, const char* what) {
+	auto& trace = recording();
 	if (!trace.seekBlock(
 	        [&](uint32_t block) { return trace.blocks[block].scope == scope && block != check_->entered; })) {
 		leaveRecording(what);
@@ -101,31 +106,32 @@ uint32_t NirTracer::enterChecked(FlatBlock::Scope scope, const char* what) {
 	return check_->entered = trace.currentBlock();
 }
 
-void NirTracer::arriveAt(uint32_t target, const char* what) {
-	if (target == nir::NONE || !scope_->trace.seekBlock([&](uint32_t block) { return block == target; })) {
+void ImplicitTracer::arriveAt(uint32_t target, const char* what) {
+	if (target == nir::NONE || !recording().seekBlock([&](uint32_t block) { return block == target; })) {
 		leaveRecording(what);
 	}
 	check_->entered = target;
 }
 
-void NirTracer::checkIf(const TypedValueRef& condition, std::function<void()>& thenArm,
-                        std::function<void()>& elseArm) {
+void ImplicitTracer::checkIf(const TypedValueRef& condition, std::function<void()>& thenArm,
+                             std::function<void()>& elseArm) {
 	const auto entry = enterChecked(FlatBlock::Scope::If, "an If()");
-	const auto exit = scope_->trace.blocks[entry].scopeExit;
+	const auto exit = recording().blocks[entry].scopeExit;
 	runChecked(checkedBranch(condition) ? thenArm : elseArm, ScopeKind::Arm);
 	arriveAt(exit, "the end of an arm");
 }
 
-void NirTracer::checkRegion(std::function<void()>& body) {
+void ImplicitTracer::checkRegion(std::function<void()>& body) {
 	const auto entry = enterChecked(FlatBlock::Scope::Region, "a region()");
-	const auto exit = scope_->trace.blocks[entry].scopeExit;
+	const auto exit = recording().blocks[entry].scopeExit;
 	runChecked(body, ScopeKind::Region);
 	arriveAt(exit, "the end of a region()");
 }
 
-void NirTracer::checkLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step) {
+void ImplicitTracer::checkLoop(std::function<void()>& header, std::function<void()>& body,
+                               std::function<void()>* step) {
 	const auto entry = enterChecked(FlatBlock::Scope::Loop, "a loop");
-	const auto exit = scope_->trace.blocks[entry].scopeExit;
+	const auto exit = recording().blocks[entry].scopeExit;
 	for (;;) {
 		runChecked(header, ScopeKind::LoopHeader);
 		if (!check_->condition) {
@@ -150,10 +156,10 @@ void NirTracer::checkLoop(std::function<void()>& header, std::function<void()>& 
 	}
 }
 
-void NirTracer::checkUnrolledLoop(std::function<bool()>& condition, std::function<void()>& body,
-                                  std::function<void()>& step) {
+void ImplicitTracer::checkUnrolledLoop(std::function<bool()>& condition, std::function<void()>& body,
+                                       std::function<void()>& step) {
 	const auto entry = enterChecked(FlatBlock::Scope::UnrolledLoop, "an unrolled loop");
-	const auto exit = scope_->trace.blocks[entry].scopeExit;
+	const auto exit = recording().blocks[entry].scopeExit;
 	for (; condition(); step()) {
 		try {
 			runChecked(body, ScopeKind::LoopBody);
@@ -170,19 +176,19 @@ void NirTracer::checkUnrolledLoop(std::function<bool()>& condition, std::functio
 	arriveAt(exit, "the end of an unrolled loop");
 }
 
-void NirTracer::checkLoopExit(bool isBreak) {
-	scope_->trace.passExitDestructors();
+void ImplicitTracer::checkLoopExit(bool isBreak) {
+	recording().passExitDestructors();
 	pause();
 	throw CheckedLoopExit {isBreak};
 }
 
-void NirTracer::checkReturn(const TypedValueRef& ref) {
-	scope_->trace.passExitDestructors();
-	const auto ahead = scope_->trace.recordAhead();
-	if (ahead == nir::NONE || scope_->trace.recs[ahead].op != static_cast<uint16_t>(NOp::Ret)) {
+void ImplicitTracer::checkReturn(const TypedValueRef& ref) {
+	recording().passExitDestructors();
+	const auto ahead = recording().recordAhead();
+	if (ahead == nir::NONE || recording().recs[ahead].op != static_cast<uint16_t>(NOp::Ret)) {
 		leaveRecording("the end of the function");
 	}
-	const auto recorded = scope_->trace.recs[ahead].a;
+	const auto recorded = recording().recs[ahead].a;
 	if (ref.type != Type::v && recorded != nir::NONE && !nir::isConstRef(ref.ref) && !nir::isConstRef(recorded) &&
 	    recorded != ref.ref) {
 		leaveRecording("another result");

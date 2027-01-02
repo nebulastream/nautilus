@@ -4,4 +4,7 @@ nautilus_add_test(nautilus-value-tests SOURCES
         ValIntrospectionTest.cpp
         CompilationStatisticsTest.cpp
         ValueConversionTest.cpp
+        EXPLICIT
+        ValIntrospectionTest.cpp
+        CompilationStatisticsTest.cpp
 )

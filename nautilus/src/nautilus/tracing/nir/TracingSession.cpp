@@ -27,9 +27,10 @@ TracerOptions::TracerOptions(const engine::Options& options)
     : continueAfterMerge(options.getOptionOrDefault("tracing.continueAfterMerge", true)),
       unwindPausedPasses(options.getOptionOrDefault("tracing.unwindPausedPasses", false)),
       checkOperands(options.getOptionOrDefault("tracing.checkOperands", true)),
-      checkPaths(checkOperands && options.getOptionOrDefault("tracing.checkPaths", checksPathsByDefault())),
+      checkPaths(IMPLICIT_TRACING && checkOperands &&
+                 options.getOptionOrDefault("tracing.checkPaths", checksPathsByDefault())),
       shortCircuit(options.getOptionOrDefault("tracing.shortCircuit", false)),
-      requireExplicit(options.getOptionOrDefault("tracing.requireExplicitControlFlow", false)),
+      requireExplicit(!IMPLICIT_TRACING || options.getOptionOrDefault("tracing.requireExplicitControlFlow", false)),
       copySites(options.getOptionOrDefault("dump.copySites", false)),
       sourceLocations(options.getOptionOrDefault("tracing.sourceLocations", false)),
       maxPasses(static_cast<uint64_t>(options.getOptionOrDefault("tracing.diagnostics.maxPasses", 256))),
@@ -53,7 +54,7 @@ TracingSession::TracingSession(const engine::Options& engineOptions, common::Are
 void TracingSession::startFunction(const compiler::CompilableFunction& function) {
 	currentFunctionName = function.getName();
 	currentFunctionLocation = function.getLocation();
-	controlFlow = options.requireExplicit ? ControlFlow::Explicit : ControlFlow::Undecided;
+	controlFlow = ControlFlow::Undecided;
 	firstConstruct = nullptr;
 	loops.clear();
 	operationTags.clear();
@@ -139,6 +140,13 @@ TracingDiagnostic TracingSession::makeDiagnostic(const char* code, std::string t
 		locate(currentFunctionLocation);
 	}
 	return diagnostic;
+}
+
+void TracingSession::fail(const char* code, std::string title, std::string message, std::string hint,
+                          const SourceLocation* at, const Tag* tag) const {
+	const auto diagnostic = makeDiagnostic(code, std::move(title), std::move(message), std::move(hint), at, tag);
+	reportDiagnostic(diagnostic, options.diagnostics);
+	throw RuntimeException(diagnostic.toText());
 }
 
 std::string TracingSession::describeCurrentFunction() const {

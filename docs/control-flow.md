@@ -464,3 +464,15 @@ auto compiled = module.compile(); // throws
 
 The functions that the module calls (`NautilusFunction`) are traced with it and checked too. The operations in front of the
 first construct, and functions without any control flow, are then recorded without snapshots as well.
+
+### A build with explicit control flow only
+
+With the CMake option `ENABLE_IMPLICIT_TRACING=OFF`, Nautilus has no support for native branches at all. The compiler
+then finds them, not `NAUT-T010`: `val<bool>` has no conversion to `bool`, so `if (x > 0)` on a `val` does not compile.
+`If`, `While`, `For`, `select`, `&&`, `||` and `!` work as before, and so do loops over C++ values such as a `static_val`.
+
+The tracer is built without the part that explores branches. Use the option for a library whose functions all come from
+the [C API](c-api.md), which has explicit control flow anyway, or for a code base that does not want native branches.
+Code in headers has to follow the rule too. The [specialization](specialization.md) and [GPU](gpu.md) plugins
+branch natively, so they are not available in such a build. The options `tracing.continueAfterMerge`,
+`tracing.unwindPausedPasses`, `tracing.checkOperands` and `tracing.checkPaths` have no effect.

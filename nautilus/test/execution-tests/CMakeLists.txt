@@ -66,7 +66,26 @@ if (ENABLE_MLIR_BACKEND)
             PerfJitDumpExecutionTest.cpp)
 endif ()
 
-nautilus_add_test(nautilus-execution-tests SOURCES ${NAUTILUS_EXECUTION_TEST_SOURCES})
+nautilus_add_test(nautilus-execution-tests SOURCES ${NAUTILUS_EXECUTION_TEST_SOURCES}
+        EXPLICIT
+        backends/cpp/CPPTempFileTest.cpp
+        backends/tbc/CompilationStatisticsTest.cpp
+        backends/tbc/TBCJitWhiteBoxTest.cpp
+        backends/tbc/TBCNirLoweringShapeTest.cpp
+        BackendLimitsTest.cpp
+        DeclaredEffectsTest.cpp
+        DumpHelperTest.cpp
+        ExplicitControlFlowTest.cpp
+        ExtensionTypeTest.cpp
+        MLIRCodeQualityTest.cpp
+        ModuleExplainTest.cpp
+        ModuleImageTest.cpp
+        ModuleRegistryTest.cpp
+        NoThrowInferenceIntegrationTest.cpp
+        PassPipelineTest.cpp
+        RemovedOptionsTest.cpp
+        TieredCompilationTest.cpp
+)
 # images and artifacts of released versions, which every later build loads (D12, M5.9)
 set_source_files_properties(CompatTest.cpp PROPERTIES COMPILE_DEFINITIONS
         NAUTILUS_COMPAT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../nir-tests/compat")

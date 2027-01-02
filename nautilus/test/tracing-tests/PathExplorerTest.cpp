@@ -1,4 +1,4 @@
-// The order in which the tracer takes the branches of a scope: `PathExplorer` alone, driven as `NirTracer` drives it
+// The order in which the tracer takes the branches of a scope: `PathExplorer` alone, as `ImplicitTracer` drives it
 // (`runScope`, `traceBool`, `followBranch`), with the branches as plain entries of a vector.
 #include "nautilus/tracing/nir/BranchWalk.hpp"
 #include "nautilus/tracing/nir/PathExplorer.hpp"
@@ -15,7 +15,7 @@ using Mode = PathExplorer::Mode;
 
 struct Scope {
 	PathExplorer explorer;
-	std::vector<PathExplorer::CondInfo> conds;
+	std::vector<BranchState> branches;
 
 	explicit Scope(bool continueAfterMerge = false, bool checkOperands = false) {
 		explorer.reset(continueAfterMerge, checkOperands);
@@ -23,19 +23,18 @@ struct Scope {
 
 	/// A branch that the pass meets for the first time: it is recorded and goes to its true side.
 	uint32_t record() {
-		conds.push_back({0, 0});
-		const auto cond = static_cast<uint32_t>(conds.size() - 1);
-		explorer.recorded(conds, cond);
+		const auto cond = static_cast<uint32_t>(branches.size());
+		explorer.recorded(branches, cond);
 		return cond;
 	}
 	bool startPass() {
-		return explorer.startPass(conds);
+		return explorer.startPass(branches);
 	}
 	bool replay(uint32_t cond) {
-		return explorer.replay(conds, cond);
+		return explorer.replay(branches, cond);
 	}
 	bool flip(uint32_t cond) {
-		return explorer.flip(conds, cond);
+		return explorer.flip(branches, cond);
 	}
 };
 
@@ -52,15 +51,15 @@ TEST_CASE("PathExplorer: a branch goes to its true side first and is flipped by 
 	Scope s;
 	REQUIRE(s.startPass());
 	const auto a = s.record();
-	REQUIRE(s.conds[a].decidedBy == nir::NONE);
-	REQUIRE_FALSE(s.conds[a].falseExplored);
+	REQUIRE(s.branches[a].decidedBy == nir::NONE);
+	REQUIRE_FALSE(s.branches[a].falseExplored);
 
 	REQUIRE(s.startPass());
 	REQUIRE(s.explorer.mode() == Mode::Replay);
 	REQUIRE_FALSE(s.replay(a)); // the false side
 	REQUIRE(s.explorer.mode() == Mode::Record);
-	REQUIRE(s.conds[a].falseExplored);
-	REQUIRE_FALSE(s.conds[a].loops);
+	REQUIRE(s.branches[a].falseExplored);
+	REQUIRE_FALSE(s.branches[a].loops);
 
 	REQUIRE_FALSE(s.startPass());
 }
@@ -70,7 +69,7 @@ TEST_CASE("PathExplorer: branches in a row take one pass each if a pass ends at 
 	REQUIRE(s.startPass());
 	const auto a = s.record();
 	const auto b = s.record();
-	REQUIRE(s.conds[b].decidedBy == (a << 1 | 1u)); // reached by the true side of a
+	REQUIRE(s.branches[b].decidedBy == (a << 1 | 1u)); // reached by the true side of a
 
 	// the branch that was recorded first flips first
 	REQUIRE(s.startPass());
@@ -138,12 +137,12 @@ TEST_CASE("PathExplorer: a pass on a route takes its decisions", "[path-explorer
 	REQUIRE_FALSE(s.flip(b));
 	REQUIRE_FALSE(s.explorer.seeksOpenBranch());
 	s.explorer.continueAfterMerge(10);
-	REQUIRE(s.explorer.pass(s.conds, a) == true);
-	REQUIRE_FALSE(s.explorer.pass(s.conds, a).has_value()); // it took both sides
-	s.explorer.setRoute({b << 1, a << 1 | 1});              // the next decision is the last one
-	REQUIRE(s.explorer.pass(s.conds, a) == true);
-	REQUIRE(s.explorer.pass(s.conds, b) == false);
-	REQUIRE_FALSE(s.explorer.pass(s.conds, a).has_value()); // the route is at its end
+	REQUIRE(s.explorer.pass(s.branches, a) == true);
+	REQUIRE_FALSE(s.explorer.pass(s.branches, a).has_value()); // it took both sides
+	s.explorer.setRoute({b << 1, a << 1 | 1});                 // the next decision is the last one
+	REQUIRE(s.explorer.pass(s.branches, a) == true);
+	REQUIRE(s.explorer.pass(s.branches, b) == false);
+	REQUIRE_FALSE(s.explorer.pass(s.branches, a).has_value()); // the route is at its end
 }
 
 TEST_CASE("PathExplorer: a pass that cannot be paused follows on once", "[path-explorer]") {
@@ -201,8 +200,8 @@ TEST_CASE("PathExplorer: a branch in the false side is reached by replaying the 
 	REQUIRE(s.startPass());
 	REQUIRE_FALSE(s.replay(a));
 	const auto c = s.record(); // in the false side of a
-	REQUIRE(s.conds[c].decidedBy == (a << 1 | 0u));
-	REQUIRE(s.conds[c].arm == s.conds[a].falseArm);
+	REQUIRE(s.branches[c].decidedBy == (a << 1 | 0u));
+	REQUIRE(s.branches[c].arm == s.branches[a].falseArm);
 
 	REQUIRE(s.startPass()); // b was recorded before c
 	REQUIRE(s.replay(a));
@@ -222,7 +221,7 @@ TEST_CASE("PathExplorer: a loop is recorded in one pass", "[path-explorer]") {
 	// the body leads back to the condition, which is recorded: the pass goes on and leaves the loop
 	REQUIRE(s.explorer.continueAfterMerge(10));
 	REQUIRE_FALSE(s.flip(condition));
-	REQUIRE(s.conds[condition].loops);
+	REQUIRE(s.branches[condition].loops);
 	REQUIRE_FALSE(s.startPass());
 }
 
@@ -235,9 +234,9 @@ TEST_CASE("PathExplorer: a pass takes each side of a recorded branch once", "[pa
 		REQUIRE(s.startPass());
 		REQUIRE_FALSE(s.replay(a));
 		REQUIRE(s.startPass());
-		REQUIRE(s.explorer.pass(s.conds, a) == true);
-		REQUIRE(s.explorer.pass(s.conds, a) == false);
-		REQUIRE_FALSE(s.explorer.pass(s.conds, a).has_value());
+		REQUIRE(s.explorer.pass(s.branches, a) == true);
+		REQUIRE(s.explorer.pass(s.branches, a) == false);
+		REQUIRE_FALSE(s.explorer.pass(s.branches, a).has_value());
 	}
 	SECTION("the false side first if a branch is open in there: the pass does not come back") {
 		Scope s;
@@ -248,7 +247,7 @@ TEST_CASE("PathExplorer: a pass takes each side of a recorded branch once", "[pa
 		REQUIRE_FALSE(s.replay(a));
 		s.record(); // open, in the false side of a
 		REQUIRE(s.startPass());
-		REQUIRE(s.explorer.pass(s.conds, a) == false);
+		REQUIRE(s.explorer.pass(s.branches, a) == false);
 	}
 	SECTION("a loop runs its body, then ends") {
 		Scope s(true);
@@ -258,8 +257,8 @@ TEST_CASE("PathExplorer: a pass takes each side of a recorded branch once", "[pa
 		REQUIRE(s.explorer.continueAfterMerge(10));
 		REQUIRE_FALSE(s.flip(condition));
 		REQUIRE(s.startPass());
-		REQUIRE(s.explorer.pass(s.conds, condition) == true);
-		REQUIRE(s.explorer.pass(s.conds, condition) == false);
-		REQUIRE_FALSE(s.explorer.pass(s.conds, condition).has_value());
+		REQUIRE(s.explorer.pass(s.branches, condition) == true);
+		REQUIRE(s.explorer.pass(s.branches, condition) == false);
+		REQUIRE_FALSE(s.explorer.pass(s.branches, condition).has_value());
 	}
 }

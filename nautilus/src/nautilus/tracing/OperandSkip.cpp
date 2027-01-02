@@ -84,6 +84,7 @@ public:
 	TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition*, const std::function<void()>&) override {
 		return none(Type::ptr);
 	}
+#ifdef ENABLE_IMPLICIT_TRACING
 	/// Which way a native branch goes does not matter, but a native loop has to end: `while (c)` does with false, and
 	/// `while (true) { if (c) break; }` with true. So it is false at first, and then either.
 	bool traceBool(TypedValueRef, double) override {
@@ -96,6 +97,7 @@ public:
 		random_ ^= random_ << 17;
 		return (random_ & 1) != 0;
 	}
+#endif
 	TypedValueRef& traceShortCircuit(TypedValueRef) override {
 		return none(Type::b);
 	}

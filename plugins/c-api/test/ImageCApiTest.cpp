@@ -2,6 +2,7 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/c/image.h"
+#include "nautilus/select.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -217,10 +218,7 @@ TEST_CASE("C API: an image that the C++ API saved can be called", "[c-api]") {
 	auto module = cpp.createModule();
 	module.registerFunction<val<int64_t>(val<int64_t>, val<float>, val<bool>)>(
 	    "mix", [](val<int64_t> a, val<float> b, val<bool> c) -> val<int64_t> {
-		    if (c) {
-			    return a + static_cast<val<int64_t>>(b);
-		    }
-		    return a;
+		    return select(c, val<int64_t>(a + static_cast<val<int64_t>>(b)), a);
 	    });
 	module.registerFunction<void(val<int32_t*>)>("clear", [](val<int32_t*> p) { *p = 0; });
 	const auto image = saveModule(module.compile());

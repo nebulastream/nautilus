@@ -56,6 +56,12 @@
 			"cacheVariables": { "ENABLE_COMPILER": "OFF" }
 		},
 		{
+			"name": "explicit",
+			"inherits": "base",
+			"displayName": "Explicit control flow only (ENABLE_IMPLICIT_TRACING=OFF), without MLIR, as the CI step",
+			"cacheVariables": { "ENABLE_IMPLICIT_TRACING": "OFF", "ENABLE_MLIR_BACKEND": "OFF", "ENABLE_C_API_SHARED_LIBRARY": "ON" }
+		},
+		{
 			"name": "bench",
 			"inherits": "base",
 			"displayName": "Benchmarks, MLIR included",
@@ -73,6 +79,7 @@
 				"CMAKE_C_FLAGS": "-m64",
 				"CMAKE_CXX_FLAGS": "-m64",
 				"CMAKE_CROSSCOMPILING_EMULATOR": "$env{EMSDK_NODE}",
+				"ENABLE_IMPLICIT_TRACING": "OFF",
 				"ENABLE_LOGGING": "OFF",
 				"ENABLE_STACKTRACE": "OFF",
 				"ENABLE_CACHE_PLUGIN": "OFF",
@@ -93,6 +100,7 @@
 		{ "name": "ubsan", "configurePreset": "ubsan" },
 		{ "name": "tsan", "configurePreset": "tsan" },
 		{ "name": "nocompiler", "configurePreset": "nocompiler" },
+		{ "name": "explicit", "configurePreset": "explicit" },
 		{ "name": "bench", "configurePreset": "bench" },
 		{ "name": "wasm", "configurePreset": "wasm" }
 	],
@@ -110,6 +118,7 @@
 		{ "name": "ubsan", "inherits": "base", "configurePreset": "ubsan" },
 		{ "name": "tsan", "inherits": "base", "configurePreset": "tsan" },
 		{ "name": "nocompiler", "inherits": "base", "configurePreset": "nocompiler" },
+		{ "name": "explicit", "inherits": "base", "configurePreset": "explicit" },
 		{ "name": "wasm", "inherits": "base", "configurePreset": "wasm" }
 	]
 }

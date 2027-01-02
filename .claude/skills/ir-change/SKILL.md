@@ -29,7 +29,7 @@ control). A plugin that needs an operation of its own does not add one here: see
       `Canonicalize.cpp` (`list`, `field`), `VerifierFunction.cpp` (`listLength`), `passes/MutableFunction.cpp`.
 
 **Frontend**
-- [ ] The `val<T>` operator or function that records it, the hook in `tracing/TracingInterface.hpp`, and `NirTracer`
+- [ ] The `val<T>` operator or function that records it, the hook in `tracing/TracingInterface.hpp`, and the tracers
       (`tracing/nir/`; `TypeMapping.cpp` maps the opcodes of `tracing/Operations.hpp`).
 - [ ] `conversion/`: emit it, and fold it where its operands are constants.
 

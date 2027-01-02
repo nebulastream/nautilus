@@ -8,6 +8,7 @@
 #include <nautilus/Engine.hpp>
 #include <nautilus/builtin/int128/int128.hpp>
 #include <nautilus/builtin/plugin.hpp>
+#include <nautilus/control_flow.hpp>
 #include <nautilus/static.hpp>
 #include <utility>
 #include <vector>
@@ -198,15 +199,9 @@ val<int32_t> everyOperation(val<const char*> in, val<uint32_t> amount, val<char*
 	put(((a + I128(0)) ^ I128(0)) - (b - b));
 	put(I128(3) * I128(5) + (I128(7) << val<uint32_t>(65)));
 	val<int32_t> flags = 0;
-	if (a < b) {
-		flags = flags + 1;
-	}
-	if (a == b) {
-		flags = flags + 2;
-	}
-	if (a <= I128(17)) {
-		flags = flags + 4;
-	}
+	nautilus::If(a < b, [&] { flags = flags + 1; });
+	nautilus::If(a == b, [&] { flags = flags + 2; });
+	nautilus::If(a <= I128(17), [&] { flags = flags + 4; });
 	return flags;
 }
 
@@ -262,12 +257,12 @@ val<uint64_t> manyLiveValues(val<uint64_t> x, val<int64_t> rounds) {
 		live.push_back(value * I128(static_cast<int64_t>(i) + 1));
 	}
 	const I128 copy = value;
-	for (val<int64_t> i = 0; i < rounds; i = i + 1) {
+	nautilus::For(val<int64_t>(0), rounds, [&](val<int64_t>) {
 		I128 swap = live[0];
 		live[0] = live[199];
 		live[199] = swap;
 		value = value + live[0];
-	}
+	});
 	I128 result = copy;
 	for (nautilus::static_val<int> i = 199; i >= 0; --i) {
 		result = result * I128(31) + live[static_cast<size_t>(static_cast<int>(i))];

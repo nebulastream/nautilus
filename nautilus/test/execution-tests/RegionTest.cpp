@@ -979,7 +979,7 @@ TEST_CASE("Region Compiler Test", "[region]") {
 }
 
 // Every way a value created inside a region body can outlive it. The tracer rejects all
-// of them; see NirTracer::traceScopeExit for why it cannot do anything else. What is
+// of them; see ImplicitTracer::leaveScope for why it cannot do anything else. What is
 // pinned here is that each is *diagnosed* -- an exception naming region(), not a crash
 // and not a silently wrong trace.
 //

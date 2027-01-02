@@ -7,13 +7,16 @@ nautilus_add_test(nautilus-simd-tests INLINE C_API LIBRARIES nautilus-simd
         VectorValueTest.cpp
         VectorizeBackendTest.cpp
         VectorizeEngineTest.cpp
+        EXPLICIT
+        VectorOpsBackendTest.cpp
+        VectorizeBackendTest.cpp
 )
 if (ENABLE_MLIR_BACKEND AND ENABLE_LLVM_IR_TEST)
     nautilus_add_test(nautilus-simd-llvm-ir-test INLINE LIBRARIES nautilus-simd SOURCES VectorLLVMIRTest.cpp)
 endif ()
 
 # prints how much faster the vectorized loops are; not a test
-if (ENABLE_TRACING)
+if (ENABLE_TRACING AND ENABLE_IMPLICIT_TRACING)
     add_executable(nautilus-simd-speed VectorSpeed.cpp)
     target_link_libraries(nautilus-simd-speed PRIVATE nautilus-simd)
     target_include_directories(nautilus-simd-speed PRIVATE $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/nautilus/src>)
