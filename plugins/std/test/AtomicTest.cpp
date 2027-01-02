@@ -1,4 +1,5 @@
 #include "ProgramTest.hpp"
+#include "nautilus/control_flow.hpp"
 #include "nautilus/std/atomic.h"
 #include "nautilus/std/plugin.hpp" // so that all tests of this executable use the lowerings of the MLIR backend
 #include <atomic>
@@ -162,10 +163,11 @@ val<uint64_t> freeBitwiseFunction(val<std::atomic<uint64_t>*> p) {
 // Loop of fetch_add to flush out non-RMW lowerings ----------------------------------
 val<int64_t> loopFetchAddFunction(val<std::atomic<int64_t>*> p, val<int64_t> n) {
 	val<int64_t> i = 0;
-	while (i < n) {
-		atomic_fetch_add(p, val<int64_t>(1));
-		i = i + val<int64_t>(1);
-	}
+	While([&] { return i < n; },
+	      [&] {
+		      atomic_fetch_add(p, val<int64_t>(1));
+		      i = i + val<int64_t>(1);
+	      });
 	return atomic_load(p);
 }
 

@@ -13,6 +13,7 @@ nautilus_add_test(nautilus-std-tests INLINE LIBRARIES nautilus-std SOURCES
         StringTest.cpp
         VectorTest.cpp
         EXPLICIT
+        AtomicTest.cpp
         BitIntrinsicRegistrationTest.cpp
         BitIntrinsicTest.cpp
         MathAtomicIntrinsicRegistrationTest.cpp
