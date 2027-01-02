@@ -1,5 +1,6 @@
 #include "nautilus/tracing/nir/ExplicitTracer.hpp"
 #include "nautilus/tracing/nir/TracedOperationsImpl.hpp"
+#include <chrono>
 
 namespace nautilus::tracing::nirtrace {
 
@@ -7,33 +8,26 @@ ExplicitTracer::ExplicitTracer() = default;
 ExplicitTracer::~ExplicitTracer() = default;
 
 void ExplicitTracer::recordFunction(TracingSession& session, FlatTrace& trace, std::function<void()>& body) {
-	session_ = &session;
-	TagRecorder tagRecorder(*session.arena, ++session.lastRecorder);
-	scope_.emplace(Scope {ScopeKind::Function, tagRecorder, trace});
-	const OnExit closeScope([&] { scope_.reset(); });
-	setActiveTracer(this);
+	const FunctionScope function(*this, session, trace);
+	const auto start = std::chrono::steady_clock::now();
 	runScope(body);
+	session.statistics.firstRunMs +=
+	    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 }
 
 void ExplicitTracer::runScope(std::function<void()>& body) {
-	auto& statistics = session_->statistics;
-	const bool isFunction = parent_ == nullptr;
 	scope_->tagRecorder.setRoot(__builtin_frame_address(0), __builtin_return_address(0));
-	++statistics.iterations;
+	++session_->statistics.iterations;
 	scope_->trace.setCurrentBlock(scope_->entryBlock);
 	resume();
-	if (isFunction) {
-		timer_.start(false);
-	}
 	try {
 		body();
 	} catch (const LeaveBody&) {
 		unwindThrown_ = false;
 	}
 	swallowedLeaveBody();
-	if (isFunction) {
-		timer_.stop(statistics);
-	} else if (!paused_ && scope_->kind != ScopeKind::LoopHeader) { // which ended in the branch on the condition
+	// a function ends in its returns, and the header of a loop in the branch on the condition
+	if (!paused_ && scope_->kind != ScopeKind::Function && scope_->kind != ScopeKind::LoopHeader) {
 		requireNothingEscapes();
 		jumpTo(scope_->exitBlock);
 	}
@@ -43,22 +37,20 @@ void ExplicitTracer::runScope(std::function<void()>& body) {
 
 // ---- operations ----------------------------------------------------------------------------------------------------
 
-template <typename Operands>
-inline uint32_t ExplicitTracer::checkedOperands(Operands&& operands) const {
-	return IMPLICIT_TRACING && session_->options.checkPaths ? operands() : 0;
-}
-
 template <typename Operands, typename OnCreation>
 inline TypedValueRef& ExplicitTracer::traceOperation(Operands&& operands, OnCreation&& onCreation,
                                                      const OperandConstants&) {
 	if (paused_) {
 		return skipPaused();
 	}
-	Snapshot tag = untaggedSnapshot();
-	const auto first = scope_->trace.nextId();
+	const Snapshot tag = untaggedSnapshot();
+	[[maybe_unused]] const auto first = scope_->trace.nextId();
 	auto& result = onCreation(tag);
-	if (const auto hash = checkedOperands(operands); hash != 0 && first < scope_->trace.meta.size()) [[unlikely]] {
-		scope_->trace.meta[first].operands = hash;
+	if constexpr (IMPLICIT_TRACING) {
+		// an `ImplicitTracer` runs the recording again and compares them
+		if (session_->options.checkPaths && first < scope_->trace.meta.size()) [[unlikely]] {
+			scope_->trace.meta[first].operands = operands();
+		}
 	}
 	return result;
 }
@@ -72,22 +64,19 @@ TypedValueRef ExplicitTracer::constantOperand(Type type, uint64_t bits) {
 }
 
 TypedValueRef& ExplicitTracer::traceCopy(TypedValueRef ref) {
-	if (paused_) {
-		return skipPaused();
-	}
-	noteCopy(std::exchange(nextCopyExplicit_, false));
-	return record(untaggedSnapshot(), instruction(NOp::Var, typeInfo(ref.type).id, ref.ref), ref.type,
-	              checkedOperands([&] { return operandsOf(ASSIGN, ref); }));
+	return traceOperation([&] { return operandsOf(ASSIGN, ref); },
+	                      [&](const Snapshot& tag) -> TypedValueRef& {
+		                      noteCopy(std::exchange(nextCopyExplicit_, false));
+		                      return record(tag, instruction(NOp::Var, typeInfo(ref.type).id, ref.ref), ref.type);
+	                      });
 }
 
 void ExplicitTracer::traceAssignment(TypedValueRef target, TypedValueRef source, Type) {
-	if (paused_) {
-		skipPaused();
-		return;
-	}
-	++session_->statistics.copiesAssign;
-	record(untaggedSnapshot(), instruction(NOp::Assign, TypeId::Void, target.ref, source.ref), Type::v,
-	       checkedOperands([&] { return operandsOf(ASSIGN, target, source); }));
+	traceOperation([&] { return operandsOf(ASSIGN, target, source); },
+	               [&](const Snapshot& tag) -> TypedValueRef& {
+		               ++session_->statistics.copiesAssign;
+		               return record(tag, instruction(NOp::Assign, TypeId::Void, target.ref, source.ref), Type::v);
+	               });
 }
 
 void ExplicitTracer::traceReturnOperation(Type resultType, TypedValueRef ref) {
@@ -98,28 +87,6 @@ void ExplicitTracer::traceReturnOperation(Type resultType, TypedValueRef ref) {
 	requireFunctionScope();
 	noteSource(recordReturnOperation(untaggedSnapshot(), resultType, ref));
 }
-
-TypedValueRef& ExplicitTracer::traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right,
-                                                    double probability) {
-	if (paused_) {
-		return skipPaused();
-	}
-	if (!session_->options.shortCircuit) {
-		return traceBinaryOp(op, Type::b, marker, right);
-	}
-	return recordShortCircuitEnd(op, marker, right, probability,
-	                             checkedOperands([&] { return operandsOf(op, marker, right); }));
-}
-
-#ifdef ENABLE_IMPLICIT_TRACING
-bool ExplicitTracer::traceBool(TypedValueRef, double) {
-	if (!paused_) {
-		failNativeBranch();
-	}
-	++session_->statistics.pausedOperations;
-	return pausedDirection();
-}
-#endif
 
 template class TracedOperations<ExplicitTracer>;
 

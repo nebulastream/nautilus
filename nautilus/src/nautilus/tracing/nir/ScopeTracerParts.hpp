@@ -134,8 +134,8 @@ inline nir::Ref ScopeTracer::emitCast(nir::Ref value, nir::CastKind kind, TypeId
 	return emit(NOp::Cast, to, static_cast<uint8_t>(kind), value);
 }
 
-inline TypedValueRef& ScopeTracer::record(const Snapshot& tag, const nir::Inst& inst, Type type, uint32_t operands) {
-	const auto id = scope_->trace.recordOperation(inst, tag, type, operands);
+inline TypedValueRef& ScopeTracer::record(const Snapshot& tag, const nir::Inst& inst, Type type) {
+	const auto id = scope_->trace.recordOperation(inst, tag, type);
 	noteSource(id);
 	result_ = TypedValueRef(type == Type::v ? 0 : id, type);
 	return result_;
@@ -144,6 +144,7 @@ inline TypedValueRef& ScopeTracer::record(const Snapshot& tag, const nir::Inst& 
 inline nir::Inst instruction(NOp op, TypeId type, uint32_t a, uint32_t b = 0, uint32_t c = 0) {
 	return {static_cast<uint16_t>(op), static_cast<uint8_t>(type), 0, a, b, c};
 }
+
 /// How a binary operation of the tracing interface is written in NIR.
 struct BinaryOperation {
 	enum Kind : uint8_t {

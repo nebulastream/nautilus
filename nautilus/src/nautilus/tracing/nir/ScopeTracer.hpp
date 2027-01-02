@@ -6,9 +6,7 @@
 #include "nautilus/tracing/Snapshot.hpp"
 #include "nautilus/tracing/TracingInterface.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
-#include "nautilus/tracing/nir/BranchWalk.hpp"
 #include "nautilus/tracing/nir/FlatTrace.hpp"
-#include "nautilus/tracing/nir/PassTimer.hpp"
 #include "nautilus/tracing/nir/TracingSession.hpp"
 #include "nautilus/tracing/tag/TagRecorder.hpp"
 #include <functional>
@@ -63,6 +61,11 @@ public:
 	void traceUnrolledLoop(std::function<bool()>& condition, std::function<void()>& body,
 	                       std::function<void()>& step) override;
 	void traceLoopCondition(const TypedValueRef& condition, double probability) override;
+#ifdef ENABLE_IMPLICIT_TRACING
+	/// A native branch where there can be none: fails (NAUT-T010), unless the pass is over. An `ImplicitTracer` gets
+	/// here only if the function is explicit. Next to the other errors of mixed control flow, in ImplicitTracer.cpp.
+	bool traceBool(TypedValueRef value, double probability) override;
+#endif
 	[[noreturn]] void traceBreak() override;
 	[[noreturn]] void traceContinue() override;
 	[[noreturn]] void traceExplicitReturn(Type type, const TypedValueRef& ref) override;
@@ -98,6 +101,19 @@ protected:
 		uint32_t exitBlock = ::nautilus::nir::NONE;
 		/// The attributes of a `region()`.
 		const RegionAttributes* region = nullptr;
+	};
+	/// Makes @p tracer the active one, for the function that it records into or checks with @p trace, until this object
+	/// ends.
+	class FunctionScope {
+	public:
+		FunctionScope(ScopeTracer& tracer, TracingSession& session, FlatTrace& trace);
+		FunctionScope(const FunctionScope&) = delete;
+		FunctionScope& operator=(const FunctionScope&) = delete;
+		~FunctionScope();
+
+	private:
+		ScopeTracer& tracer_;
+		TagRecorder tagRecorder_;
 	};
 	/// Makes @p child the active tracer, for a scope within that of @p parent, as long as this object exists.
 	class ChildScope {
@@ -152,9 +168,8 @@ protected:
 
 	// ---- operations: each records one, with the snapshot @p tag --------------------------------------------------
 
-	/// An operation that is the one instruction @p inst, which defines its result unless @p type is void. @p operands
-	/// is their hash, which an `ImplicitTracer` compares, 0 if it is set elsewhere or not known.
-	TypedValueRef& record(const Snapshot& tag, const ::nautilus::nir::Inst& inst, Type type, uint32_t operands = 0);
+	/// An operation that is the one instruction @p inst, which defines its result unless @p type is void.
+	TypedValueRef& record(const Snapshot& tag, const ::nautilus::nir::Inst& inst, Type type);
 	/// Others are a group of records, which `emit` appends and these hand to `FlatTrace`.
 	TypedValueRef& finish(uint32_t first, const Snapshot& tag, TypedValueRef result);
 	TypedValueRef& finish(uint32_t first, const Snapshot& tag, uint32_t resultRecord, Type resultType);
@@ -174,9 +189,8 @@ protected:
 	TypedValueRef internConstant(Type type, uint64_t bits);
 	/// Returns its record.
 	uint32_t recordReturnOperation(const Snapshot& tag, Type resultType, TypedValueRef ref);
-	/// The end of a `&&` or `||`, which has no snapshot. @p operands is the hash of the operands.
-	TypedValueRef& recordShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right, double probability,
-	                                     uint32_t operands);
+	/// The end of a `&&` or `||`, which has no snapshot.
+	TypedValueRef& recordShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right, double probability);
 	/// Whether the `&&` or `||` of the marker @p marker evaluates its right operand whatever the left one is: what was
 	/// recorded since the marker is short, cannot fault and has no effect.
 	[[nodiscard]] bool speculatesShortCircuit(uint32_t marker) const;
@@ -248,7 +262,6 @@ protected:
 	void pause() {
 		paused_ = true;
 		syncAlive();
-		timer_.enter(PassTimer::Phase::Paused, session_->statistics);
 	}
 	/// Ends the pass at an explicit exit, or after a construct that every path leaves with one. The caller throws the
 	/// result, which unwinds to the function that runs the body of this scope; it throws it itself because the unwinder
@@ -283,15 +296,6 @@ protected:
 	/// Fails (NAUT-T001) for a native loop whose condition is no `val`: the operation of @p tag repeats.
 	[[noreturn]] void failConstantLoop(const Tag* tag);
 
-#ifdef ENABLE_IMPLICIT_TRACING
-	// ---- native branches where there can be none, see ImplicitTracer.cpp --------------------------------------------
-
-	/// Fails (NAUT-T010): the function has explicit control flow and a native branch here.
-	[[noreturn]] void failNativeBranch();
-	/// A direction for a native branch in a paused pass, which brings its body to an end.
-	bool pausedDirection();
-#endif
-
 	std::optional<Scope> scope_;
 	TracingSession* session_ = nullptr;
 	/// The tracer of the scope around this one, null for a function.
@@ -312,13 +316,8 @@ protected:
 	bool unwindThrown_ = false;
 	/// The copy that is traced next is one that the library makes on purpose.
 	bool nextCopyExplicit_ = false;
-	/// How often a paused pass was at a branch without a direction or at a construct, and how it answers the branches.
+	/// See `countPaused`.
 	uint32_t pausedSteps_ = 0;
-	BranchWalk walk_;
-	/// The last native branch that this scope recorded.
-	const Tag* lastBranchTag_ = nullptr;
-	/// Of the passes, in the tracer of the function.
-	PassTimer timer_;
 
 	TypedValueRef dummyRef_ = {0, Type::v};
 	/// What a traced operation hands back; the `val<T>` copies it before the next call.

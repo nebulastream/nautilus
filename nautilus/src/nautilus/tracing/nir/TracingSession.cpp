@@ -54,7 +54,7 @@ TracingSession::TracingSession(const engine::Options& engineOptions, common::Are
 void TracingSession::startFunction(const compiler::CompilableFunction& function) {
 	currentFunctionName = function.getName();
 	currentFunctionLocation = function.getLocation();
-	controlFlow = options.requireExplicit ? ControlFlow::Explicit : ControlFlow::Undecided;
+	controlFlow = ControlFlow::Undecided;
 	firstConstruct = nullptr;
 	loops.clear();
 	operationTags.clear();

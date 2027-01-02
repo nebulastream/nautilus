@@ -160,8 +160,6 @@ void FunctionRecorder::ret(const TypedValueRef& value) {
 // ---- the module --------------------------------------------------------------------------------------------------
 
 ModuleRecorder::ModuleRecorder() {
-	// without snapshots no operation is ever taken for another one
-	session_.controlFlow = ControlFlow::Explicit;
 	session_.untaggedEnd = nir::NONE; // the operations come from calls: their stacks say nothing about loops
 }
 

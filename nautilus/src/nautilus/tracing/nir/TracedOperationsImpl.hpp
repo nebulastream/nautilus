@@ -19,7 +19,7 @@ template <class Tracer>
 TypedValueRef& TracedOperations<Tracer>::traceAlloca(size_t size, size_t align) {
 	return tracer().traceOperation(
 	    [&] { return mixOperand(mixOperand(static_cast<uint32_t>(NOp::Alloca), size), align); },
-	    [&, size, align](Snapshot& tag) -> TypedValueRef& {
+	    [&, size, align](const Snapshot& tag) -> TypedValueRef& {
 		    auto& trace = scope_->trace;
 		    const auto first = trace.nextId();
 		    const auto index = static_cast<uint32_t>(trace.allocas.size());
@@ -56,7 +56,7 @@ template <class Tracer>
 TypedValueRef& TracedOperations<Tracer>::traceUnaryOp(Op op, Type resultType, TypedValueRef input) {
 	return tracer().traceOperation(
 	    [&] { return operandsOf(op, input); },
-	    [&](Snapshot& tag) -> TypedValueRef& {
+	    [&](const Snapshot& tag) -> TypedValueRef& {
 		    const auto first = scope_->trace.nextId();
 		    nir::Ref id = 0;
 		    switch (op) {
@@ -88,7 +88,7 @@ void TracedOperations<Tracer>::traceLoopAttributes(const LoopAttributes& attribu
 	// An operation like any other: a path that reaches it again merges here, and a replay finds it where it was
 	// recorded. Which loop it is in is the conversion's to say (13 §4.3.1).
 	tracer().traceOperation([&] { return mixOperand(static_cast<uint32_t>(NOp::LoopAttributes), word); },
-	                        [&](Snapshot& tag) -> TypedValueRef& {
+	                        [&](const Snapshot& tag) -> TypedValueRef& {
 		                        return record(tag, instruction(NOp::LoopAttributes, TypeId::Void, word), Type::v);
 	                        });
 }
@@ -98,7 +98,7 @@ TypedValueRef& TracedOperations<Tracer>::traceTernaryOp(Op op, Type resultType, 
                                                         TypedValueRef c) {
 	return tracer().traceOperation(
 	    [&] { return operandsOf(op, a, b, c); },
-	    [&](Snapshot& tag) -> TypedValueRef& {
+	    [&](const Snapshot& tag) -> TypedValueRef& {
 		    if (op != SELECT) {
 			    throw RuntimeException(fmt::format("NIR trace: {} is not a ternary operation", toString(op)));
 		    }
@@ -125,7 +125,7 @@ TypedValueRef& TracedOperations<Tracer>::traceExtOp(uint16_t opcode, uint8_t res
 		    }
 		    return hash;
 	    },
-	    [&](Snapshot& tag) -> TypedValueRef& {
+	    [&](const Snapshot& tag) -> TypedValueRef& {
 		    return recordExtOp(tag, *info, opcode, resultType, inputs, immediates, flags);
 	    });
 }
@@ -134,7 +134,7 @@ template <class Tracer>
 TypedValueRef& TracedOperations<Tracer>::traceData(std::span<const std::byte> bytes, size_t align) {
 	return tracer().traceOperation(
 	    [&] { return mixOperand(align, hashOf({reinterpret_cast<const char*>(bytes.data()), bytes.size()})); },
-	    [&](Snapshot& tag) -> TypedValueRef& {
+	    [&](const Snapshot& tag) -> TypedValueRef& {
 		    auto& trace = scope_->trace;
 		    const auto first = trace.nextId();
 		    const auto index = trace.module().internData(bytes, static_cast<uint32_t>(align));
@@ -147,7 +147,7 @@ template <class Tracer>
 TypedValueRef& TracedOperations<Tracer>::traceBinding(std::string_view name, size_t size, size_t align) {
 	return tracer().traceOperation(
 	    [&] { return mixOperand(static_cast<uint32_t>(NOp::BindAddr), hashOf(name)); },
-	    [&](Snapshot& tag) -> TypedValueRef& { return recordBinding(tag, name, size, align); });
+	    [&](const Snapshot& tag) -> TypedValueRef& { return recordBinding(tag, name, size, align); });
 }
 
 template <class Tracer>
@@ -174,7 +174,7 @@ inline TypedValueRef&
 TracedOperations<Tracer>::traceNativeCall(void* fptn, Type resultType, const std::vector<TypedValueRef>& arguments,
                                           FunctionAttributes fnAttrs, const CallUnwinding& unwinding) {
 	return tracer().traceOperation([&] { return operandsOf(arguments, fptn); },
-	                               [&](Snapshot& tag) -> TypedValueRef& {
+	                               [&](const Snapshot& tag) -> TypedValueRef& {
 		                               const auto first = scope_->trace.nextId();
 		                               const auto callee = externalCallee(fptn, resultType, arguments, fnAttrs);
 		                               return recordCall(first, tag, callee, resultType, arguments, unwinding);
@@ -201,7 +201,7 @@ inline TypedValueRef& TracedOperations<Tracer>::traceNativePointerCall(const Typ
                                                                        FunctionAttributes fnAttrs,
                                                                        const CallUnwinding& unwinding) {
 	return tracer().traceOperation([&] { return operandsOf(arguments, nullptr, fnPtrRef.ref); },
-	                               [&](Snapshot& tag) -> TypedValueRef& {
+	                               [&](const Snapshot& tag) -> TypedValueRef& {
 		                               return recordIndirectCall(tag, fnPtrRef, resultType, arguments, fnAttrs,
 		                                                         unwinding);
 	                               });
@@ -228,7 +228,7 @@ TypedValueRef& TracedOperations<Tracer>::traceImportedCall(std::string_view modu
                                                            FunctionAttributes fnAttrs) {
 	return tracer().traceOperation(
 	    [&] { return mixOperand(mixOperand(operandsOf(arguments), hashOf(moduleName)), hashOf(functionName)); },
-	    [&](Snapshot& tag) -> TypedValueRef& {
+	    [&](const Snapshot& tag) -> TypedValueRef& {
 		    const auto first = scope_->trace.nextId();
 		    const auto callee = importedCallee(moduleName, functionName, resultType, arguments, fnAttrs);
 		    // no capture thunk: the engine bridges exceptions between Nautilus frames itself (13 §5.7)
@@ -244,7 +244,7 @@ inline TypedValueRef& TracedOperations<Tracer>::traceInternalCall(const Nautilus
                                                                   FunctionAttributes fnAttrs, bool mayThrow) {
 	return tracer().traceOperation(
 	    [&] { return mixOperand(operandsOf(arguments), identityOf(*definition)); },
-	    [&](Snapshot& tag) -> TypedValueRef& {
+	    [&](const Snapshot& tag) -> TypedValueRef& {
 		    const auto function = nautilusFunctionIndex(definition, fwrapper, fnAttrs, false);
 		    const auto first = scope_->trace.nextId();
 		    return recordCall(first, tag, internalCallee(function), resultType, arguments, {.mayThrow = mayThrow});
@@ -271,7 +271,7 @@ TypedValueRef& TracedOperations<Tracer>::traceNautilusFunctionPtr(const Nautilus
                                                                   const std::function<void()>& fwrapper) {
 	return tracer().traceOperation(
 	    [&] { return mixOperand(static_cast<uint32_t>(NOp::FuncAddr), identityOf(*definition)); },
-	    [&](Snapshot& tag) -> TypedValueRef& {
+	    [&](const Snapshot& tag) -> TypedValueRef& {
 		    const auto function = nautilusFunctionIndex(definition, fwrapper, {}, true);
 		    const auto first = scope_->trace.nextId();
 		    const auto id = emit(NOp::FuncAddr, TypeId::Ptr, 0, internalCallee(function));
@@ -291,13 +291,25 @@ TypedValueRef& TracedOperations<Tracer>::traceShortCircuit(TypedValueRef left) {
 	}
 	// A snapshot, like any operation: a path that reaches the operator again merges here, in front of the branch.
 	auto& result = tracer().traceOperation([&] { return operandsOf(ASSIGN, left); },
-	                                       [&](Snapshot& tag) -> TypedValueRef& {
+	                                       [&](const Snapshot& tag) -> TypedValueRef& {
 		                                       const auto first = scope_->trace.nextId();
 		                                       const auto id = emit(NOp::Var, TypeId::Bool, 0, left.ref);
 		                                       return finish(first, tag, id, Type::b);
 	                                       });
 	tracer().enteredShortCircuit();
 	return result;
+}
+
+template <class Tracer>
+TypedValueRef& TracedOperations<Tracer>::traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right,
+                                                              double probability) {
+	if (paused_) {
+		return skipPaused();
+	}
+	if (!session_->options.shortCircuit) {
+		return tracer().traceBinaryOp(op, Type::b, marker, right);
+	}
+	return recordShortCircuitEnd(op, marker, right, probability);
 }
 
 } // namespace nautilus::tracing::nirtrace

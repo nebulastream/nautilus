@@ -171,7 +171,6 @@ void FlatTrace::reset(nir::Module& module) {
 	regions.clear();
 	currentRegion = NO_FLAT_REGION;
 	currentBlock_ = 0;
-	cursor_ = 0;
 	tags.clear();
 	recs.push_back(nir::Inst {});
 	meta.push_back({});
@@ -235,9 +234,7 @@ uint32_t FlatTrace::splitShortCircuit(uint32_t marker, bool isAnd, uint32_t prob
 		});
 	}
 	const auto condIndex = static_cast<uint32_t>(conds.size());
-	conds.push_back({probability, isAnd ? join : rhs});
-	conds.back().falseExplored = true;
-	conds.back().shortCircuit = isAnd ? SHORT_CIRCUIT_AND : SHORT_CIRCUIT_OR;
+	conds.push_back({probability, isAnd ? join : rhs, isAnd ? SHORT_CIRCUIT_AND : SHORT_CIRCUIT_OR});
 	nir::Inst branch {};
 	branch.op = static_cast<uint16_t>(nir::Op::CondBr);
 	branch.a = marker;
@@ -249,7 +246,6 @@ uint32_t FlatTrace::splitShortCircuit(uint32_t marker, bool isAnd, uint32_t prob
 	addPred(join, head);
 	if (currentBlock_ == head) {
 		currentBlock_ = rhs;
-		cursor_ = blocks[rhs].ops.empty() ? 0 : static_cast<uint32_t>(blocks[rhs].ops.size() - 1);
 	}
 	return join;
 }
@@ -428,13 +424,11 @@ void FlatTrace::collapseRegionSeams() {
 	// the tag map names records, which stay valid, but no scope replays this trace any more
 	tags.clear();
 	currentBlock_ = 0;
-	cursor_ = 0;
 }
 
-uint32_t FlatTrace::recordOperationSlow(const nir::Inst& inst, const Snapshot& snapshot, Type type, uint32_t operands) {
+uint32_t FlatTrace::recordOperationSlow(const nir::Inst& inst, const Snapshot& snapshot, Type type) {
 	const auto id = append(inst);
 	markOperation(id, &snapshot, TypedValueRef(type == Type::v ? 0 : id, type));
-	meta[id].operands = operands;
 	return id;
 }
 

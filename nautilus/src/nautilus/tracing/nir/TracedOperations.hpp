@@ -46,6 +46,7 @@ public:
 	TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
 	                                        const std::function<void()>& fwrapper) override;
 	TypedValueRef& traceShortCircuit(TypedValueRef left) override;
+	TypedValueRef& traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right, double probability) override;
 	TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
 	                          std::span<const uint32_t> immediates, uint8_t flags) override;
 	TypedValueRef& traceData(std::span<const std::byte> bytes, size_t align) override;

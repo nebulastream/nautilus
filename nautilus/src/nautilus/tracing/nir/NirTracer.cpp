@@ -18,10 +18,13 @@ namespace {
 thread_local ExplicitTracer explicitTracer;
 #ifdef ENABLE_IMPLICIT_TRACING
 thread_local ImplicitTracer implicitTracer;
+using Recording = ReplayTrace;
+#else
+using Recording = FlatTrace;
 #endif
 
 /// Runs @p body with the tracer that it needs, which records it into @p trace.
-void recordFunction(TracingSession& session, FlatTrace& trace, std::function<void()>& body) {
+void recordFunction(TracingSession& session, Recording& trace, std::function<void()>& body) {
 #ifdef ENABLE_IMPLICIT_TRACING
 	if (session.options.requireExplicit) {
 		explicitTracer.recordFunction(session, trace, body);
@@ -57,7 +60,7 @@ void traceFunction(TracingSession& session, const compiler::CompilableFunction& 
 	session.startFunction(function);
 
 	// kept by the thread, as the tracers are
-	static thread_local FlatTrace trace(session.module);
+	static thread_local Recording trace(session.module);
 	trace.reset(session.module);
 
 	auto body = function.getFunction();

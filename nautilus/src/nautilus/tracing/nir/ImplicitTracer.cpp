@@ -20,7 +20,7 @@ inline bool ImplicitTracer::continueAfterMerge() {
 		// no branch was recorded, so the one path there is came back to itself
 		throw ConstantLoopError();
 	}
-	if (!explorer_->continueAfterMerge(scope_->trace.recs.size()) && pauseOnWayOut()) {
+	if (!explorer_->continueAfterMerge(recording().recs.size()) && pauseOnWayOut()) {
 		return false;
 	}
 	enterPhase(Phase::Follow);
@@ -28,14 +28,14 @@ inline bool ImplicitTracer::continueAfterMerge() {
 }
 
 inline void ImplicitTracer::compareConstant(uint32_t operation, bool isSecond, const FollowedConstant& current) {
-	const auto& record = scope_->trace.recs[operation];
+	const auto& record = recording().recs[operation];
 	auto ref = isSecond ? record.b : record.a;
-	if (const auto* onPath = scope_->trace.pathConstants; onPath != nullptr) [[unlikely]] {
+	if (const auto* onPath = recording().pathConstants; onPath != nullptr) [[unlikely]] {
 		if (const auto it = onPath->find(ref); it != onPath->end()) {
 			ref = it->second;
 		}
 	}
-	const auto& constants = scope_->trace.module().consts;
+	const auto& constants = recording().module().consts;
 	if (ref != nir::NONE && nir::isConstRef(ref) && nir::constIndexOf(ref) < constants.size()) {
 		const auto& recorded = constants.record(ref);
 		if (recorded.bits != current.bits || recorded.type != static_cast<uint8_t>(typeInfo(current.type).id))
@@ -50,7 +50,7 @@ inline TypedValueRef& ImplicitTracer::follow(Operands&& operands, const OperandC
 	if (explorer_->mode() != PathExplorer::Mode::Continue) {
 		return follow();
 	}
-	const auto id = scope_->trace.operationAhead();
+	const auto id = recording().operationAhead();
 	if (id != nir::NONE && session_->options.checkOperands) {
 		if (constants.a != nir::NONE) {
 			compareConstant(id, false, followedConstants_[nir::constIndexOf(constants.a) & 1]);
@@ -58,7 +58,7 @@ inline TypedValueRef& ImplicitTracer::follow(Operands&& operands, const OperandC
 		if (constants.b != nir::NONE) {
 			compareConstant(id, true, followedConstants_[nir::constIndexOf(constants.b) & 1]);
 		}
-		const auto recorded = scope_->trace.meta[id].operands;
+		const auto recorded = recording().meta[id].operands;
 		if (recorded != 0 && recorded != operands()) [[unlikely]] {
 			checkOperands(id, operands());
 		}
@@ -68,10 +68,10 @@ inline TypedValueRef& ImplicitTracer::follow(Operands&& operands, const OperandC
 
 inline TypedValueRef& ImplicitTracer::follow() {
 	if (explorer_->mode() == PathExplorer::Mode::Continue) {
-		return followTo(scope_->trace.operationAhead());
+		return followTo(recording().operationAhead());
 	}
 	++session_->statistics.replayedOperations;
-	result_ = scope_->trace.consumeOperation();
+	result_ = recording().consumeOperation();
 	return result_;
 }
 
@@ -80,7 +80,7 @@ inline TypedValueRef& ImplicitTracer::followTo(uint32_t operation) {
 		return followNoFurther(operation);
 	}
 	++session_->statistics.replayedOperations;
-	result_ = scope_->trace.consumeOperation();
+	result_ = recording().consumeOperation();
 	return result_;
 }
 
@@ -94,7 +94,7 @@ inline TypedValueRef& ImplicitTracer::traceOperation(Operands&& operands, OnCrea
 		return follow(operands, constants);
 	}
 	auto tag = recordSnapshot();
-	auto& trace = scope_->trace;
+	auto& trace = recording();
 	const auto existing = recordedBefore(tag);
 	if (existing == nir::NONE) {
 		const auto first = trace.nextId();
@@ -126,7 +126,7 @@ __attribute__((noinline)) Snapshot ImplicitTracer::recordSnapshot() {
 
 void ImplicitTracer::enteredShortCircuit() {
 	if (!paused_ && isFollowing()) {
-		scope_->trace.enterShortCircuit();
+		recording().enterShortCircuit();
 	}
 }
 
@@ -153,7 +153,12 @@ std::string placeOf(const Tag* tag) {
 
 } // namespace
 
-void ScopeTracer::failNativeBranch() {
+bool ScopeTracer::traceBool(TypedValueRef, double) {
+	if (paused_) {
+		skipPaused();
+		countPaused();
+		return false; // ends `while (c)`, and most bodies
+	}
 	// only for the location: an explicit function has no snapshots
 	const Tag* tag = scope_->tagRecorder.createTag();
 	if (session_->options.requireExplicit) {
@@ -169,20 +174,6 @@ void ScopeTracer::failNativeBranch() {
 	     MIXED_HINT, nullptr, tag);
 }
 
-bool ScopeTracer::pausedDirection() {
-	countPaused();
-	// False ends `while (c)`, and most bodies: it costs nothing. The walk takes a snapshot per branch.
-	constexpr uint32_t PATIENCE = 16, MAX_IDLE = 1024;
-	if (pausedSteps_ <= PATIENCE) {
-		return false;
-	}
-	if (walk_.idle() > MAX_IDLE) {
-		endPausedPass();
-	}
-	// without the values alive, which a paused pass does not count
-	return walk_.next({scope_->tagRecorder.createTag(), hashStaticVector(staticVars_)});
-}
-
 void ImplicitTracer::decideExplicit() {
 	const Tag* tag = scope_->tagRecorder.createTag();
 	if (session_->controlFlow == ControlFlow::Undecided) {
@@ -191,7 +182,7 @@ void ImplicitTracer::decideExplicit() {
 		return;
 	}
 	// the first native branch: the tracer takes no note of it, so it is looked up
-	const auto& trace = scope_->trace;
+	const auto& trace = recording();
 	const Tag* branch = nullptr;
 	for (uint32_t id = 1; id < trace.nextId() && branch == nullptr; ++id) {
 		const auto& record = trace.recs[id];
@@ -208,14 +199,9 @@ void ImplicitTracer::decideExplicit() {
 
 // ---- functions and scopes ----------------------------------------------------------------------------------------
 
-void ImplicitTracer::recordFunction(TracingSession& session, FlatTrace& trace, std::function<void()>& body) {
-	session_ = &session;
-	TagRecorder tagRecorder(*session.arena, ++session.lastRecorder);
-	scope_.emplace(Scope {ScopeKind::Function, tagRecorder, trace});
-	const OnExit closeScope([&] { scope_.reset(); });
-	lastBranchTag_ = nullptr;
+void ImplicitTracer::recordFunction(TracingSession& session, ReplayTrace& trace, std::function<void()>& body) {
+	const FunctionScope function(*this, session, trace);
 	startScope(nullptr);
-	setActiveTracer(this);
 	try {
 		runScope(body);
 	} catch (const ConstantLoopError&) {
@@ -230,6 +216,16 @@ void ImplicitTracer::startScope(PathExplorer* explorer) {
 	}
 	explorer_ = explorer;
 	exitSnapshot_.reset();
+	lastBranchTag_ = nullptr;
+}
+
+void ImplicitTracer::startPass(uint32_t entry) {
+	recording().enterBlock(entry);
+	resume();
+	wayOut_ = nir::NONE;
+	if (walk_.used()) [[unlikely]] {
+		walk_.reset(); // its tags go with the arena of the compilation
+	}
 }
 
 ImplicitTracer& ImplicitTracer::implicitChild() {
@@ -247,7 +243,6 @@ ImplicitTracer& ImplicitTracer::implicitChild() {
 #pragma GCC optimize("no-peel-loops")
 #endif
 void ImplicitTracer::runScope(std::function<void()>& body) {
-	auto& trace = scope_->trace;
 	auto& statistics = session_->statistics;
 	const bool isFunction = parent_ == nullptr;
 	scope_->tagRecorder.setRoot(__builtin_frame_address(0), __builtin_return_address(0));
@@ -256,12 +251,10 @@ void ImplicitTracer::runScope(std::function<void()>& body) {
 #if defined(__clang__)
 #pragma clang loop unroll(disable)
 #endif
-	while (explorer_->startPass(trace.conds)) {
+	while (explorer_->startPass(recording().branches)) {
 		++passes;
 		++statistics.iterations;
-		trace.setCurrentBlock(scope_->entryBlock);
-		resume();
-		wayOut_ = nir::NONE;
+		startPass(scope_->entryBlock);
 		if (isFunction) {
 			timer_.start(passes > 1);
 		}
@@ -293,7 +286,7 @@ void ImplicitTracer::runRegion(std::function<void()>& body, uint32_t entry, uint
 	}
 	TagRecorder tagRecorder(*session_->arena, ++session_->lastRecorder);
 	auto& tracer = implicitChild();
-	ChildScope child(*this, tracer, Scope {ScopeKind::Region, tagRecorder, scope_->trace, entry, exit, &attributes});
+	ChildScope child(*this, tracer, Scope {ScopeKind::Region, tagRecorder, recording(), entry, exit, &attributes});
 	tracer.startScope(nullptr);
 	tracer.runScope(body);
 	child.takeDestructors();
@@ -319,18 +312,18 @@ TypedValueRef& ImplicitTracer::traceConstant(Type type, const ConstantLiteral& v
 	}
 	if (isFollowing()) {
 		if (explorer_->mode() == PathExplorer::Mode::Continue && session_->options.checkOperands) {
-			const auto ahead = scope_->trace.operationAhead();
+			const auto ahead = recording().operationAhead();
 			if (ahead != nir::NONE && typeInfo(type).id != TypeId::Ptr) {
 				// The first path that gets here declares a variable with its constant, and another one assigns its own
 				// to it (`existing` below).
-				const bool assigns = scope_->trace.recs[ahead].op == static_cast<uint16_t>(NOp::Assign);
+				const bool assigns = recording().recs[ahead].op == static_cast<uint16_t>(NOp::Assign);
 				compareConstant(ahead, assigns, {literalBits(value), type});
 			}
 		}
 		return follow();
 	}
 	auto tag = recordSnapshot();
-	auto& trace = scope_->trace;
+	auto& trace = recording();
 	const auto existing = recordedBefore(tag);
 	if (existing == nir::NONE) {
 		return recordConstant(tag, type, value);
@@ -365,7 +358,7 @@ TypedValueRef& ImplicitTracer::traceCopy(TypedValueRef ref) {
 	}
 	noteCopy(explicitCopy);
 	auto tag = recordSnapshot();
-	auto& trace = scope_->trace;
+	auto& trace = recording();
 	if (const auto existing = recordedBefore(tag); existing != nir::NONE) {
 		const auto first = trace.nextId();
 		// This copy's call site was already reached by a different path (the other arm of a native `c ? a : b`): the
@@ -376,7 +369,10 @@ TypedValueRef& ImplicitTracer::traceCopy(TypedValueRef ref) {
 		trace.meta[first].operands = operandsOf(ASSIGN, ref);
 		return finish(first, tag, original);
 	}
-	return record(tag, instruction(NOp::Var, typeInfo(ref.type).id, ref.ref), ref.type, operandsOf(ASSIGN, ref));
+	const auto first = trace.nextId();
+	auto& copy = record(tag, instruction(NOp::Var, typeInfo(ref.type).id, ref.ref), ref.type);
+	trace.meta[first].operands = operandsOf(ASSIGN, ref);
+	return copy;
 }
 
 void ImplicitTracer::traceReturnOperation(Type resultType, TypedValueRef ref) {
@@ -390,11 +386,11 @@ void ImplicitTracer::traceReturnOperation(Type resultType, TypedValueRef ref) {
 			checkReturn(ref);
 		}
 		// a pass that went on after a merge reached the end of the function; the recorded path has to end here too
-		if (const auto ahead = scope_->trace.recordAhead();
-		    ahead != nir::NONE && scope_->trace.recs[ahead].op != static_cast<uint16_t>(NOp::Ret)) {
+		if (const auto ahead = recording().recordAhead();
+		    ahead != nir::NONE && recording().recs[ahead].op != static_cast<uint16_t>(NOp::Ret)) {
 			leaveRecording("the end of the function");
 		}
-		pause();
+		pausePass();
 		return;
 	}
 	if (isFollowing()) {
@@ -418,7 +414,7 @@ void ImplicitTracer::traceAssignment(TypedValueRef target, TypedValueRef source,
 	}
 	++session_->statistics.copiesAssign;
 	auto tag = recordSnapshot();
-	auto& trace = scope_->trace;
+	auto& trace = recording();
 	// A tag match does not by itself prove this assignment re-enters a loop or an if/else merge: the same call-stack
 	// shape can be reached while assigning a different target (two sibling arguments of one call, two slots of an
 	// array assigned in one loop, #382). Only an assignment of the same target at the same tag is a re-entry.
@@ -440,31 +436,24 @@ void ImplicitTracer::traceAssignment(TypedValueRef target, TypedValueRef source,
 		}
 		return;
 	}
-	noteSource(trace.recordOperation(instruction(NOp::Assign, TypeId::Void, target.ref, source.ref), tag, Type::v,
-	                                 operands()));
+	const auto first =
+	    trace.recordOperation(instruction(NOp::Assign, TypeId::Void, target.ref, source.ref), tag, Type::v);
+	trace.meta[first].operands = operands();
+	noteSource(first);
 }
 
 TypedValueRef& ImplicitTracer::traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right,
                                                     double probability) {
-	if (paused_) {
-		return skipPaused();
+	if (!paused_ && session_->options.shortCircuit && isFollowing()) {
+		return follow([&] { return operandsOf(op, marker, right); });
 	}
-	if (!session_->options.shortCircuit) {
-		return traceBinaryOp(op, Type::b, marker, right);
-	}
-	const auto operands = [&] {
-		return operandsOf(op, marker, right);
-	};
-	if (isFollowing()) {
-		return follow(operands);
-	}
-	return recordShortCircuitEnd(op, marker, right, probability, operands());
+	return TracedOperations::traceShortCircuitEnd(op, marker, right, probability);
 }
 
 // ---- passes on the recording -------------------------------------------------------------------------------------
 
 void ImplicitTracer::pauseAndUnwind() {
-	pause();
+	pausePass();
 	if (unwindEnabled_ && std::uncaught_exceptions() == 0) {
 		// R4: the rest of the pass records nothing, so leave the body instead of running it out
 		unwindThrown_ = true;
@@ -474,9 +463,9 @@ void ImplicitTracer::pauseAndUnwind() {
 }
 
 bool ImplicitTracer::pauseOnWayOut() {
-	const auto block = scope_->trace.currentBlock();
+	const auto block = recording().currentBlock();
 	if (!unwindEnabled_) {
-		if (!scope_->trace.findWay(block, scope_->exitBlock, FlatTrace::Goal::End)) {
+		if (!recording().findWay(block, scope_->exitBlock, ReplayTrace::Goal::End)) {
 			return false;
 		}
 		wayOut_ = block;
@@ -494,7 +483,7 @@ __attribute__((noinline)) TypedValueRef& ImplicitTracer::followNoFurther(uint32_
 		return dummyRef_;
 	}
 	++session_->statistics.replayedOperations;
-	result_ = scope_->trace.consumeOperation();
+	result_ = recording().consumeOperation();
 	return result_;
 }
 
@@ -506,7 +495,7 @@ bool ImplicitTracer::stopFollowing() {
 		return true;
 	}
 	// twice the recording: a way that visits no operation twice, and one round of a cycle before it
-	if (!explorer_->extend(2 * scope_->trace.recs.size())) {
+	if (!explorer_->extend(2 * recording().recs.size())) {
 		throw finishPass(); // every path from here is recorded and none ends the body: a loop that never ends
 	}
 	return false;
@@ -514,20 +503,30 @@ bool ImplicitTracer::stopFollowing() {
 
 bool ImplicitTracer::pausedBranch() {
 	if (wayOut_ != nir::NONE) {
-		auto& trace = scope_->trace;
+		auto& trace = recording();
 		const auto cond = trace.branchAhead(wayOut_, scope_->exitBlock);
-		if (cond != nir::NONE && trace.conds[cond].leadsOut) {
-			const bool direction = trace.conds[cond].wayOut;
+		if (cond != nir::NONE && trace.branches[cond].leadsOut) {
+			const bool direction = trace.branches[cond].wayOut;
 			wayOut_ = direction ? trace.recs[trace.blocks[wayOut_].ops.back()].b : trace.conds[cond].falseBlock;
 			return direction;
 		}
 		wayOut_ = nir::NONE; // past the end of the recording: a destructor, or host state that no static_val tracks
 	}
-	return pausedDirection();
+	countPaused();
+	// False ends `while (c)`, and most bodies: it costs nothing. The walk takes a snapshot per branch.
+	constexpr uint32_t PATIENCE = 16, MAX_IDLE = 1024;
+	if (pausedSteps_ <= PATIENCE) {
+		return false;
+	}
+	if (walk_.idle() > MAX_IDLE) {
+		endPausedPass();
+	}
+	// without the values alive, which a paused pass does not count
+	return walk_.next({scope_->tagRecorder.createTag(), hashStaticVector(staticVars_)});
 }
 
 __attribute__((noinline)) void ImplicitTracer::constantDiffers(uint32_t operation, bool isSecond) {
-	const auto op = static_cast<NOp>(scope_->trace.recs[operation].op);
+	const auto op = static_cast<NOp>(recording().recs[operation].op);
 	// a conversion before the operation: its operand is not the one compared
 	if (op != NOp::Cast && op != NOp::PtrConst && !(op == NOp::Var && isSecond)) {
 		leaveRecording("an operation on another constant");
@@ -551,7 +550,7 @@ void ImplicitTracer::leaveRecording(const char* what) {
 }
 
 void ImplicitTracer::checkOperands(uint32_t operation, uint32_t operands) {
-	const auto& recorded = scope_->trace.meta[operation];
+	const auto& recorded = recording().meta[operation];
 	if (recorded.operands == operands || recorded.operands == 0 || operands == 0 || !session_->options.checkOperands) {
 		return;
 	}
@@ -565,11 +564,11 @@ void ImplicitTracer::checkOperands(uint32_t operation, uint32_t operands) {
 bool ImplicitTracer::skipRecordedRegion() {
 	// The region is found by the entry block the recorded path enters here, not by a snapshot of the call
 	// site: no frame walk (R2).
-	auto& trace = scope_->trace;
+	auto& trace = recording();
 	if (!trace.seekBlock([&](uint32_t block) { return trace.blocks[block].scopeExit != nir::NONE; })) {
 		return false;
 	}
-	trace.setCurrentBlock(trace.blocks[trace.currentBlock()].scopeExit);
+	trace.enterBlock(trace.blocks[trace.currentBlock()].scopeExit);
 	if (explorer_->mode() == PathExplorer::Mode::Continue && !explorer_->spend()) {
 		stopFollowing(); // it is an operation, too
 	}
@@ -579,7 +578,7 @@ bool ImplicitTracer::skipRecordedRegion() {
 // ---- regions in a function with native branches ------------------------------------------------------------------
 
 bool ImplicitTracer::reachRegion(Snapshot& key, const RegionAttributes& attributes) {
-	auto& trace = scope_->trace;
+	auto& trace = recording();
 	if (!isFollowing()) {
 		// a region is an operation to its enclosing scope and a function to its own body: identified at its call site
 		key = recordSnapshot();
@@ -604,7 +603,7 @@ bool ImplicitTracer::reachRegion(Snapshot& key, const RegionAttributes& attribut
 }
 
 void ImplicitTracer::leaveRegion() {
-	auto& trace = scope_->trace;
+	auto& trace = recording();
 	const auto snapshot = recordSnapshot();
 	if (!exitSnapshot_) {
 		exitSnapshot_ = snapshot;
@@ -712,10 +711,10 @@ void ImplicitTracer::traceExplicitReturn(Type resultType, const TypedValueRef& r
 // ---- native branches ---------------------------------------------------------------------------------------------
 
 __attribute__((noinline)) bool ImplicitTracer::needsBranchSnapshot() {
-	auto& trace = scope_->trace;
+	auto& trace = recording();
 	const auto mode = explorer_->mode();
 	return mode == PathExplorer::Mode::Record || (mode == PathExplorer::Mode::Continue && trace.atBranch() &&
-	                                              !trace.conds[trace.currentRecord().c].falseExplored);
+	                                              !trace.branches[trace.currentRecord().c].falseExplored);
 }
 
 __attribute__((noinline)) Snapshot ImplicitTracer::branchSnapshot(bool needed) {
@@ -723,7 +722,7 @@ __attribute__((noinline)) Snapshot ImplicitTracer::branchSnapshot(bool needed) {
 }
 
 std::optional<bool> ImplicitTracer::followBranch(const Snapshot& tag) {
-	auto& trace = scope_->trace;
+	auto& trace = recording();
 	auto& explorer = *explorer_;
 	++session_->statistics.replayedOperations;
 	if (explorer.mode() == PathExplorer::Mode::Continue) {
@@ -731,7 +730,7 @@ std::optional<bool> ImplicitTracer::followBranch(const Snapshot& tag) {
 	}
 	const auto& branch = trace.currentRecord();
 	assert(branch.op == static_cast<uint16_t>(NOp::CondBr));
-	const bool direction = explorer.replay(trace.conds, branch.c);
+	const bool direction = explorer.replay(trace.branches, branch.c);
 	if (explorer.mode() == PathExplorer::Mode::Record) {
 		enterPhase(Phase::Record);
 	}
@@ -739,14 +738,14 @@ std::optional<bool> ImplicitTracer::followBranch(const Snapshot& tag) {
 }
 
 std::optional<bool> ImplicitTracer::followBranchAfterMerge(const Snapshot& tag) {
-	auto& trace = scope_->trace;
+	auto& trace = recording();
 	if (!trace.atBranch()) {
 		leaveRecording("a branch");
 		return std::nullopt;
 	}
 	const auto cond = trace.currentRecord().c;
-	if (trace.conds[cond].falseExplored) {
-		const auto direction = explorer_->pass(trace.conds, cond);
+	if (trace.branches[cond].falseExplored) {
+		const auto direction = explorer_->pass(trace.branches, cond);
 		return direction ? direction : followBranchAgain(cond);
 	}
 	// The false side is recorded from here on, so the state has to be the one the branch was recorded in. It is after a
@@ -756,14 +755,14 @@ std::optional<bool> ImplicitTracer::followBranchAfterMerge(const Snapshot& tag) 
 		leaveRecording("a branch in another state");
 		return std::nullopt;
 	}
-	const bool direction = explorer_->flip(trace.conds, cond);
+	const bool direction = explorer_->flip(trace.branches, cond);
 	enterPhase(Phase::Record);
 	return direction;
 }
 
 std::optional<bool> ImplicitTracer::followBranchAgain(uint32_t cond) {
-	using Goal = FlatTrace::Goal;
-	auto& trace = scope_->trace;
+	using Goal = ReplayTrace::Goal;
+	auto& trace = recording();
 	const auto block = trace.currentBlock();
 	const auto end = scope_->exitBlock;
 	// An open branch ahead is worth going on for: it saves the pass that would replay the path to it. Otherwise the
@@ -772,7 +771,7 @@ std::optional<bool> ImplicitTracer::followBranchAgain(uint32_t cond) {
 		if (session_->options.checkOperands && !unwindEnabled_ && trace.findWay(block, end, Goal::End)) {
 			// It takes the way out like a paused pass, but still compares what it does on it. Each side that it did not
 			// take yet comes first, so this ends.
-			return trace.conds[cond].wayOut != 0;
+			return trace.branches[cond].wayOut != 0;
 		}
 		if (pauseOnWayOut()) {
 			return std::nullopt;
@@ -782,7 +781,7 @@ std::optional<bool> ImplicitTracer::followBranchAgain(uint32_t cond) {
 		}
 	}
 	explorer_->setRoute(trace.way);
-	return explorer_->pass(trace.conds, cond);
+	return explorer_->pass(trace.branches, cond);
 }
 
 bool ImplicitTracer::traceBool(TypedValueRef value, double probability) {
@@ -795,11 +794,11 @@ bool ImplicitTracer::traceBool(TypedValueRef value, double probability) {
 	}
 	if (session_->controlFlow != ControlFlow::Implicit) [[unlikely]] {
 		if (isExplicit()) {
-			failNativeBranch();
+			return ScopeTracer::traceBool(value, probability);
 		}
 		session_->controlFlow = ControlFlow::Implicit;
 	}
-	auto& trace = scope_->trace;
+	auto& trace = recording();
 	const bool recording = !isFollowing();
 	// The snapshot of an open branch that a pass reaches after a merge is compared with the one it was recorded with,
 	// and a tag holds the address of this call, so both have to come from one place in the machine code too. A
@@ -819,8 +818,8 @@ bool ImplicitTracer::traceBool(TypedValueRef value, double probability) {
 		noteSource(first);
 		trace.meta[first].operands = operandsOf(JMP, value);
 		lastBranchTag_ = tag.getTag();
-		explorer_->recorded(trace.conds, condIndex);
-		trace.setCurrentBlock(trueBlock);
+		explorer_->recorded(trace.branches, condIndex);
+		trace.enterBlock(trueBlock);
 		return true;
 	}
 	// a merge with a recorded branch, whose directions the pass may still flip, or a branch of the followed path
@@ -835,7 +834,7 @@ bool ImplicitTracer::traceBool(TypedValueRef value, double probability) {
 		return pausedBranch();
 	}
 	const auto& branch = trace.currentRecord();
-	trace.setCurrentBlock(*direction ? branch.b : trace.conds[branch.c].falseBlock);
+	trace.enterBlock(*direction ? branch.b : trace.conds[branch.c].falseBlock);
 	return *direction;
 }
 

@@ -1,9 +1,8 @@
+#include "nautilus/tracing/nir/ReplayTrace.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
-#include "nautilus/tracing/nir/FlatTrace.hpp"
 #include <algorithm>
 
-// What a recording needs when a function runs more than once: the cursor of a pass that follows it, the ways through
-// it, and the merge of a path with it. A build without ENABLE_IMPLICIT_TRACING does not have this file.
+// A build without ENABLE_IMPLICIT_TRACING does not have this file.
 
 namespace nautilus::tracing::nirtrace {
 
@@ -14,9 +13,15 @@ namespace {
 }
 } // namespace
 
-uint32_t FlatTrace::recordAhead() {
+void ReplayTrace::reset(nir::Module& module) {
+	FlatTrace::reset(module);
+	branches.clear();
+	cursor_ = 0;
+}
+
+uint32_t ReplayTrace::recordAhead() {
 	for (;;) {
-		const auto& ops = blocks[currentBlock_].ops;
+		const auto& ops = blocks[currentBlock()].ops;
 		if (cursor_ >= ops.size()) {
 			return nir::NONE;
 		}
@@ -29,20 +34,20 @@ uint32_t FlatTrace::recordAhead() {
 			passConstant(id);
 			++cursor_;
 		} else {
-			setCurrentBlock(recs[id].a);
+			enterBlock(recs[id].a);
 		}
 	}
 }
 
-void FlatTrace::passExitDestructors() {
+void ReplayTrace::passExitDestructors() {
 	for (;;) {
-		const auto block = currentBlock_;
+		const auto block = currentBlock();
 		const auto cursor = cursor_;
 		const auto id = recordAhead();
 		if (id == nir::NONE || (meta[id].flags & RecGroup) != 0 ||
 		    recs[id].op != static_cast<uint16_t>(nir::Op::Call)) {
 			// back in front of the jumps, one of which may be the exit
-			currentBlock_ = block;
+			setCurrentBlock(block);
 			cursor_ = cursor;
 			return;
 		}
@@ -50,7 +55,7 @@ void FlatTrace::passExitDestructors() {
 	}
 }
 
-uint32_t FlatTrace::operationAhead() {
+uint32_t ReplayTrace::operationAhead() {
 	const auto id = recordAhead();
 	if (id == nir::NONE || recs[id].op == static_cast<uint16_t>(nir::Op::CondBr) ||
 	    recs[id].op == static_cast<uint16_t>(nir::Op::Ret)) {
@@ -59,13 +64,13 @@ uint32_t FlatTrace::operationAhead() {
 	return id;
 }
 
-bool FlatTrace::atBranch() {
+bool ReplayTrace::atBranch() {
 	const auto id = recordAhead();
 	return id != nir::NONE && recs[id].op == static_cast<uint16_t>(nir::Op::CondBr) &&
 	       conds[recs[id].c].shortCircuit == 0;
 }
 
-FlatTrace::Stop FlatTrace::walk(uint32_t& block, uint32_t end) const {
+ReplayTrace::Stop ReplayTrace::walk(uint32_t& block, uint32_t end) const {
 	// a cycle without a branch does not stop
 	for (auto steps = blocks.size(); steps != 0; --steps) {
 		const auto& at = blocks[block];
@@ -101,11 +106,11 @@ FlatTrace::Stop FlatTrace::walk(uint32_t& block, uint32_t end) const {
 	return Stop::None;
 }
 
-uint32_t FlatTrace::branchAhead(uint32_t& block, uint32_t end) const {
+uint32_t ReplayTrace::branchAhead(uint32_t& block, uint32_t end) const {
 	return walk(block, end) == Stop::Branch ? recs[blocks[block].ops.back()].c : nir::NONE;
 }
 
-bool FlatTrace::findWay(uint32_t block, uint32_t end, Goal goal) {
+bool ReplayTrace::findWay(uint32_t block, uint32_t end, Goal goal) {
 	way.clear();
 	search_.clear();
 	searched_.resize(std::max(searched_.size(), conds.size()), 0);
@@ -120,7 +125,7 @@ bool FlatTrace::findWay(uint32_t block, uint32_t end, Goal goal) {
 			return stop == Stop::End && goal != Goal::OpenBranch;
 		}
 		const auto cond = recs[blocks[at].ops.back()].c;
-		if (goal == Goal::End ? conds[cond].leadsOut : !conds[cond].falseExplored) {
+		if (goal == Goal::End ? branches[cond].leadsOut : !branches[cond].falseExplored) {
 			return true;
 		}
 		if (searched_[cond] != searchId_) {
@@ -137,7 +142,7 @@ bool FlatTrace::findWay(uint32_t block, uint32_t end, Goal goal) {
 		const auto cond = branch.c;
 		// the false side first: it is the exit of a loop, and skips the body of an `if`
 		for (const bool side : {false, true}) {
-			if (!side && !conds[cond].falseExplored) {
+			if (!side && !branches[cond].falseExplored) {
 				continue;
 			}
 			const auto target = side ? branch.b : conds[cond].falseBlock;
@@ -148,8 +153,8 @@ bool FlatTrace::findWay(uint32_t block, uint32_t end, Goal goal) {
 			for (auto node = i;; node = search_[node].parent) {
 				way.push_back(link);
 				if (goal == Goal::End) {
-					conds[link >> 1].leadsOut = true;
-					conds[link >> 1].wayOut = (link & 1) != 0;
+					branches[link >> 1].leadsOut = true;
+					branches[link >> 1].wayOut = (link & 1) != 0;
 				}
 				link = search_[node].link;
 				if (link == nir::NONE) {
@@ -161,7 +166,7 @@ bool FlatTrace::findWay(uint32_t block, uint32_t end, Goal goal) {
 	return false;
 }
 
-const nir::Inst& FlatTrace::currentRecord() {
+const nir::Inst& ReplayTrace::currentRecord() {
 	// not by currentRecordId(): this runs several times for every branch that a pass follows
 	const auto id = recordAhead();
 	if (id == nir::NONE) [[unlikely]] {
@@ -170,7 +175,7 @@ const nir::Inst& FlatTrace::currentRecord() {
 	return recs[id];
 }
 
-uint32_t FlatTrace::currentRecordId() {
+uint32_t ReplayTrace::currentRecordId() {
 	const auto id = recordAhead();
 	if (id == nir::NONE) [[unlikely]] {
 		outOfBounds(cursor_);
@@ -178,10 +183,10 @@ uint32_t FlatTrace::currentRecordId() {
 	return id;
 }
 
-TypedValueRef FlatTrace::consumeOperation() {
+TypedValueRef ReplayTrace::consumeOperation() {
 	// the replay's hot path: look through the jumps a merge or a region boundary added, take the operation's result,
 	// and step over its records
-	const FlatBlock* block = &blocks[currentBlock_];
+	const FlatBlock* block = &blocks[currentBlock()];
 	const uint32_t* ids = block->ops.begin();
 	uint32_t cursor = cursor_;
 	uint32_t first;
@@ -198,9 +203,9 @@ TypedValueRef FlatTrace::consumeOperation() {
 			++cursor;
 			continue;
 		}
-		setCurrentBlock(recs[first].a);
+		enterBlock(recs[first].a);
 		cursor = cursor_;
-		block = &blocks[currentBlock_];
+		block = &blocks[currentBlock()];
 		ids = block->ops.begin();
 	}
 	const TypedValueRef result(meta[first].result, meta[first].type);
@@ -221,29 +226,28 @@ TypedValueRef FlatTrace::consumeOperation() {
 	}
 	cursor_ = cursor;
 	if ((flags & RecJump) != 0) {
-		setCurrentBlock(recs[ids[cursor]].a);
+		enterBlock(recs[ids[cursor]].a);
 	}
 	return result;
 }
 
-bool FlatTrace::checkTag(const Snapshot& snapshot, const OperandConstants& constants) {
+bool ReplayTrace::checkTag(const Snapshot& snapshot, const OperandConstants& constants) {
 	// the operation exists: it is reached again, which is a control-flow merge
 	const auto op = tags.find(snapshot);
 	if (op != nir::NONE) {
 		lastMerge_ = snapshot; // for the diagnostic of a constant loop, which this merge may turn out to be
-		processControlFlowMerge(op, constants);
+		mergeAt(op, constants);
 		return false;
 	}
 	return true;
 }
 
-uint32_t FlatTrace::processControlFlowMerge(uint32_t op, const OperandConstants& constants) {
+void ReplayTrace::mergeAt(uint32_t op, const OperandConstants& constants) {
 	const uint32_t referenceIndex = meta[op].block;
-	if (referenceIndex == currentBlock_) {
+	if (referenceIndex == currentBlock()) {
 		throw ConstantLoopError();
 	}
 	const uint32_t merged = createBlock();
-	blocks[merged].merge = true;
 	// the tail of the reference block from the operation on moves to the merge block; the ids of a block increase
 	auto& reference = blocks[referenceIndex];
 	const auto position =
@@ -265,7 +269,7 @@ uint32_t FlatTrace::processControlFlowMerge(uint32_t op, const OperandConstants&
 			// every path that reached the operation so far passes the end of the reference block
 			nir::Inst declaration {};
 			declaration.op = static_cast<uint16_t>(nir::Op::Var);
-			declaration.type = module_->consts.record(recorded).type;
+			declaration.type = module().consts.record(recorded).type;
 			declaration.a = recorded;
 			variable = appendTo(referenceIndex, declaration, RecConstant);
 			recs[op].*operand = variable;
@@ -277,7 +281,7 @@ uint32_t FlatTrace::processControlFlowMerge(uint32_t op, const OperandConstants&
 		assignment.type = static_cast<uint8_t>(nir::TypeId::Void);
 		assignment.a = variable;
 		assignment.b = constant;
-		appendTo(currentBlock_, assignment, RecConstant);
+		appendTo(currentBlock(), assignment, RecConstant);
 	};
 	mergeConstant(&nir::Inst::a, constants.a);
 	mergeConstant(&nir::Inst::b, constants.b);
@@ -286,12 +290,12 @@ uint32_t FlatTrace::processControlFlowMerge(uint32_t op, const OperandConstants&
 	jump.op = static_cast<uint16_t>(nir::Op::Br);
 	jump.a = merged;
 	appendTo(referenceIndex, jump, RecJump);
-	appendTo(currentBlock_, jump, RecJump);
+	appendTo(currentBlock(), jump, RecJump);
 
 	mergeBlock.preds.push_back(referenceIndex);
-	mergeBlock.preds.push_back(currentBlock_);
-	const auto previousCurrent = currentBlock_;
-	setCurrentBlock(merged);
+	mergeBlock.preds.push_back(currentBlock());
+	const auto previousCurrent = currentBlock();
+	enterBlock(merged);
 
 	// the successors of the moved tail now have the merge block as their predecessor
 	nir::Inst last = recs[blocks[merged].ops.back()];
@@ -300,11 +304,10 @@ uint32_t FlatTrace::processControlFlowMerge(uint32_t op, const OperandConstants&
 		std::replace(preds.begin(), preds.end(), referenceIndex, merged);
 		std::replace(preds.begin(), preds.end(), previousCurrent, merged);
 	});
-	return merged;
 }
 
-void FlatTrace::enterShortCircuit() {
-	const auto& ops = blocks[currentBlock_].ops;
+void ReplayTrace::enterShortCircuit() {
+	const auto& ops = blocks[currentBlock()].ops;
 	if (cursor_ >= ops.size()) {
 		return;
 	}
@@ -314,7 +317,7 @@ void FlatTrace::enterShortCircuit() {
 	}
 	const auto& cond = conds[record.c];
 	if (cond.shortCircuit != 0) {
-		setCurrentBlock(cond.shortCircuit == SHORT_CIRCUIT_AND ? record.b : cond.falseBlock);
+		enterBlock(cond.shortCircuit == SHORT_CIRCUIT_AND ? record.b : cond.falseBlock);
 	}
 }
 

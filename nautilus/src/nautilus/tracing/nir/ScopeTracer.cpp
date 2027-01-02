@@ -79,12 +79,22 @@ ExplicitTracer& ScopeTracer::childTracer() {
 	return *child_;
 }
 
+ScopeTracer::FunctionScope::FunctionScope(ScopeTracer& tracer, TracingSession& session, FlatTrace& trace)
+    : tracer_(tracer), tagRecorder_(*session.arena, ++session.lastRecorder) {
+	tracer_.session_ = &session;
+	tracer_.scope_.emplace(Scope {ScopeKind::Function, tagRecorder_, trace});
+	setActiveTracer(&tracer_);
+}
+
+ScopeTracer::FunctionScope::~FunctionScope() {
+	tracer_.scope_.reset(); // also after an exception: the thread keeps the tracer
+}
+
 ScopeTracer::ChildScope::ChildScope(ScopeTracer& parent, ScopeTracer& child, const Scope& scope)
     : parent_(parent), child_(child) {
 	child_.parent_ = &parent;
 	child_.session_ = parent.session_;
 	child_.scope_.emplace(scope);
-	child_.lastBranchTag_ = nullptr;
 	child_.paused_ = false;
 	child_.staticVars_.clear();
 	child_.aliveVars_.reset();
@@ -128,9 +138,6 @@ void ScopeTracer::resume() {
 	paused_ = false;
 	unwindThrown_ = false;
 	pausedSteps_ = 0;
-	if (walk_.used()) [[unlikely]] {
-		walk_.reset(); // its tags go with the arena of the compilation
-	}
 	syncAlive();
 }
 
@@ -452,11 +459,12 @@ void ScopeTracer::countPaused() {
 }
 
 void ScopeTracer::endPausedPass() {
-	fail("NAUT-T007", "path leaves its recording",
-	     "the traced function did something else than what was recorded for the same path, and then "
-	     "did not end",
-	     "track C++ state that a traced branch or a loop changes with a static_val, or keep it in a val", nullptr,
-	     lastBranchTag_);
+	fail(
+	    "NAUT-T007", "path leaves its recording",
+	    "the traced function goes on for ever where its path is over: it did something else than what was recorded for "
+	    "the same path, or a catch (...) kept it from leaving at a Break, Continue or Return",
+	    "track C++ state that a traced branch or a loop changes with a static_val, or keep it in a val", nullptr,
+	    scope_->tagRecorder.createTag());
 }
 
 LeaveBody ScopeTracer::finishPass() {

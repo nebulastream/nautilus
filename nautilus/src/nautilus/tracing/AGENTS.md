@@ -4,22 +4,23 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
 `docs/tracing.md` and `docs/region.md` first.
 
 - **Entry point:** `NirTracer::Trace` (`nir/NirTracer.cpp`), which traces the functions of a module one by one into a
-  `FlatTrace` (16-byte records, tag map, replay cursor) and writes each into the module (`NirTracerEmission.cpp`).
+  `FlatTrace` (16-byte records, tag map) and writes each into the module (`NirTracerEmission.cpp`).
 - **Two tracers on one recorder.** They differ in *whether* an operation is recorded, and share *how*:
   - `ScopeTracer` is the recorder: the records of operations (`ScopeTracerOperations.cpp`), callees and calls
     (`ScopeTracerCalls.cpp`), `&&` and `||` (`ScopeTracerShortCircuit.cpp`), scopes, regions, explicit constructs,
     destructors and diagnostics (`ScopeTracer.cpp`). `ScopeTracerParts.hpp` holds, inline, what runs once per operation.
-    It knows nothing of replays and merges.
+    It knows nothing of replays and merges, and has no state for them.
   - `ExplicitTracer` runs a function once and records every operation. It takes functions with
     `tracing.requireExplicitControlFlow`, those of the C API, and the bodies of all constructs.
   - `ImplicitTracer` adds native branches. `runScope` executes a body once per pass: a pass *follows* the recording up to
     the first open branch, *records* from there, and after a control-flow merge goes on through the recording or runs
     *paused*. It takes every function that may have a native branch; at the first construct `decideExplicit` rules
-    them out. `ImplicitTracerCheck.cpp` is the check of whole paths, of a recording of either tracer.
+    them out. `ImplicitTracerCheck.cpp` is the check of whole paths, of a recording of either tracer. What it needs of a
+    recording beyond a `FlatTrace` is in `ReplayTrace`: the cursor, merges, and how far each branch is explored.
   - `TracedOperations<Tracer>` is the part of the interface that both implement alike, in terms of their
     `traceOperation`: **a new operation goes there**, once. The ones that an `ImplicitTracer` can record twice (constants,
     copies, assignments, returns) have a definition in each tracer.
-- **A build without `ENABLE_IMPLICIT_TRACING`** leaves out `ImplicitTracer*.cpp`, `FlatTraceReplay.cpp` and `PathPlan.cpp`,
+- **A build without `ENABLE_IMPLICIT_TRACING`** leaves out `ImplicitTracer*.cpp`, `ReplayTrace.cpp` and `PathPlan.cpp`,
   and `val<bool>` does not convert to `bool`. What only native branches need belongs in those files, not behind an
   `#ifdef` elsewhere.
 - **A tracer is one scope** (`ScopeKind`): a function, a region, or an arm, header, body or step of a construct. A scope
@@ -33,7 +34,7 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
   uses `-fno-omit-frame-pointer`, and flags that keep the calls on both sides of a branch apart
   (`docs/tracing.md`, "Compiler Flags"); inlining differences change traces:
   tracing behaves differently at `-O0` (#450, the `debug` preset).
-- **What runs per operation** (`createTag`, `TagMap::find`, `FlatTrace::recordOperation`, `consumeOperation`,
+- **What runs per operation** (`createTag`, `TagMap::find`, `FlatTrace::recordOperation`, `ReplayTrace::consumeOperation`,
   `acquireValRef`, `ConstPool::intern`) is a leaf function or close to one. Clang saves the registers of a rare path at
   the start of the function, so a rare path (growth, errors, conversions) is an out-of-line function that is called
   last. An operation of one instruction goes through `ScopeTracer::record`, others through `emit` and `finish`.
@@ -46,7 +47,7 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
 - **Constants:** a literal that initializes a `val` is a `var`, since the `val` can be assigned to. A literal operand
   (`x + 1`) is a `constant_operand` (`val_details.hpp`) and part of the operation: `constantOperand` returns a reference
   of the constant pool, which nothing may hold, copy or assign to. While the tracer follows a recording it is a
-  placeholder. Paths with different constants for one operation are joined by `FlatTrace::processControlFlowMerge`
+  placeholder. Paths with different constants for one operation are joined by `ReplayTrace::mergeAt`
   (`RecConstant`).
 - **The cost of a `val<T>`** outside a trace is one thread-local test per constructor and operator: its reference is 0,
   which its holder (`ValueRefHolder`) does not count, so holder and destructor fold away. Keep it so: what a constructor needs
@@ -116,7 +117,7 @@ What to keep in mind when changing the tracer:
 - A traced operation handles a merge with `continueAfterMerge()`, never with `pauseAndUnwind()` alone.
 - **Every pass has to bring the body to its end**, also through `while (true) { if (c) break; }`: `NativeLoopExitTest.cpp`.
   A paused pass on the recording takes the directions from it, per branch and not per operation
-  (`ImplicitTracer::pauseOnWayOut`, `FlatTrace::findWay`); nothing is kept for this while a pass records or follows. If the
+  (`ImplicitTracer::pauseOnWayOut`, `ReplayTrace::findWay`); nothing is kept for this while a pass records or follows. If the
   recording has no way to the end yet, the pass cannot be paused and follows on, to an open branch. If there is none
   either, the loop never ends, and the tracer leaves the body by an exception (`finishPass`). A pass that left its recording
   asks a `BranchWalk` (`nir/BranchWalk.hpp`), after a few branches answered `false`.
@@ -140,8 +141,8 @@ operand. Everything recorded in between is the right operand.
   to the join block; the marker is the result. `PathExplorer` never sees this branch: both sides exist after one pass.
 - The marker has a snapshot like any operation, so a second path that reaches the operator merges in front of the
   branch. Do not record it without one.
-- A replay steps over the marker and enters the block of the right operand (`FlatTrace::enterShortCircuit`);
-  `FlatTrace::atBranch` is false at such a `condbr`.
+- A replay steps over the marker and enters the block of the right operand (`ReplayTrace::enterShortCircuit`);
+  `ReplayTrace::atBranch` is false at such a `condbr`.
 - A right operand with a native branch reaches `traceShortCircuitEnd` once per path. The first splits; the others only
   assign the marker and record on until their snapshot is a recorded one, like any two paths.
 - A value that is made in the split operand and used behind the join does not dominate its use. Temporaries do that:
@@ -159,7 +160,7 @@ operand. Everything recorded in between is the right operand.
   `tracing.unwindPausedPasses` makes `pauseAndUnwind` throw `LeaveBody` (derived from nothing), which `runScope`
   catches; a body that returns after the throw swallowed it (`tracing.unwindFallbacks`). Every place that finishes a pass
   calls `pauseAndUnwind`, except `traceScopeExit`, which runs after the body. A region or construct in a replay is found
-  by its entry block (`FlatTrace::seekBlock`, `FlatBlock::scopeExit`), not by a snapshot.
+  by its entry block (`ReplayTrace::seekBlock`, `FlatBlock::scopeExit`), not by a snapshot.
 - **One kind of control flow per function** (`TracingSession::controlFlow`, reset per function). A
   function starts `Undecided`; `traceBool` makes it `Implicit` (`enterImplicit`), `traceIf`, `traceLoop` and a `Return`
   make it `Explicit` (`enterExplicit`), and the other kind then fails with `NAUT-T010`. Regions are part of their function.

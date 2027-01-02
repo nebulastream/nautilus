@@ -1,6 +1,6 @@
 #pragma once
 
-#include "nautilus/tracing/nir/FlatTrace.hpp"
+#include "nautilus/tracing/nir/ReplayTrace.hpp"
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -24,11 +24,10 @@ namespace nautilus::tracing::nirtrace {
 /// is recorded between a flip and the next merge is an *arm*, nested in the arm of the branch that flipped, and counts
 /// its open branches.
 ///
-/// The state of a branch is in its `FlatTrace::CondInfo`. The path to a branch is a chain of links from each branch to
+/// The state of a branch is in its `BranchState`. The path to a branch is a chain of links from each branch to
 /// the decision before it, so it costs a word per branch, however long the path is.
 class PathExplorer {
 public:
-	using CondInfo = FlatTrace::CondInfo;
 	enum class Mode : uint8_t {
 		Record,   ///< new operations are recorded
 		Replay,   ///< the pass repeats the path to the branch it flips
@@ -55,12 +54,12 @@ public:
 	}
 
 	/// Starts the next pass; false if every branch went both ways.
-	bool startPass(const std::vector<CondInfo>& conds) {
+	bool startPass(const std::vector<BranchState>& branches) {
 		if (pass_ == 0) {
 			pass_ = 1;
 			return true;
 		}
-		while (next_ < queue_.size() && conds[queue_[next_]].falseExplored) {
+		while (next_ < queue_.size() && branches[queue_[next_]].falseExplored) {
 			++next_;
 		}
 		if (next_ == queue_.size()) {
@@ -70,7 +69,7 @@ public:
 		route_.clear();
 		path_.clear();
 		target_ = queue_[next_++];
-		for (auto link = conds[target_].decidedBy; link != nir::NONE; link = conds[link >> 1].decidedBy) {
+		for (auto link = branches[target_].decidedBy; link != nir::NONE; link = branches[link >> 1].decidedBy) {
 			path_.push_back(link);
 		}
 		mode_ = Mode::Replay;
@@ -78,34 +77,35 @@ public:
 	}
 
 	/// The branch @p cond was just recorded: it goes to its true side.
-	void recorded(std::vector<CondInfo>& conds, uint32_t cond) {
-		conds[cond].decidedBy = last_;
-		conds[cond].arm = arm_;
+	void recorded(std::vector<BranchState>& branches, uint32_t cond) {
+		branches.resize(cond + 1);
+		branches[cond].decidedBy = last_;
+		branches[cond].arm = arm_;
 		queue_.push_back(cond);
 		for (auto arm = arm_; arm != nir::NONE; arm = arms_[arm].parent) {
 			++arms_[arm].open;
 		}
-		take(conds[cond], true);
+		take(branches[cond], true);
 		last_ = link(cond, true);
 	}
 
 	/// A replay reached the branch @p cond: the direction to take. The last branch of the path flips, and the pass
 	/// records from there on.
-	bool replay(std::vector<CondInfo>& conds, uint32_t cond) {
+	bool replay(std::vector<BranchState>& branches, uint32_t cond) {
 		assert(mode_ == Mode::Replay);
 		if (path_.empty()) {
 			assert(cond == target_);
-			return flip(conds, cond);
+			return flip(branches, cond);
 		}
 		assert(cond == path_.back() >> 1);
 		const bool direction = (path_.back() & 1) != 0;
 		path_.pop_back();
-		return take(conds[cond], direction);
+		return take(branches[cond], direction);
 	}
 
 	/// Takes the open branch @p cond to its false side, which nothing recorded yet.
-	bool flip(std::vector<CondInfo>& conds, uint32_t cond) {
-		auto& info = conds[cond];
+	bool flip(std::vector<BranchState>& branches, uint32_t cond) {
+		auto& info = branches[cond];
 		info.falseExplored = true;
 		info.loops = info.pass == pass_ && (info.taken & TOOK_TRUE) != 0;
 		for (auto arm = info.arm; arm != nir::NONE; arm = arms_[arm].parent) {
@@ -150,15 +150,15 @@ public:
 	[[nodiscard]] bool seeksOpenBranch() const {
 		return continueAfterMerge_ && arms_.front().open != 0;
 	}
-	/// The pass takes the decisions @p way (`FlatTrace::findWay`) next.
+	/// The pass takes the decisions @p way (`ReplayTrace::findWay`) next.
 	void setRoute(const std::vector<uint32_t>& way) {
 		route_ = way;
 	}
 	/// A pass that goes on reached the branch @p cond, both sides of which are recorded: a direction that this pass did
 	/// not take yet, none if it took both. A loop runs its body once, then ends; any other branch goes to its false
 	/// side if a branch is open in there, as the pass does not come back. A pass on a route (`setRoute`) keeps to it.
-	std::optional<bool> pass(std::vector<CondInfo>& conds, uint32_t cond) {
-		auto& info = conds[cond];
+	std::optional<bool> pass(std::vector<BranchState>& branches, uint32_t cond) {
+		auto& info = branches[cond];
 		if (!route_.empty()) {
 			const auto decision = route_.back();
 			if (decision >> 1 == cond) {
@@ -186,13 +186,13 @@ private:
 	static uint32_t link(uint32_t cond, bool direction) {
 		return cond << 1 | static_cast<uint32_t>(direction);
 	}
-	/// Notes that the pass takes the branch @p cond to the side @p direction, and returns that.
-	bool take(CondInfo& cond, bool direction) const {
-		if (cond.pass != pass_) {
-			cond.pass = pass_;
-			cond.taken = 0;
+	/// Notes that the pass takes @p branch to the side @p direction, and returns that.
+	bool take(BranchState& branch, bool direction) const {
+		if (branch.pass != pass_) {
+			branch.pass = pass_;
+			branch.taken = 0;
 		}
-		cond.taken |= direction ? TOOK_TRUE : TOOK_FALSE;
+		branch.taken |= direction ? TOOK_TRUE : TOOK_FALSE;
 		return direction;
 	}
 

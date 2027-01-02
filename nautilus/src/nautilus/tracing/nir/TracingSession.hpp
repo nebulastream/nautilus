@@ -78,8 +78,8 @@ struct TracingSession {
 
 	std::string currentFunctionName;
 	SourceLocation currentFunctionLocation;
+	/// Of an `ImplicitTracer`: what it found out so far, and the construct that made the function explicit.
 	ControlFlow controlFlow = ControlFlow::Undecided;
-	/// The construct that made the function explicit; null if `tracing.requireExplicitControlFlow` did.
 	const Tag* firstConstruct = nullptr;
 	/// The records after which a function with explicit control flow is taken for one with an endless loop.
 	static constexpr uint32_t MAX_UNTAGGED = 1u << 20;

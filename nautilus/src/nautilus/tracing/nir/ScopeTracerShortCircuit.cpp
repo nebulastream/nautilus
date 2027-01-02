@@ -54,13 +54,14 @@ bool ScopeTracer::speculatesShortCircuit(uint32_t marker) const {
 	return true;
 }
 
-TypedValueRef& ScopeTracer::recordShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right, double probability,
-                                                  uint32_t operands) {
+TypedValueRef& ScopeTracer::recordShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right,
+                                                  double probability) {
 	// No snapshot: the marker has one, if any operation has. A path that records here came past the marker without a
 	// merge, so this is either the first time the operator is recorded or another path through a right operand with a
 	// native branch, and neither could merge here. That leaves the operator at one snapshot, which is what an `and`
 	// costs.
 	const Snapshot untagged;
+	const auto operands = operandsOf(op, marker, right);
 	auto& trace = scope_->trace;
 	if (speculatesShortCircuit(marker.ref)) {
 		const auto first = trace.nextId();

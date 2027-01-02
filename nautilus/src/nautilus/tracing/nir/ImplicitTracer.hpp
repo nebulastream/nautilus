@@ -1,6 +1,9 @@
 #pragma once
 
+#include "nautilus/tracing/nir/BranchWalk.hpp"
+#include "nautilus/tracing/nir/PassTimer.hpp"
 #include "nautilus/tracing/nir/PathExplorer.hpp"
+#include "nautilus/tracing/nir/ReplayTrace.hpp"
 #include "nautilus/tracing/nir/TracedOperations.hpp"
 #include <array>
 
@@ -45,13 +48,17 @@ public:
 	[[noreturn]] void traceExplicitReturn(Type type, const TypedValueRef& ref) override;
 
 	/// Records the function @p body into @p trace.
-	void recordFunction(TracingSession& session, FlatTrace& trace, std::function<void()>& body);
+	void recordFunction(TracingSession& session, ReplayTrace& trace, std::function<void()>& body);
 	/// `tracing.checkPaths`: runs @p body on paths through its finished recording @p trace and compares every step.
-	void checkFunction(TracingSession& session, FlatTrace& trace, std::function<void()>& body);
+	void checkFunction(TracingSession& session, ReplayTrace& trace, std::function<void()>& body);
 
 private:
 	friend class TracedOperations<ImplicitTracer>;
 
+	/// The recording of this scope: that of the function, which `recordFunction` or `checkFunction` got.
+	[[nodiscard]] ReplayTrace& recording() const {
+		return static_cast<ReplayTrace&>(scope_->trace);
+	}
 	[[nodiscard]] bool isExplicit() const {
 		return session_->controlFlow == ControlFlow::Explicit;
 	}
@@ -63,6 +70,7 @@ private:
 	}
 	void decideExplicit();
 	using Phase = PassTimer::Phase;
+	/// In the tracer of a region this does nothing: its time is in that of the function.
 	void enterPhase(Phase phase) {
 		timer_.enter(phase, session_->statistics);
 	}
@@ -70,6 +78,8 @@ private:
 	// ---- scopes -------------------------------------------------------------------------------------------------
 
 	void runScope(std::function<void()>& body);
+	/// Starts a pass at the block @p entry.
+	void startPass(uint32_t entry);
 	void runRegion(std::function<void()>& body, uint32_t entry, uint32_t exit,
 	               const RegionAttributes& attributes) override;
 	/// Prepares a scope of its own; the explorer is @p explorer, or one for this scope if it is null.
@@ -93,7 +103,7 @@ private:
 	/// The operation that was recorded with the snapshot @p tag, NONE if there is none: an operation without
 	/// a tag is not looked for.
 	[[nodiscard]] uint32_t recordedBefore(const Snapshot& tag) const {
-		return tag.getTag() == nullptr ? ::nautilus::nir::NONE : scope_->trace.tags.find(tag);
+		return tag.getTag() == nullptr ? ::nautilus::nir::NONE : recording().tags.find(tag);
 	}
 	/// The snapshot of the operation being recorded: a frame walk and a hash of the static and alive values, unless the
 	/// function is explicit by now.
@@ -131,7 +141,7 @@ private:
 	/// A pass that goes on after a merge reached @p what where the recorded path did something else, so the merge was
 	/// wrong: fails (NAUT-T007), or without `tracing.checkOperands` pauses the pass.
 	void leaveRecording(const char* what);
-	/// The pass reached recorded operations (`FlatTrace::checkTag` merged). True if it follows them from here to the
+	/// The pass reached recorded operations (`ReplayTrace::checkTag` merged). True if it follows them from here to the
 	/// next open branch (`PathExplorer`); otherwise the pass is over, and paused.
 	bool continueAfterMerge();
 	/// Skips the region that the recording enters next; false if there is none.
@@ -151,10 +161,15 @@ private:
 
 	// ---- the end of a pass --------------------------------------------------------------------------------------
 
-	/// Finishes the pass like `pause`, and, with `tracing.unwindPausedPasses`, leaves the body of the scope (R4).
+	/// `pause`, also for the timer.
+	void pausePass() {
+		pause();
+		enterPhase(Phase::Paused);
+	}
+	/// The same, and, with `tracing.unwindPausedPasses`, leaves the body of the scope (R4).
 	void pauseAndUnwind();
 	/// The same where the pass is on the recording: the paused body then takes a way through it that leads to its end
-	/// (`FlatTrace::findWay`). False, and nothing happened, if the recording has none yet.
+	/// (`ReplayTrace::findWay`). False, and nothing happened, if the recording has none yet.
 	bool pauseOnWayOut();
 	/// `followTo` where the pass is over: out of line, and the last call there.
 	TypedValueRef& followNoFurther(uint32_t operation);
@@ -163,6 +178,7 @@ private:
 	/// The direction of a branch for a paused pass: that of the way out if the pass is on one, otherwise false, and
 	/// what a `BranchWalk` says once that did not end the body.
 	bool pausedBranch();
+	BranchWalk walk_;
 
 	// ---- the check of whole paths, see ImplicitTracerCheck.cpp ------------------------------------------------------
 
@@ -189,6 +205,10 @@ private:
 	PathExplorer* explorer_ = &ownExplorer_;
 	/// The state at the end of a region, which is the same on every path.
 	std::optional<Snapshot> exitSnapshot_;
+	/// The last native branch that this scope recorded.
+	const Tag* lastBranchTag_ = nullptr;
+	/// Of the passes, in the tracer of the function.
+	PassTimer timer_;
 	/// Whether this scope still unwinds its paused passes (`tracing.unwindPausedPasses`).
 	bool unwindEnabled_ = false;
 	/// The start of what is left of the way out of a paused pass.
