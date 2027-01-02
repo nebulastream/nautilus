@@ -110,7 +110,11 @@ void loop(CondFn& condFn, StepFn* stepFn, BodyFn& bodyFn, [[maybe_unused]] const
 		return;
 	}
 #endif
-	for (; condFn(); stepFn != nullptr ? (*stepFn)() : void()) {
+	const auto holds = [&]() -> bool {
+		const val<bool> condition = condFn();
+		return details::RawValueResolver<bool>::getRawValue(condition);
+	};
+	for (; holds(); stepFn != nullptr ? (*stepFn)() : void()) {
 		try {
 			bodyFn();
 		} catch (const details::BreakSignal&) {
@@ -167,8 +171,7 @@ void If(const val<bool>& condition, ThenFn&& thenBody, ElseFn&& elseBody) {
 	}
 #endif
 	// Not traced: the tracer records each arm as a scope of its own above.
-	if (condition) {
-		// NOLINTNEXTLINE(nautilus-traced-branch-tail-collision)
+	if (details::RawValueResolver<bool>::getRawValue(condition)) {
 		thenBody();
 	} else {
 		elseBody();

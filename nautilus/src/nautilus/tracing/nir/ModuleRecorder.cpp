@@ -2,7 +2,7 @@
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/ExtensionIds.hpp"
-#include "nautilus/tracing/nir/NirTracerParts.hpp"
+#include "nautilus/tracing/nir/ScopeTracerParts.hpp"
 #include <cassert>
 #include <utility>
 
@@ -12,7 +12,7 @@ FunctionRecorder::FunctionRecorder(TracingSession& session, std::span<const Type
     : trace_(session.module), tagRecorder_(*session.arena) {
 	trace_.reset(session.module);
 	tracer_.session_ = &session;
-	tracer_.scope_.emplace(NirTracer::Scope {NirTracer::ScopeKind::Function, tagRecorder_, trace_, tracer_.explorer_});
+	tracer_.scope_.emplace(ScopeTracer::Scope {ScopeTracer::ScopeKind::Function, tagRecorder_, trace_});
 	parameters_.reserve(parameters.size());
 	for (uint32_t i = 0; i < parameters.size(); ++i) {
 		parameters_.push_back(tracer_.registerFunctionArgument(parameters[i], i));

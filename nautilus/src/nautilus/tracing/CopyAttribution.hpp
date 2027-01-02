@@ -9,8 +9,9 @@ namespace nautilus::tracing {
 
 class SourceLocationResolver;
 
-/// Groups the copies recorded while tracing (NirTracer::traceCopy, with `dump.copySites` set) by the C++ code that made
-/// them, most frequent first, for the `copy_sites` dump. @p copies holds the call stack of each, innermost frame first.
+/// Groups the copies recorded while tracing (ScopeTracer::noteCopy, with `dump.copySites` set) by the C++ code
+/// that made them, most frequent first, for the `copy_sites` dump. @p copies holds the call stack of each, innermost
+/// frame first.
 ///
 /// Each copy is attributed to its call chain from the innermost frame outside the tracer (usually a val<T> copy
 /// constructor in a nautilus header) up to the first frame outside nautilus, i.e. the embedder's code that caused

@@ -4,6 +4,7 @@
 #include "nautilus/RuntimeBindingInfo.hpp"
 #include "nautilus/Symbols.hpp"
 #include "nautilus/common/Arena.hpp"
+#include "nautilus/config.hpp"
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/options.hpp"
 #include "nautilus/tracing/TracingDiagnostics.hpp"
@@ -23,7 +24,14 @@ namespace nautilus::tracing::nirtrace {
 
 namespace nir = ::nautilus::nir;
 
-class NirTracer;
+class ScopeTracer;
+
+/// Whether this build has the `ImplicitTracer`. Without it every function has explicit control flow.
+#ifdef ENABLE_IMPLICIT_TRACING
+inline constexpr bool IMPLICIT_TRACING = true;
+#else
+inline constexpr bool IMPLICIT_TRACING = false;
+#endif
 
 /// The options that the tracer reads while it runs, under the names of docs/options.md.
 struct TracerOptions {
@@ -51,7 +59,7 @@ struct TracerOptions {
 enum class ControlFlow : uint8_t { Undecided, Implicit, Explicit };
 
 /// What the scopes and functions of a module share while they are recorded: by `NirTracer::Trace`, or by a
-/// `ModuleRecorder`. A `NirTracer` is one scope and refers to it.
+/// `ModuleRecorder`. A `ScopeTracer` is one scope and refers to it.
 struct TracingSession {
 	/// Of a `ModuleRecorder`, with the default options.
 	explicit TracingSession(common::Arena& arena) : arena(&arena) {
@@ -75,14 +83,14 @@ struct TracingSession {
 	const Tag* firstConstruct = nullptr;
 	/// The records after which a function with explicit control flow is taken for one with an endless loop.
 	static constexpr uint32_t MAX_UNTAGGED = 1u << 20;
-	/// The record behind which an operation asks `NirTracer::operationWithoutSnapshot`.
+	/// The record behind which an operation asks `ScopeTracer::operationWithoutSnapshot`.
 	uint32_t untaggedEnd = MAX_UNTAGGED;
 	/// The explicit loops that are open, innermost last: where `Break` and `Continue` go.
 	struct LoopFrame {
 		uint32_t exitBlock;
 		uint32_t continueBlock;
 		uint32_t bodyBlock;
-		const NirTracer* bodyScope;
+		const ScopeTracer* bodyScope;
 		size_t destructorDepth;
 		bool inHeader;
 	};
@@ -194,6 +202,9 @@ struct TracingSession {
 	[[nodiscard]] TracingDiagnostic makeDiagnostic(const char* code, std::string title, std::string message,
 	                                               std::string hint, const SourceLocation* at = nullptr,
 	                                               const Tag* tag = nullptr) const;
+	/// Reports such a diagnostic as `engine.diagnostics` says and fails the compilation with its text.
+	[[noreturn]] void fail(const char* code, std::string title, std::string message, std::string hint,
+	                       const SourceLocation* at = nullptr, const Tag* tag = nullptr) const;
 	/// " in function 'f' (registered at file:line)", or nothing if the function has no name.
 	[[nodiscard]] std::string describeCurrentFunction() const;
 	/// A scope took @p passes passes; @p lastBranch is the last branch it recorded.

@@ -1,4 +1,4 @@
-#include "nautilus/tracing/nir/NirTracerParts.hpp"
+#include "nautilus/tracing/nir/ScopeTracerParts.hpp"
 
 // The tracer: a finished trace becomes a function of the module (layout of the blocks, records to instructions,
 // debug data).

@@ -46,7 +46,9 @@ endif ()
 if (ENABLE_TESTS)
     add_subdirectory(test)
 endif ()
-add_subdirectory(example)
+if (ENABLE_IMPLICIT_TRACING)
+    add_subdirectory(example)
+endif ()
 
 install(TARGETS nautilus-wasm
         EXPORT ${PROJECT_NAME}-config

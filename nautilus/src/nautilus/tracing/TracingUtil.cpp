@@ -140,9 +140,11 @@ TypedValueRef constantOperand(Type type, uint64_t bits) {
 	return detail::activeTracer->constantOperand(type, bits);
 }
 
+#ifdef ENABLE_IMPLICIT_TRACING
 bool traceBool(TypedValueRef value, double probability) {
 	return detail::activeTracer->traceBool(value, probability);
 }
+#endif
 
 TypedValueRef& traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right, double probability) {
 	return detail::activeTracer->traceShortCircuitEnd(op, marker, right, probability);

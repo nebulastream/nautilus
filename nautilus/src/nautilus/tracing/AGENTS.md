@@ -3,17 +3,28 @@
 The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `../conversion/` converts to SSA. Read
 `docs/tracing.md` and `docs/region.md` first.
 
-- **Entry point:** `NirTracer` (`nir/NirTracer.hpp`; `NirTracer.cpp` has the session, the passes and native branches,
-  `NirTracerOperations.cpp` the operations, `NirTracerCalls.cpp` callees and calls, `NirTracerShortCircuit.cpp` `&&` and
-  `||`, `NirTracerScopes.cpp` regions and explicit control flow,
-  `NirTracerEmission.cpp` the trace as a function of the module, `NirTracerDiagnostics.cpp` the diagnostics,
-  `NirTracerCheck.cpp` the check of whole paths;
-  `NirTracerParts.hpp` is what they share and holds, inline, the members that run once per operation), which records into a `FlatTrace` (16-byte records, tag map,
-  replay cursor). `runScope` executes a scope body once per pass: a pass *follows* the recording up to the first open
-  branch, *records* from there, and after a control-flow merge goes on through the recording or runs *paused*.
-- **A `NirTracer` is one scope** (`ScopeKind`): a function, a region, or an arm, header, body or step of a construct. A
-  scope within another one runs on a `childTracer()`, which a `ChildScope` opens and closes. What all scopes and functions
-  of a compilation share (module, options, statistics, function tables) is the `TracingSession`; the order in which a
+- **Entry point:** `NirTracer::Trace` (`nir/NirTracer.cpp`), which traces the functions of a module one by one into a
+  `FlatTrace` (16-byte records, tag map, replay cursor) and writes each into the module (`NirTracerEmission.cpp`).
+- **Two tracers on one recorder.** They differ in *whether* an operation is recorded, and share *how*:
+  - `ScopeTracer` is the recorder: the records of operations (`ScopeTracerOperations.cpp`), callees and calls
+    (`ScopeTracerCalls.cpp`), `&&` and `||` (`ScopeTracerShortCircuit.cpp`), scopes, regions, explicit constructs,
+    destructors and diagnostics (`ScopeTracer.cpp`). `ScopeTracerParts.hpp` holds, inline, what runs once per operation.
+    It knows nothing of replays and merges.
+  - `ExplicitTracer` runs a function once and records every operation. It takes functions with
+    `tracing.requireExplicitControlFlow`, those of the C API, and the bodies of all constructs.
+  - `ImplicitTracer` adds native branches. `runScope` executes a body once per pass: a pass *follows* the recording up to
+    the first open branch, *records* from there, and after a control-flow merge goes on through the recording or runs
+    *paused*. It takes every function that may have a native branch; at the first construct `decideExplicit` rules
+    them out. `ImplicitTracerCheck.cpp` is the check of whole paths, of a recording of either tracer.
+  - `TracedOperations<Tracer>` is the part of the interface that both implement alike, in terms of their
+    `traceOperation`: **a new operation goes there**, once. The ones that an `ImplicitTracer` can record twice (constants,
+    copies, assignments, returns) have a definition in each tracer.
+- **A build without `ENABLE_IMPLICIT_TRACING`** leaves out `ImplicitTracer*.cpp`, `FlatTraceReplay.cpp` and `PathPlan.cpp`,
+  and `val<bool>` does not convert to `bool`. What only native branches need belongs in those files, not behind an
+  `#ifdef` elsewhere.
+- **A tracer is one scope** (`ScopeKind`): a function, a region, or an arm, header, body or step of a construct. A scope
+  within another one runs on a child tracer, which a `ChildScope` makes the active one. What all scopes and functions of
+  a compilation share (module, options, statistics, function tables) is the `TracingSession`; the order in which a
   scope takes its branches is the `PathExplorer`'s, the timing of the passes the `PassTimer`'s.
 - **Tags** (`tag/`): every recorded operation is identified by a frame-pointer
   walk (`TagRecorder`) up to the frame of `runScope` plus static values, as a
@@ -25,7 +36,7 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
 - **What runs per operation** (`createTag`, `TagMap::find`, `FlatTrace::recordOperation`, `consumeOperation`,
   `acquireValRef`, `ConstPool::intern`) is a leaf function or close to one. Clang saves the registers of a rare path at
   the start of the function, so a rare path (growth, errors, conversions) is an out-of-line function that is called
-  last. An operation of one instruction goes through `NirTracer::record`, others through `emit` and `finish`.
+  last. An operation of one instruction goes through `ScopeTracer::record`, others through `emit` and `finish`.
 - **Changing what is recorded changes the reference dumps** in
   `nautilus/test/data/*/nir`, which `nautilus-program-tests -c nir`
   compares in builds with Clang. Regenerate dumps in a separate
@@ -59,12 +70,12 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
   (`NAUTILUS_OPTIONS="tracing.verifyNir=true" ctest --preset dev` checks the whole suite), as does `NAUTILUS_IR_VERIFY=1`
   in the tests.
 - **Whole paths:** `tracing.checkPaths` runs a finished function again on paths through its recording (`PathPlan`) and
-  compares every step (`NirTracerCheck.cpp`): an operation goes through `follow`, a construct through `checkIf`,
+  compares every step (`ImplicitTracerCheck.cpp`): an operation goes through `follow`, a construct through `checkIf`,
   `checkLoop`, `checkUnrolledLoop` or `checkRegion`. Every test process switches it on (`nautilus/test/common/CheckPaths.cpp`), so a new
   traced construct needs its case there, and a `NAUT-T006`/`NAUT-T007` in a test of valid code is a bug in one of the
   two. `NAUTILUS_CHECK_PATHS=0` tells which.
 
-## The recording (`tracing/nir/NirTracer`, `FlatTrace`)
+## The recording (`tracing/nir/ScopeTracer`, `FlatTrace`)
 
 When the layout puts an assigning block before the block that declared a variable (a constant reached again on the second
 path), `emitFunction` hoists the declaration to the entry block and leaves an assign at the original site (for a pointer
@@ -105,7 +116,7 @@ What to keep in mind when changing the tracer:
 - A traced operation handles a merge with `continueAfterMerge()`, never with `pauseAndUnwind()` alone.
 - **Every pass has to bring the body to its end**, also through `while (true) { if (c) break; }`: `NativeLoopExitTest.cpp`.
   A paused pass on the recording takes the directions from it, per branch and not per operation
-  (`NirTracer::pauseOnWayOut`, `FlatTrace::findWay`); nothing is kept for this while a pass records or follows. If the
+  (`ImplicitTracer::pauseOnWayOut`, `FlatTrace::findWay`); nothing is kept for this while a pass records or follows. If the
   recording has no way to the end yet, the pass cannot be paused and follows on, to an open branch. If there is none
   either, the loop never ends, and the tracer leaves the body by an exception (`finishPass`). A pass that left its recording
   asks a `BranchWalk` (`nir/BranchWalk.hpp`), after a few branches answered `false`.
@@ -173,13 +184,13 @@ operand. Everything recorded in between is the right operand.
   the next iteration and `Break` to the exit of the construct. The condition and the step are C++ that runs in the
   enclosing scope and records nothing. The iterations need no `static_val`, since each has a tag recorder of its own.
   Nothing is unrolled behind an iteration that every path leaves. The conversion removes the blocks between the iterations.
-- **The C API records without tracing** (`nir/ModuleRecorder.*`): `FunctionRecorder` drives a `NirTracer` whose control flow is
-  explicit, and opens and closes the constructs itself with the helpers of `traceIf`/`traceLoop` (`emitBranch`, `jumpTo`).
+- **The C API records without tracing** (`nir/ModuleRecorder.*`): `FunctionRecorder` drives an `ExplicitTracer`,
+  and opens and closes the constructs itself with the helpers of `traceIf`/`traceLoop` (`emitBranch`, `jumpTo`).
   A change to the records those emit is a change to both; `nautilus-c-api-tests` covers the recorder.
 - **Non-local exits** record the destructor calls of the owned values above the loop frame's depth (`emitExitDestructors`),
   then a jump (`Break`, `Continue`) or `ret` (`Return`), and pause the pass. They never touch `activeDestructors`.
 - **Diagnostics.** `TracingDiagnostics.*` defines `NAUT-T…` codes (`docs/diagnostics.md`); the tracer raises errors through
-  `NirTracer::fail` and collects the warnings of a session in `NirTraceResult::diagnostics`. A new user-facing tracer
+  `ScopeTracer::fail` and collects the warnings of a session in `NirTraceResult::diagnostics`. A new user-facing tracer
   error gets a code, a catalog entry and a test in `TracingDiagnosticsTest.cpp`.
 - **Constant data.** `traceData` interns a data object; the conversion folds loads from `data.addr` plus constant adds
   (`FunctionConverter::simplify`, `Op::Load`).

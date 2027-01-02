@@ -1,12 +1,12 @@
-#include "nautilus/tracing/nir/NirTracerParts.hpp"
+#include "nautilus/tracing/nir/ScopeTracerParts.hpp"
 
-// The tracer: callees and calls.
+// What the two tracers share: callees and calls.
 
 namespace nautilus::tracing::nirtrace {
 
 // ---- callees -------------------------------------------------------------------------------------------------------
 
-uint32_t NirTracer::pointerEntry(nir::PointerKind kind, const void* address, uint8_t provenance) {
+uint32_t ScopeTracer::pointerEntry(nir::PointerKind kind, const void* address, uint8_t provenance) {
 	auto& session = *session_;
 	auto& module = scope_->trace.module();
 	if (session.namer != nullptr || session.buildId) {
@@ -42,14 +42,14 @@ uint32_t NirTracer::pointerEntry(nir::PointerKind kind, const void* address, uin
 	    nir::PointerRecord {static_cast<uint8_t>(kind), 0, provenance, 0, 0, reinterpret_cast<uintptr_t>(address), 0});
 }
 
-uint32_t NirTracer::pointerEntry(nir::PointerKind kind, std::string_view name) {
+uint32_t ScopeTracer::pointerEntry(nir::PointerKind kind, std::string_view name) {
 	auto& module = scope_->trace.module();
 	return module.internPointer(
 	    nir::PointerRecord {static_cast<uint8_t>(kind), static_cast<uint8_t>(nir::PointerMode::PortableByName),
 	                        static_cast<uint8_t>(nir::Provenance::Literal), 0, module.internName(name), 0, 0});
 }
 
-uint32_t NirTracer::signatureOf(Type result, const std::vector<TypedValueRef>& arguments) {
+uint32_t ScopeTracer::signatureOf(Type result, const std::vector<TypedValueRef>& arguments) {
 	std::vector<nir::TypeWord> params;
 	params.reserve(arguments.size());
 	for (const auto& a : arguments) {
@@ -58,8 +58,8 @@ uint32_t NirTracer::signatureOf(Type result, const std::vector<TypedValueRef>& a
 	return scope_->trace.module().internSignature(typeWord(result), params);
 }
 
-uint32_t NirTracer::externalCallee(void* fptn, Type resultType, const std::vector<TypedValueRef>& arguments,
-                                   FunctionAttributes fnAttrs) {
+uint32_t ScopeTracer::externalCallee(void* fptn, Type resultType, const std::vector<TypedValueRef>& arguments,
+                                     FunctionAttributes fnAttrs) {
 	TracingSession::CalleeCacheEntry* entry = nullptr;
 	// four bits per argument type (a core Type has fewer than sixteen values; a call that passes a value of an
 	// extension type is not cached)
@@ -105,8 +105,8 @@ uint32_t NirTracer::externalCallee(void* fptn, Type resultType, const std::vecto
 	return callee;
 }
 
-uint32_t NirTracer::importedCallee(std::string_view moduleName, std::string_view functionName, Type resultType,
-                                   const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs) {
+uint32_t ScopeTracer::importedCallee(std::string_view moduleName, std::string_view functionName, Type resultType,
+                                     const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs) {
 	auto& module = scope_->trace.module();
 	auto& index = session_->importIndex;
 	const auto moduleId = module.internName(moduleName);
@@ -132,7 +132,7 @@ uint32_t NirTracer::importedCallee(std::string_view moduleName, std::string_view
 	return module.internCallee(record);
 }
 
-uint32_t NirTracer::internalCallee(uint32_t functionIndex) {
+uint32_t ScopeTracer::internalCallee(uint32_t functionIndex) {
 	auto& session = *session_;
 	if (session.functionStates[functionIndex].callee == nir::NONE) {
 		// the signature and the attributes are those of the function, which is only known when it is traced: they are
@@ -146,7 +146,7 @@ uint32_t NirTracer::internalCallee(uint32_t functionIndex) {
 	return session.functionStates[functionIndex].callee;
 }
 
-uint32_t NirTracer::cleanupList() {
+uint32_t ScopeTracer::cleanupList() {
 	auto& module = scope_->trace.module();
 	if (activeDestructors_.empty()) {
 		// nearly every call: nothing to destroy, and no list to put together on the heap
@@ -172,19 +172,11 @@ bool isSamePlace(const SourceLocation& a, const SourceLocation& b) {
 	return a.line == b.line && a.column == b.column && a.file == b.file && a.function == b.function;
 }
 
-/// What `checkOperands` compares of the function that is called: its name and where it is made. Not its address or its
-/// index: one that is a local variable is somewhere else on the stack when `checkPaths` runs the code again.
-uint64_t identityOf(const NautilusFunctionDefinition& definition) {
-	const auto& place = definition.location();
-	return hashOf(definition.name()) ^ (static_cast<uint64_t>(place.line) << 32 | place.column) ^
-	       reinterpret_cast<uintptr_t>(place.function);
-}
-
 } // namespace
 
-uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* definition,
-                                          const std::function<void()>& fwrapper, FunctionAttributes fnAttrs,
-                                          bool takesAddress) {
+uint32_t ScopeTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* definition,
+                                            const std::function<void()>& fwrapper, FunctionAttributes fnAttrs,
+                                            bool takesAddress) {
 	auto& session = *session_;
 	uint32_t index;
 	auto& atAddress = session.registeredFunctions[definition];
@@ -222,9 +214,9 @@ uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* defi
 
 // ---- calls ---------------------------------------------------------------------------------------------------------
 
-__attribute__((always_inline)) inline uint32_t NirTracer::callList(const std::vector<TypedValueRef>& arguments,
-                                                                   const CallUnwinding& unwinding,
-                                                                   std::optional<uint32_t> attributes) {
+__attribute__((always_inline)) inline uint32_t ScopeTracer::callList(const std::vector<TypedValueRef>& arguments,
+                                                                     const CallUnwinding& unwinding,
+                                                                     std::optional<uint32_t> attributes) {
 	// a call with few arguments needs no heap
 	uint32_t inlineWords[24];
 	std::vector<uint32_t> heapWords;
@@ -253,106 +245,20 @@ __attribute__((always_inline)) inline uint32_t NirTracer::callList(const std::ve
 	return scope_->trace.module().addExtra(std::span<const uint32_t>(words, used));
 }
 
-TypedValueRef& NirTracer::recordCall(uint32_t first, const Snapshot& tag, uint32_t callee, Type resultType,
-                                     const std::vector<TypedValueRef>& arguments, const CallUnwinding& unwinding) {
+TypedValueRef& ScopeTracer::recordCall(uint32_t first, const Snapshot& tag, uint32_t callee, Type resultType,
+                                       const std::vector<TypedValueRef>& arguments, const CallUnwinding& unwinding) {
 	const auto id = emit(NOp::Call, typeInfo(resultType).id, 0, callee, 0, callList(arguments, unwinding));
 	return finish(first, tag, id, resultType);
 }
 
-inline TypedValueRef& NirTracer::traceNativeCall(void* fptn, Type resultType,
-                                                 const std::vector<TypedValueRef>& arguments,
-                                                 FunctionAttributes fnAttrs, const CallUnwinding& unwinding) {
-	return traceOperation([&] { return operandsOf(arguments, fptn); },
-	                      [&](Snapshot& tag) -> TypedValueRef& {
-		                      const auto first = scope_->trace.nextId();
-		                      const auto callee = externalCallee(fptn, resultType, arguments, fnAttrs);
-		                      return recordCall(first, tag, callee, resultType, arguments, unwinding);
-	                      });
-}
-
-TypedValueRef& NirTracer::traceCall(void* fptn, Type resultType, const std::vector<TypedValueRef>& arguments,
-                                    FunctionAttributes fnAttrs) {
-	return traceNativeCall(fptn, resultType, arguments, fnAttrs, {});
-}
-
-TypedValueRef& NirTracer::traceCallWithExceptionHandling(void* fptn, Type resultType,
-                                                         const std::vector<TypedValueRef>& arguments,
-                                                         FunctionAttributes fnAttrs, void* captureFunc) {
-	return traceNativeCall(fptn, resultType, arguments, fnAttrs, {!fnAttrs.noUnwind, true, captureFunc});
-}
-
-inline TypedValueRef& NirTracer::traceNativePointerCall(const TypedValueRef& fnPtrRef, Type resultType,
-                                                        const std::vector<TypedValueRef>& arguments,
-                                                        FunctionAttributes fnAttrs, const CallUnwinding& unwinding) {
-	return traceOperation([&] { return operandsOf(arguments, nullptr, fnPtrRef.ref); },
-	                      [&](Snapshot& tag) -> TypedValueRef& {
-		                      const auto first = scope_->trace.nextId();
-		                      const auto signature = signatureOf(resultType, arguments);
-		                      const auto id = emit(NOp::CallIndirect, typeInfo(resultType).id, 0, fnPtrRef.ref,
-		                                           signature, callList(arguments, unwinding, attrBits(fnAttrs)));
-		                      return finish(first, tag, id, resultType);
-	                      });
-}
-
-TypedValueRef& NirTracer::traceIndirectCall(const TypedValueRef& fnPtrRef, Type resultType,
-                                            const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs,
-                                            void*) {
-	return traceNativePointerCall(fnPtrRef, resultType, arguments, fnAttrs, {});
-}
-
-TypedValueRef& NirTracer::traceIndirectCallWithExceptionHandling(const TypedValueRef& fnPtrRef, Type resultType,
-                                                                 const std::vector<TypedValueRef>& arguments,
-                                                                 FunctionAttributes fnAttrs, void* captureFunc) {
-	return traceNativePointerCall(fnPtrRef, resultType, arguments, fnAttrs, {!fnAttrs.noUnwind, true, captureFunc});
-}
-
-TypedValueRef& NirTracer::traceImportedCall(std::string_view moduleName, std::string_view functionName, Type resultType,
-                                            const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs) {
-	return traceOperation(
-	    [&] { return mixOperand(mixOperand(operandsOf(arguments), hashOf(moduleName)), hashOf(functionName)); },
-	    [&](Snapshot& tag) -> TypedValueRef& {
-		    const auto first = scope_->trace.nextId();
-		    const auto callee = importedCallee(moduleName, functionName, resultType, arguments, fnAttrs);
-		    // no capture thunk: the engine bridges exceptions between Nautilus frames itself (13 §5.7)
-		    return recordCall(first, tag, callee, resultType, arguments, {.mayThrow = !fnAttrs.noUnwind});
-	    });
-}
-
-inline TypedValueRef& NirTracer::traceInternalCall(const NautilusFunctionDefinition* definition,
-                                                   const std::function<void()>& fwrapper, Type resultType,
-                                                   const std::vector<TypedValueRef>& arguments,
-                                                   FunctionAttributes fnAttrs, bool mayThrow) {
-	return traceOperation([&] { return mixOperand(operandsOf(arguments), identityOf(*definition)); },
-	                      [&](Snapshot& tag) -> TypedValueRef& {
-		                      const auto function = nautilusFunctionIndex(definition, fwrapper, fnAttrs, false);
-		                      const auto first = scope_->trace.nextId();
-		                      return recordCall(first, tag, internalCallee(function), resultType, arguments,
-		                                        {.mayThrow = mayThrow});
-	                      });
-}
-
-TypedValueRef& NirTracer::traceNautilusCall(const NautilusFunctionDefinition* definition,
-                                            const std::function<void()>& fwrapper, Type resultType,
-                                            const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs) {
-	return traceInternalCall(definition, fwrapper, resultType, arguments, fnAttrs, false);
-}
-
-TypedValueRef& NirTracer::traceNautilusCallWithExceptionHandling(const NautilusFunctionDefinition* definition,
-                                                                 const std::function<void()>& fwrapper, Type resultType,
-                                                                 const std::vector<TypedValueRef>& arguments,
-                                                                 FunctionAttributes fnAttrs) {
-	return traceInternalCall(definition, fwrapper, resultType, arguments, fnAttrs, !fnAttrs.noUnwind);
-}
-
-TypedValueRef& NirTracer::traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
-                                                   const std::function<void()>& fwrapper) {
-	return traceOperation([&] { return mixOperand(static_cast<uint32_t>(NOp::FuncAddr), identityOf(*definition)); },
-	                      [&](Snapshot& tag) -> TypedValueRef& {
-		                      const auto function = nautilusFunctionIndex(definition, fwrapper, {}, true);
-		                      const auto first = scope_->trace.nextId();
-		                      const auto id = emit(NOp::FuncAddr, TypeId::Ptr, 0, internalCallee(function));
-		                      return finish(first, tag, id, Type::ptr);
-	                      });
+TypedValueRef& ScopeTracer::recordIndirectCall(const Snapshot& tag, const TypedValueRef& fnPtrRef, Type resultType,
+                                               const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs,
+                                               const CallUnwinding& unwinding) {
+	const auto first = scope_->trace.nextId();
+	const auto signature = signatureOf(resultType, arguments);
+	const auto id = emit(NOp::CallIndirect, typeInfo(resultType).id, 0, fnPtrRef.ref, signature,
+	                     callList(arguments, unwinding, attrBits(fnAttrs)));
+	return finish(first, tag, id, resultType);
 }
 
 } // namespace nautilus::tracing::nirtrace

@@ -115,7 +115,7 @@ struct RecordMeta {
 	uint8_t flags = 0;
 	/// The block the record is in. Updated for the moved tail of a split.
 	uint32_t block = 0;
-	/// For the first record of an operation: a hash of its operands (NirTracer::checkOperands), 0 if it has none.
+	/// For the first record of an operation: a hash of its operands (ImplicitTracer::checkOperands), 0 if it has none.
 	uint32_t operands = 0;
 };
 
@@ -137,8 +137,8 @@ struct FlatBlock {
 	/// (13 §4.3.1).
 	uint32_t loop = 0;
 	bool merge = false;
-	/// What starts here: `NirTracer::checkPaths` finds a construct by it, also one that every path left. What follows
-	/// an iteration of an unrolled loop is a `Step`.
+	/// What starts here: `ImplicitTracer::checkFunction` finds a construct by it, also one that every path left. What
+	/// follows an iteration of an unrolled loop is a `Step`.
 	enum class Scope : uint8_t { None, If, Loop, UnrolledLoop, Step, Region };
 	Scope scope = Scope::None;
 };
@@ -277,7 +277,7 @@ public:
 	/// another constant on this path than on the recorded one becomes a variable that both write before they join.
 	uint32_t processControlFlowMerge(uint32_t op, const OperandConstants& constants = {});
 
-	// ---- `&&` and `||` whose right operand is skipped (NirTracer::traceShortCircuitEnd) -------------------------
+	// ---- `&&` and `||` whose right operand is skipped (ScopeTracer::recordShortCircuitEnd) ----------------------
 
 	/// Puts what was recorded behind the record @p marker under a branch on it: the records that follow @p marker in
 	/// its block move to a new block, which the block of @p marker enters if @p marker is true (@p isAnd) or false, and
@@ -356,7 +356,7 @@ public:
 	}
 
 	/// By the variable that a merge made for a constant: the one it has on the path that the cursor took. Only kept
-	/// while `pathConstants` is set (`NirTracer::checkPaths`).
+	/// while `pathConstants` is set (`ImplicitTracer::checkFunction`).
 	std::unordered_map<uint32_t, nir::Ref>* pathConstants = nullptr;
 
 private:
