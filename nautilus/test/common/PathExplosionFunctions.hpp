@@ -16,7 +16,7 @@
 // -----------------------------------------------------------------------------
 //
 // Every conditional in user code lowers to a single CMP operation tagged by
-// `NirTracer::recordSnapshot()` (`NirTracer.cpp`).  A tag is the
+// `ImplicitTracer::recordSnapshot()` (`ImplicitTracer.cpp`).  A tag is the
 // pair `(stack_trace_hash, staticValueHash ^ aliveVars.hash())`
 // (`Snapshot.hpp`).  The symbolic executor (`PathExplorer`)
 // visits each unique tag at most twice — once down the `true` arm, once
@@ -82,7 +82,7 @@
 //    A `NautilusFunction` wraps the callee in a tracing boundary;
 //    every unique callee reached during tracing is enqueued in
 //    `functionsToTrace` and traced independently
-//    (`NirTracer::nautilusFunctionIndex`).  Depth-N call chain
+//    (`ScopeTracer::nautilusFunctionIndex`).  Depth-N call chain
 //    => N traces.  Each individual trace is small, but the overhead
 //    of starting fresh symbolic-execution loops compounds.  See the
 //    `multipleReturnsRoot` fixture in `NautilusFunction.hpp`.

@@ -4,6 +4,9 @@ nautilus_add_test(nautilus-builtin-tests INLINE LIBRARIES nautilus-builtin SOURC
         overflow/OverflowIntrinsicTest.cpp
         prefetch/PrefetchIntrinsicTest.cpp
         prefetch/PrefetchTest.cpp
+        EXPLICIT
+        overflow/OverflowIntrinsicTest.cpp
+        prefetch/PrefetchIntrinsicTest.cpp
 )
 
 # Differential int128 fuzz target against a native unsigned __int128 oracle

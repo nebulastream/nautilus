@@ -3,6 +3,10 @@
 # line; check_compile_fail.cmake compiles it with the include paths of the nautilus library.
 if (ENABLE_TRACING)
     file(GLOB COMPILE_FAIL_CASES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
+    if (NOT ENABLE_IMPLICIT_TRACING)
+        file(GLOB EXPLICIT_CASES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/explicit/*.cpp)
+        list(APPEND COMPILE_FAIL_CASES ${EXPLICIT_CASES})
+    endif ()
     foreach (file ${COMPILE_FAIL_CASES})
         get_filename_component(name ${file} NAME_WE)
         add_test(NAME compile-fail-${name}

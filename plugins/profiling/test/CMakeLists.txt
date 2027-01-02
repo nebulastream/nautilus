@@ -13,4 +13,5 @@ if (NAUTILUS_PROFILING_SUPPORTED AND (ENABLE_MLIR_BACKEND OR ENABLE_ASMJIT_BACKE
 endif ()
 
 nautilus_add_test(nautilus-profiling-tests C_API LIBRARIES nautilus-profiling SOURCES ${PROFILING_TEST_SOURCES}
-        TEST_PREFIX "profiling:")
+        TEST_PREFIX "profiling:"
+        EXPLICIT CounterTest.cpp MeasurementTest.cpp SampleReportTest.cpp)

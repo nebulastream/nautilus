@@ -1,4 +1,4 @@
-// The order in which the tracer takes the branches of a scope: `PathExplorer` alone, driven as `NirTracer` drives it
+// The order in which the tracer takes the branches of a scope: `PathExplorer` alone, as `ImplicitTracer` drives it
 // (`runScope`, `traceBool`, `followBranch`), with the branches as plain entries of a vector.
 #include "nautilus/tracing/nir/BranchWalk.hpp"
 #include "nautilus/tracing/nir/PathExplorer.hpp"
