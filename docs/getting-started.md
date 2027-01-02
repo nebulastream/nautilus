@@ -37,6 +37,7 @@ cmake --build . --target nautilus
 | `ENABLE_MLIR_BACKEND` | ON | Enable the MLIR code generation backend |
 | `ENABLE_C_BACKEND` | ON | Enable the C++ code generation backend |
 | `ENABLE_TBC_BACKEND` | ON | Enable the threaded bytecode interpreter backend |
+| `ENABLE_IMPLICIT_TRACING` | ON | Trace native control flow (`if`, `while`, `for`, `?:` on a `val`). `OFF` allows [explicit control flow](control-flow.md#a-build-with-explicit-control-flow-only) only |
 
 For example, to build with benchmarks enabled:
 

@@ -122,13 +122,23 @@ jobs:
         run: |
           cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -G Ninja -S . -B build
           cmake --build build --target demo demo_modules demo_backends demo_runtime_calls demo_regions demo_std_plugin demo_simd_plugin demo_specialization_plugin demo_speculation demo_profiling
+      # Without native branches on a val: what the WebAssembly build and a library for other languages use
+      - name: build with ENABLE_IMPLICIT_TRACING=OFF
+        id: explicit
+        if: ${{ !cancelled() }}
+        run: |
+          cmake --preset explicit -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build --preset explicit
       - name: drop what these builds did not use from the ccache
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.examples.outcome == 'success' && steps.demos.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.examples.outcome == 'success' && steps.demos.outcome == 'success' && steps.explicit.outcome == 'success' }}
         run: tools/ci/ccache-evict.sh
       - name: unit tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           ./build/nautilus/test/nir-tests/nautilus-nir-tests
+      - name: tests with ENABLE_IMPLICIT_TRACING=OFF
+        if: ${{ !cancelled() && steps.explicit.outcome == 'success' }}
+        run: tools/ci/run-tests.sh build/explicit
       - name: .nir text tests and golden images (ctest)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |

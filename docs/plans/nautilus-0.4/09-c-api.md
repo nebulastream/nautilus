@@ -16,7 +16,7 @@ There are two ways to write a function through the C API:
    (`nautilus_begin_if`/`_end_if`, `nautilus_begin_loop`/`_loop_while`/`_loop_step`/`_end_loop`,
    `nautilus_begin_for`/`_end_for`, break, continue, return) and state lives in variables. It is the explicit
    control flow of [01 §5](01-tracing-frontend.md) without the callables: `ModuleRecorder` and `FunctionRecorder`
-   (`tracing/nir/ModuleRecorder.*`) write the same pre-SSA records through a `NirTracer` that records
+   (`tracing/nir/ModuleRecorder.*`) write the same pre-SSA records through an `ExplicitTracer`, which records
    optimistically, so there is one pass, no snapshot and no replay. The conversion builds SSA from it as it does
    for a traced function. This is the builder for users and bindings: a caller needs neither blocks nor phis.
 2. **The NIR builder and inspector** (`nautilus/c/ir.h`, §2 and §3). It writes and reads SSA-level NIR record by
